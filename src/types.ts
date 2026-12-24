@@ -52,6 +52,7 @@ export interface MediaItem {
   youtubeId?: string;
   directVideoUrl?: string;
   archiveIdentifier?: string;
+  playExactYoutube?: boolean;
   isFeatured?: boolean;
   source: 'curated' | 'tmdb' | 'archive';
 }
@@ -116,6 +117,7 @@ export interface PlayerSession {
   youtubeId?: string;
   directVideoUrl?: string;
   archiveIdentifier?: string;
+  customSearchQuery?: string;
   initialMode?: 'full' | 'trailer' | 'mp4';
   isCustomStream?: boolean;
   mediaItem?: MediaItem;

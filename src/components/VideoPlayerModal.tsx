@@ -66,11 +66,13 @@ export function VideoPlayerModal({
 
   const isMusicSession = Boolean(session.musicTrack);
   const hasDirectMp4 = Boolean(session.directVideoUrl);
+  const isExactFullYoutube = Boolean(session.mediaItem?.playExactYoutube && session.youtubeId);
 
   const [playMode, setPlayMode] = useState<'full' | 'trailer' | 'mp4'>(() => {
+    if (session.customSearchQuery) return 'full';
     if (session.initialMode) return session.initialMode;
     if (session.isCustomStream || hasDirectMp4) return 'mp4';
-    if (isMusicSession) return 'trailer';
+    if (isMusicSession || isExactFullYoutube) return 'trailer';
     return 'full';
   });
   const [channelPreset, setChannelPreset] = useState<string>('auto');
@@ -287,19 +289,30 @@ export function VideoPlayerModal({
     setActiveSubtitle(`${ch.group} · ${selectedLang.name}`);
   };
 
-  const fullModeLabel =
-    session.mediaItem?.category === 'pak_drama' ||
-    session.mediaItem?.category === 'turkish_drama' ||
-    session.mediaItem?.category === 'series' ||
-    session.mediaItem?.category === 'cartoon'
+  const fullModeLabel = isExactFullYoutube
+    ? 'Search Other Sources'
+    : session.mediaItem?.category === 'pak_drama' ||
+        session.mediaItem?.category === 'turkish_drama' ||
+        session.mediaItem?.category === 'series' ||
+        session.mediaItem?.category === 'cartoon'
       ? 'Watch Full Episode'
       : 'Watch Full Movie';
 
-  const fullSearchQuery = buildFullYouTubeSearchQuery(
-    activeTitle,
-    session.mediaItem?.category,
-    channelPreset
-  );
+  const trailerTabLabel = isExactFullYoutube ? 'Play Official Full Upload' : 'Official Trailer';
+
+  const fullSearchQuery = session.customSearchQuery
+    ? channelPreset === 'auto'
+      ? session.customSearchQuery
+      : buildFullYouTubeSearchQuery(
+          session.customSearchQuery,
+          session.mediaItem?.category,
+          channelPreset
+        )
+    : buildFullYouTubeSearchQuery(
+        activeTitle,
+        session.mediaItem?.category,
+        channelPreset
+      );
 
   const iframeSrc =
     playMode === 'full' && !session.isCustomStream && !isMusicSession
@@ -434,7 +447,7 @@ export function VideoPlayerModal({
                 }`}
               >
                 <Play className="h-3.5 w-3.5 fill-current" aria-hidden="true" />
-                <span>Official Trailer</span>
+                <span>{trailerTabLabel}</span>
               </button>
             </div>
 

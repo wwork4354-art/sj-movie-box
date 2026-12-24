@@ -3,6 +3,8 @@ import {
   CURATED_MUSIC,
   DEFAULT_TMDB_API_KEY,
   FALLBACK_CATALOG,
+  FULL_DRAMAS_YOUTUBE,
+  FULL_MOVIES_YOUTUBE,
   LANGUAGES_13,
 } from './constants';
 import type {
@@ -193,9 +195,14 @@ export default function App() {
     return () => window.clearInterval(timer);
   }, [downloads]);
 
-  // Strictly filtered merged catalog: live TMDB titles first so real posters lead every row
+  // Strictly filtered merged catalog: verified full-length uploads + live TMDB titles + fallbacks
   const catalog = useMemo(() => {
-    return filterMediaItems([...tmdbItems, ...FALLBACK_CATALOG]);
+    return filterMediaItems([
+      ...FULL_MOVIES_YOUTUBE,
+      ...FULL_DRAMAS_YOUTUBE,
+      ...tmdbItems,
+      ...FALLBACK_CATALOG,
+    ]);
   }, [tmdbItems]);
 
   const featuredItem =
@@ -305,7 +312,11 @@ export default function App() {
       overview: item.overview,
       youtubeId: initialYt || (item.source === 'curated' ? 'aqz-KE-bpKQ' : undefined),
       directVideoUrl: item.directVideoUrl,
-      initialMode: item.directVideoUrl ? 'mp4' : initialMode,
+      initialMode: item.directVideoUrl
+        ? 'mp4'
+        : item.playExactYoutube && initialYt
+          ? 'trailer'
+          : initialMode,
       mediaItem: item,
     });
 
@@ -387,6 +398,23 @@ export default function App() {
     });
   };
 
+  const openYouTubeSearchPlayer = (searchQuery: string) => {
+    const cleaned = searchQuery.trim();
+    if (!cleaned) return;
+    setSelectedMedia(null);
+    setPlayerQuality(preferences.defaultQuality);
+    setPlayerLanguage(preferences.defaultLanguage);
+    const enrichedQuery = /\b(full|episode|song|quran|surah|trailer|cartoon)\b/i.test(cleaned)
+      ? `${cleaned} official`
+      : `${cleaned} full movie OR full episode official`;
+    setPlayerSession({
+      title: cleaned,
+      subtitle: 'Auto-playing official full-length YouTube upload · Family-Safe',
+      customSearchQuery: enrichedQuery,
+      initialMode: 'full',
+    });
+  };
+
   const openCustomStreamPlayer = () => {
     setPlayerQuality(preferences.defaultQuality);
     setPlayerLanguage(preferences.defaultLanguage);
@@ -424,6 +452,7 @@ export default function App() {
         onPlayMedia={(item) => openMediaPlayer(item)}
         onPlayTrack={openTrackPlayer}
         onPlayArchive={openArchivePlayer}
+        onPlayYouTubeSearch={openYouTubeSearchPlayer}
       />
 
       <main className="min-h-[calc(100vh-140px)]">
@@ -438,6 +467,28 @@ export default function App() {
             />
 
             <div className="mx-auto max-w-[1440px] space-y-10 sm:space-y-12">
+              <MediaRow
+                title="Watch Full Movies Free (2+ Hours)"
+                subtitle="Official full-length uploads from Goldmines, Shemaroo, Rajshri & Blender Open Cinema — click to play immediately"
+                items={FULL_MOVIES_YOUTUBE}
+                savedIds={savedIds}
+                onSelect={(item) => openMediaPlayer(item)}
+                onPlay={(item) => openMediaPlayer(item)}
+                onToggleSave={toggleSaveMedia}
+                onSeeAll={() => handleSeeAllCategory('bollywood')}
+              />
+
+              <MediaRow
+                title="Full Pakistani & Turkish Dramas"
+                subtitle="Real 40+ minute Episode 1 uploads from ARY Digital, HUM TV & Urdu-dubbed Turkish epics"
+                items={FULL_DRAMAS_YOUTUBE}
+                savedIds={savedIds}
+                onSelect={(item) => openMediaPlayer(item)}
+                onPlay={(item) => openMediaPlayer(item)}
+                onToggleSave={toggleSaveMedia}
+                onSeeAll={() => handleSeeAllCategory('pak_drama')}
+              />
+
               <MediaRow
                 title="Hollywood Movies"
                 subtitle="Latest family-safe blockbusters and global hits"
@@ -587,6 +638,7 @@ export default function App() {
             initialCategory={exploreCategory}
             onSelect={setSelectedMedia}
             onPlay={(item) => openMediaPlayer(item)}
+            onPlayYouTubeSearch={openYouTubeSearchPlayer}
           />
         ) : null}
 

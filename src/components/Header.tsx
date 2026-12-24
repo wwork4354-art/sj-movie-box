@@ -50,6 +50,7 @@ interface HeaderProps {
   onPlayMedia: (item: MediaItem) => void;
   onPlayTrack: (track: MusicTrack) => void;
   onPlayArchive: (item: ArchiveItem, mp4Url: string) => void;
+  onPlayYouTubeSearch: (query: string) => void;
 }
 
 const NAV_ITEMS: { id: AppTab; label: string }[] = [
@@ -71,6 +72,7 @@ export function Header({
   onPlayMedia,
   onPlayTrack,
   onPlayArchive,
+  onPlayYouTubeSearch,
 }: HeaderProps) {
   const [query, setQuery] = useState('');
   const [isOpen, setIsOpen] = useState(false);
@@ -278,6 +280,18 @@ export function Header({
     }
   };
 
+  const hasFullLengthIntent =
+    /\b(full movie|full episode|drama|full song|full video|episode|hindi dubbed|urdu dubbed|goldmines|shemaroo|rajshri|hum tv|ary digital|cartoon)\b/i.test(
+      safetyCheck.cleaned
+    );
+
+  const handleSubmitSearch = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!safetyCheck.safe || !safetyCheck.cleaned) return;
+    setIsOpen(false);
+    onPlayYouTubeSearch(safetyCheck.cleaned);
+  };
+
   const showDropdown =
     isOpen && (Boolean(query.trim()) || isListening || Boolean(voiceNote));
 
@@ -286,7 +300,8 @@ export function Header({
       ref={variant === 'desktop' ? desktopContainerRef : mobileContainerRef}
       className={`relative ${className}`}
     >
-      <div
+      <form
+        onSubmit={handleSubmitSearch}
         className={`flex h-10 items-center gap-1.5 rounded-xl border bg-[#141418]/95 px-3 transition-colors ${
           isOpen
             ? 'border-[#e50914] bg-[#16161b]'
@@ -347,7 +362,7 @@ export function Header({
             <Mic className="h-4 w-4" aria-hidden="true" />
           )}
         </button>
-      </div>
+      </form>
 
       {/* Live Dropdown Results */}
       {showDropdown ? (
@@ -376,6 +391,34 @@ export function Header({
             </div>
           ) : query.trim() ? (
             <div className="space-y-3">
+              {/* Direct Full-Length YouTube Theater Player trigger (always shown for full-movie/drama phrases or when TMDB returns no hits) */}
+              {hasFullLengthIntent ||
+              (!searching &&
+                mediaResults.length === 0 &&
+                archiveResults.length === 0 &&
+                musicResults.length === 0) ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsOpen(false);
+                    onPlayYouTubeSearch(safetyCheck.cleaned);
+                  }}
+                  className="flex w-full cursor-pointer items-center gap-3 rounded-xl border border-[#e50914]/40 bg-[#e50914]/15 p-3 text-left transition-colors hover:bg-[#e50914]/25"
+                >
+                  <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-[#e50914] text-white">
+                    <Play className="h-4 w-4 translate-x-0.5 fill-current" aria-hidden="true" />
+                  </span>
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate text-sm font-semibold text-white">
+                      Watch &ldquo;{safetyCheck.cleaned}&rdquo; Full Video
+                    </p>
+                    <p className="truncate text-xs text-red-100/80">
+                      Auto-plays official full-length YouTube upload in Theater Player
+                    </p>
+                  </div>
+                </button>
+              ) : null}
+
               {/* Movies / Dramas / Series / Cartoons */}
               {mediaResults.length > 0 ? (
                 <div className="space-y-1.5">
@@ -523,15 +566,22 @@ export function Header({
               mediaResults.length === 0 &&
               archiveResults.length === 0 &&
               musicResults.length === 0 ? (
-                <div className="py-5 text-center">
-                  <p className="text-sm font-medium text-zinc-200">
-                    No family-safe matches for &ldquo;{query.trim()}&rdquo;
-                  </p>
-                  <p className="mt-1 text-xs text-zinc-500">
-                    Try another movie, drama, artist, or Surah name.
-                  </p>
-                </div>
-              ) : null}
+                <p className="px-2 pb-1 text-center text-xs text-zinc-400">
+                  No exact TMDB poster match — click above or press Enter to play full-length official uploads directly.
+                </p>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsOpen(false);
+                    onPlayYouTubeSearch(safetyCheck.cleaned);
+                  }}
+                  className="flex w-full cursor-pointer items-center justify-center gap-2 rounded-lg border border-white/10 bg-zinc-900 px-3 py-2 text-xs font-medium text-zinc-200 transition-colors hover:bg-zinc-800 hover:text-white"
+                >
+                  <Play className="h-3.5 w-3.5 fill-current text-[#e50914]" aria-hidden="true" />
+                  <span>Play &ldquo;{safetyCheck.cleaned}&rdquo; Full Length in Theater Player</span>
+                </button>
+              )}
 
               {searching &&
               mediaResults.length === 0 &&

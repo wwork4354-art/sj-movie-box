@@ -14,6 +14,7 @@ interface ExploreViewProps {
   searchInputRef?: React.RefObject<HTMLInputElement | null>;
   onSelect: (item: MediaItem) => void;
   onPlay: (item: MediaItem) => void;
+  onPlayYouTubeSearch: (query: string) => void;
 }
 
 const FILTER_TABS: { id: MediaCategory | 'all'; label: string }[] = [
@@ -35,6 +36,7 @@ export function ExploreView({
   searchInputRef,
   onSelect,
   onPlay,
+  onPlayYouTubeSearch,
 }: ExploreViewProps) {
   const [category, setCategory] = useState<MediaCategory | 'all'>(initialCategory);
   const [query, setQuery] = useState('');
@@ -117,7 +119,15 @@ export function ExploreView({
       </div>
 
       {/* Search bar */}
-      <div className="relative max-w-2xl">
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (check.safe && check.cleaned) {
+            onPlayYouTubeSearch(check.cleaned);
+          }
+        }}
+        className="relative max-w-2xl"
+      >
         <Search
           className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-zinc-400"
           aria-hidden="true"
@@ -140,7 +150,7 @@ export function ExploreView({
             <X className="h-4 w-4" aria-hidden="true" />
           </button>
         ) : null}
-      </div>
+      </form>
 
       {/* Interactive filter tabs */}
       <div className="cinema-scroll flex items-center gap-2 overflow-x-auto pb-1">
@@ -218,11 +228,27 @@ export function ExploreView({
           ))}
         </div>
       ) : !blockedMsg ? (
-        <div className="rounded-xl border border-white/10 bg-[#121216] p-8 text-center">
-          <p className="text-sm font-medium text-zinc-200">No matching family-safe titles found</p>
-          <p className="mt-1 text-xs text-zinc-400">
-            Try another keyword or add a free TMDB API key in Settings to expand live results.
+        <div className="space-y-4 rounded-xl border border-white/10 bg-[#121216] p-8 text-center">
+          <p className="font-display text-base font-semibold text-white">
+            {check.cleaned
+              ? `Ready to play “${check.cleaned}” full-length`
+              : 'Browse full movies, dramas, and cartoons'}
           </p>
+          <p className="mx-auto max-w-md text-xs text-zinc-400">
+            {check.cleaned
+              ? 'No exact TMDB card matched, so you can play official full-length YouTube uploads immediately inside the Theater Player.'
+              : 'Use the search bar to find any movie, Pakistani or Turkish drama episode, song, or cartoon.'}
+          </p>
+          {check.cleaned ? (
+            <button
+              type="button"
+              onClick={() => onPlayYouTubeSearch(check.cleaned)}
+              className="inline-flex min-h-[42px] cursor-pointer items-center gap-2 rounded-lg bg-[#e50914] px-5 text-sm font-semibold text-white transition-colors hover:bg-[#c80711]"
+            >
+              <Play className="h-4 w-4 fill-current" aria-hidden="true" />
+              <span>Play Full Video in Theater Player</span>
+            </button>
+          ) : null}
         </div>
       ) : null}
     </div>
