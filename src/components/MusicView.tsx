@@ -47,7 +47,7 @@ export function MusicView({
     : [];
 
   return (
-    <div className="mx-auto max-w-[1440px] space-y-8 pb-10 pt-14 md:pt-16">
+    <div className="mx-auto max-w-[1440px] space-y-8 pb-10 pt-26 md:pt-16">
       {/* Cinematic Music & Quran Recitations Header */}
       <section className="relative overflow-hidden border-b border-white/5 bg-[#09090b]">
         <img

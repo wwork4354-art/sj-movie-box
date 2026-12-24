@@ -34,7 +34,7 @@ export function VaultView({
   const items = activeTab === 'watchlist' ? watchlist : downloads;
 
   return (
-    <div className="mx-auto max-w-[1440px] space-y-6 px-4 pb-10 pt-22 sm:px-6 md:pt-24 lg:px-10">
+    <div className="mx-auto max-w-[1440px] space-y-6 px-4 pb-10 pt-30 sm:px-6 md:pt-24 lg:px-10">
       <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
         <div className="space-y-1">
           <h1 className="font-display text-2xl font-bold tracking-tight text-white sm:text-3xl">

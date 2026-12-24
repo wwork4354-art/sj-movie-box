@@ -1,10 +1,55 @@
-import { Link2 } from 'lucide-react';
-import type { AppTab } from '../types';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  Film,
+  Link2,
+  Loader2,
+  Mic,
+  MicOff,
+  Music2,
+  Play,
+  Search,
+  ShieldCheck,
+  X,
+} from 'lucide-react';
+import { CATEGORY_LABELS, CURATED_MUSIC } from '../constants';
+import type { AppTab, ArchiveItem, MediaItem, MusicTrack } from '../types';
+import { CURATED_ARCHIVE_ITEMS, resolveArchiveMp4Url } from '../utils/archive';
+import { sanitizeSearchQuery } from '../utils/safeFilter';
+import { searchTmdbSafe } from '../utils/tmdb';
+import { PosterArtwork } from './PosterArtwork';
+
+interface SpeechRecognitionResultLike {
+  [index: number]: { transcript: string };
+}
+
+interface SpeechRecognitionEventLike {
+  results: ArrayLike<SpeechRecognitionResultLike>;
+}
+
+interface SpeechRecognitionLike {
+  lang: string;
+  interimResults: boolean;
+  maxAlternatives: number;
+  start: () => void;
+  stop: () => void;
+  onresult: ((e: SpeechRecognitionEventLike) => void) | null;
+  onerror: ((e: { error?: string }) => void) | null;
+  onend: (() => void) | null;
+}
+
+type SpeechRecognitionCtor = new () => SpeechRecognitionLike;
 
 interface HeaderProps {
   activeTab: AppTab;
+  catalog: MediaItem[];
+  tmdbApiKey: string;
+  searchInputRef?: React.RefObject<HTMLInputElement | null>;
   onSelectTab: (tab: AppTab) => void;
   onOpenCustomStream: () => void;
+  onSelectMedia: (item: MediaItem) => void;
+  onPlayMedia: (item: MediaItem) => void;
+  onPlayTrack: (track: MusicTrack) => void;
+  onPlayArchive: (item: ArchiveItem, mp4Url: string) => void;
 }
 
 const NAV_ITEMS: { id: AppTab; label: string }[] = [
@@ -15,49 +60,543 @@ const NAV_ITEMS: { id: AppTab; label: string }[] = [
   { id: 'settings', label: 'Settings' },
 ];
 
-export function Header({ activeTab, onSelectTab, onOpenCustomStream }: HeaderProps) {
-  return (
-    <header className="fixed inset-x-0 top-0 z-40 border-b border-white/5 bg-[#09090b]/85 backdrop-blur-md">
-      <div className="mx-auto flex h-14 max-w-[1440px] items-center justify-between gap-8 px-4 sm:px-6 lg:px-10 md:h-16">
-        {/* Zone 1: Single-line brand wordmark */}
+export function Header({
+  activeTab,
+  catalog,
+  tmdbApiKey,
+  searchInputRef,
+  onSelectTab,
+  onOpenCustomStream,
+  onSelectMedia,
+  onPlayMedia,
+  onPlayTrack,
+  onPlayArchive,
+}: HeaderProps) {
+  const [query, setQuery] = useState('');
+  const [isOpen, setIsOpen] = useState(false);
+  const [tmdbHits, setTmdbHits] = useState<MediaItem[]>([]);
+  const [searching, setSearching] = useState(false);
+  const [isListening, setIsListening] = useState(false);
+  const [voiceNote, setVoiceNote] = useState<string | null>(null);
+
+  const desktopContainerRef = useRef<HTMLDivElement>(null);
+  const mobileContainerRef = useRef<HTMLDivElement>(null);
+  const recognitionRef = useRef<SpeechRecognitionLike | null>(null);
+  const desktopInputRef = useRef<HTMLInputElement | null>(null);
+  const mobileInputRef = useRef<HTMLInputElement | null>(null);
+
+  const setVariantInputRef = (variant: 'desktop' | 'mobile') => (node: HTMLInputElement | null) => {
+    if (variant === 'desktop') {
+      desktopInputRef.current = node;
+    } else {
+      mobileInputRef.current = node;
+    }
+    if (searchInputRef && 'current' in searchInputRef) {
+      if (variant === 'desktop' && window.matchMedia('(min-width: 768px)').matches) {
+        searchInputRef.current = node;
+      } else if (variant === 'mobile' && !window.matchMedia('(min-width: 768px)').matches) {
+        searchInputRef.current = node;
+      }
+    }
+  };
+
+  const safetyCheck = useMemo(() => sanitizeSearchQuery(query), [query]);
+
+  // Close dropdown on outside click or Escape
+  useEffect(() => {
+    const onPointerDown = (e: MouseEvent) => {
+      const target = e.target as Node;
+      const inDesktop = desktopContainerRef.current?.contains(target) ?? false;
+      const inMobile = mobileContainerRef.current?.contains(target) ?? false;
+      if (!inDesktop && !inMobile) {
+        setIsOpen(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setIsOpen(false);
+        desktopInputRef.current?.blur();
+        mobileInputRef.current?.blur();
+      }
+    };
+    document.addEventListener('mousedown', onPointerDown);
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', onPointerDown);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, []);
+
+  // Cleanup speech recognition on unmount
+  useEffect(() => {
+    return () => {
+      recognitionRef.current?.stop();
+    };
+  }, []);
+
+  // Auto-hide transient voice note
+  useEffect(() => {
+    if (!voiceNote) return;
+    const t = window.setTimeout(() => setVoiceNote(null), 3200);
+    return () => window.clearTimeout(t);
+  }, [voiceNote]);
+
+  // Debounced live TMDB search (strict include_adult=false)
+  useEffect(() => {
+    if (!safetyCheck.safe || !safetyCheck.cleaned || !tmdbApiKey.trim()) {
+      setTmdbHits([]);
+      setSearching(false);
+      return;
+    }
+
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => {
+      setSearching(true);
+      void searchTmdbSafe(tmdbApiKey, safetyCheck.cleaned, controller.signal)
+        .then((res) => setTmdbHits(res))
+        .catch(() => setTmdbHits([]))
+        .finally(() => setSearching(false));
+    }, 280);
+
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [safetyCheck, tmdbApiKey]);
+
+  const { mediaResults, archiveResults, musicResults } = useMemo(() => {
+    if (!safetyCheck.safe || !safetyCheck.cleaned) {
+      return {
+        mediaResults: [] as MediaItem[],
+        archiveResults: [] as ArchiveItem[],
+        musicResults: [] as MusicTrack[],
+      };
+    }
+    const q = safetyCheck.cleaned.toLowerCase();
+
+    const localMedia = catalog.filter(
+      (item) =>
+        item.title.toLowerCase().includes(q) ||
+        item.genre.toLowerCase().includes(q) ||
+        CATEGORY_LABELS[item.category].toLowerCase().includes(q) ||
+        item.overview.toLowerCase().includes(q) ||
+        item.cast.some((c) => c.toLowerCase().includes(q))
+    );
+
+    const merged = new Map<string, MediaItem>();
+    for (const item of tmdbHits) merged.set(item.id, item);
+    for (const item of localMedia) merged.set(item.id, item);
+
+    const archive = CURATED_ARCHIVE_ITEMS.filter(
+      (a) =>
+        a.title.toLowerCase().includes(q) ||
+        a.description.toLowerCase().includes(q) ||
+        a.creator.toLowerCase().includes(q) ||
+        a.kind.toLowerCase().includes(q)
+    );
+
+    const music = CURATED_MUSIC.filter(
+      (t) =>
+        t.title.toLowerCase().includes(q) ||
+        t.artist.toLowerCase().includes(q) ||
+        t.category.toLowerCase().includes(q) ||
+        t.description.toLowerCase().includes(q)
+    );
+
+    return {
+      mediaResults: Array.from(merged.values()).slice(0, 7),
+      archiveResults: archive.slice(0, 4),
+      musicResults: music.slice(0, 5),
+    };
+  }, [safetyCheck, catalog, tmdbHits]);
+
+  const handleToggleVoice = () => {
+    if (isListening) {
+      recognitionRef.current?.stop();
+      setIsListening(false);
+      return;
+    }
+
+    const win = window as unknown as {
+      SpeechRecognition?: SpeechRecognitionCtor;
+      webkitSpeechRecognition?: SpeechRecognitionCtor;
+    };
+    const Recognition = win.SpeechRecognition || win.webkitSpeechRecognition;
+
+    if (!Recognition) {
+      setVoiceNote('Voice search is not supported in this browser.');
+      setIsOpen(true);
+      return;
+    }
+
+    try {
+      const rec = new Recognition();
+      rec.lang = 'en-US';
+      rec.interimResults = false;
+      rec.maxAlternatives = 1;
+
+      rec.onresult = (e) => {
+        const transcript = e.results?.[0]?.[0]?.transcript?.trim() ?? '';
+        if (transcript) {
+          setQuery(transcript);
+          setIsOpen(true);
+          setVoiceNote(null);
+        }
+      };
+      rec.onerror = (e) => {
+        setIsListening(false);
+        if (e.error === 'not-allowed') {
+          setVoiceNote('Microphone access was blocked. Allow mic permission to use voice search.');
+        } else {
+          setVoiceNote('Could not hear clearly. Please try again.');
+        }
+        setIsOpen(true);
+      };
+      rec.onend = () => {
+        setIsListening(false);
+      };
+
+      recognitionRef.current = rec;
+      setVoiceNote(null);
+      setIsListening(true);
+      setIsOpen(true);
+      rec.start();
+    } catch {
+      setIsListening(false);
+      setVoiceNote('Unable to start microphone search.');
+    }
+  };
+
+  const handleClear = () => {
+    setQuery('');
+    setTmdbHits([]);
+    setVoiceNote(null);
+    if (window.matchMedia('(min-width: 768px)').matches) {
+      desktopInputRef.current?.focus();
+    } else {
+      mobileInputRef.current?.focus();
+    }
+  };
+
+  const showDropdown =
+    isOpen && (Boolean(query.trim()) || isListening || Boolean(voiceNote));
+
+  const renderSearchBar = (variant: 'desktop' | 'mobile', className: string) => (
+    <div
+      ref={variant === 'desktop' ? desktopContainerRef : mobileContainerRef}
+      className={`relative ${className}`}
+    >
+      <div
+        className={`flex h-10 items-center gap-1.5 rounded-xl border bg-[#141418]/95 px-3 transition-colors ${
+          isOpen
+            ? 'border-[#e50914] bg-[#16161b]'
+            : 'border-white/10 hover:border-white/20'
+        }`}
+      >
+        <Search className="h-4 w-4 shrink-0 text-zinc-400" aria-hidden="true" />
+        <input
+          ref={setVariantInputRef(variant)}
+          type="search"
+          value={query}
+          onFocus={() => setIsOpen(true)}
+          onChange={(e) => {
+            setQuery(e.target.value);
+            setIsOpen(true);
+          }}
+          placeholder={
+            isListening
+              ? 'Listening... speak movie or song'
+              : 'Search movies, dramas, songs, Quran...'
+          }
+          aria-label="Search movies, dramas, series, cartoons, songs, and Quran recitations"
+          className="h-full min-w-0 flex-1 bg-transparent text-xs text-white placeholder-zinc-500 focus:outline-none sm:text-sm [&::-webkit-search-cancel-button]:hidden"
+        />
+
+        {searching ? (
+          <Loader2
+            className="h-4 w-4 shrink-0 animate-spin text-zinc-400"
+            aria-hidden="true"
+          />
+        ) : null}
+
+        {query ? (
+          <button
+            type="button"
+            onClick={handleClear}
+            aria-label="Clear search"
+            className="flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-lg text-zinc-400 transition-colors hover:bg-white/10 hover:text-white"
+          >
+            <X className="h-4 w-4" aria-hidden="true" />
+          </button>
+        ) : null}
+
         <button
           type="button"
-          onClick={() => onSelectTab('home')}
-          className="font-display shrink-0 cursor-pointer whitespace-nowrap text-left text-base font-bold tracking-tight text-white transition-opacity hover:opacity-90 sm:text-lg"
+          onClick={handleToggleVoice}
+          aria-label={isListening ? 'Stop voice search' : 'Start voice search'}
+          title={isListening ? 'Stop voice search' : 'Voice search'}
+          className={`flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-lg transition-colors ${
+            isListening
+              ? 'bg-[#e50914] text-white'
+              : 'text-zinc-300 hover:bg-white/10 hover:text-white'
+          }`}
         >
-          <span className="text-[#e50914]">SJ</span> Movie Box
+          {isListening ? (
+            <MicOff className="h-4 w-4" aria-hidden="true" />
+          ) : (
+            <Mic className="h-4 w-4" aria-hidden="true" />
+          )}
         </button>
+      </div>
 
-        {/* Zone 2: 5 clean single-line text navigation links */}
-        <nav
-          aria-label="Primary navigation"
-          className="hidden items-center gap-7 md:flex"
+      {/* Live Dropdown Results */}
+      {showDropdown ? (
+        <div
+          role="listbox"
+          aria-label="Live search results"
+          className="absolute inset-x-0 top-full z-50 mt-2 max-h-[72vh] overflow-y-auto rounded-2xl border border-white/10 bg-[#111115]/98 p-3 shadow-2xl shadow-black/70 backdrop-blur-xl sm:min-w-[420px]"
         >
-          {NAV_ITEMS.map((item) => {
-            const isActive = activeTab === item.id;
-            return (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => onSelectTab(item.id)}
-                className={`relative shrink-0 cursor-pointer whitespace-nowrap py-1 text-sm font-medium transition-colors ${
-                  isActive ? 'text-white' : 'text-zinc-400 hover:text-zinc-100'
-                }`}
-              >
-                {item.label}
-                {isActive ? (
-                  <span
-                    aria-hidden="true"
-                    className="absolute inset-x-0 -bottom-[1px] h-[2px] rounded-full bg-[#e50914]"
-                  />
-                ) : null}
-              </button>
-            );
-          })}
-        </nav>
+          {voiceNote ? (
+            <p className="mb-2 rounded-lg bg-zinc-900 px-3 py-2 text-xs text-amber-300">
+              {voiceNote}
+            </p>
+          ) : null}
 
-        {/* Zone 3: Single primary action button */}
-        <div className="flex shrink-0 items-center">
+          {isListening ? (
+            <p className="flex items-center gap-2 rounded-lg bg-[#e50914]/15 px-3 py-2.5 text-xs font-medium text-red-200">
+              <Mic className="h-4 w-4 shrink-0" aria-hidden="true" />
+              <span>Listening for your search... say a movie, drama, song, or Surah name.</span>
+            </p>
+          ) : null}
+
+          {!safetyCheck.safe ? (
+            <div className="flex items-start gap-2.5 rounded-xl border border-amber-500/30 bg-amber-950/30 p-3.5 text-xs text-amber-200">
+              <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-amber-300" aria-hidden="true" />
+              <span>{safetyCheck.reason}</span>
+            </div>
+          ) : query.trim() ? (
+            <div className="space-y-3">
+              {/* Movies / Dramas / Series / Cartoons */}
+              {mediaResults.length > 0 ? (
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between px-1.5">
+                    <span className="flex items-center gap-1.5 text-[11px] font-semibold text-zinc-400">
+                      <Film className="h-3.5 w-3.5" aria-hidden="true" />
+                      Movies, Dramas &amp; Cartoons
+                    </span>
+                    <span className="text-[11px] text-zinc-500">Family-safe</span>
+                  </div>
+                  <div className="space-y-1">
+                    {mediaResults.map((item) => (
+                      <div
+                        key={item.id}
+                        className="group flex items-center gap-3 rounded-xl p-1.5 transition-colors hover:bg-white/5"
+                      >
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setIsOpen(false);
+                            onSelectMedia(item);
+                          }}
+                          className="flex min-w-0 flex-1 cursor-pointer items-center gap-3 text-left"
+                        >
+                          <div className="h-12 w-9 shrink-0 overflow-hidden rounded-md bg-zinc-900">
+                            <PosterArtwork
+                              src={item.posterUrl}
+                              alt={item.title}
+                              title={item.title}
+                              tone={item.accentTone}
+                            />
+                          </div>
+                          <div className="min-w-0 flex-1">
+                            <p className="truncate text-sm font-medium text-zinc-100 group-hover:text-white">
+                              {item.title}
+                            </p>
+                            <p className="truncate text-xs text-zinc-400 tabular-nums">
+                              {CATEGORY_LABELS[item.category]} · {item.year} ·{' '}
+                              {item.rating.toFixed(1)}
+                            </p>
+                          </div>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setIsOpen(false);
+                            onPlayMedia(item);
+                          }}
+                          aria-label={`Play ${item.title}`}
+                          className="flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-lg bg-[#e50914] text-white transition-colors hover:bg-[#c80711]"
+                        >
+                          <Play className="h-3.5 w-3.5 translate-x-0.5 fill-current" aria-hidden="true" />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              ) : null}
+
+              {/* Music & Quran Recitations */}
+              {musicResults.length > 0 ? (
+                <div className="space-y-1.5 border-t border-white/5 pt-2.5">
+                  <div className="px-1.5">
+                    <span className="flex items-center gap-1.5 text-[11px] font-semibold text-zinc-400">
+                      <Music2 className="h-3.5 w-3.5" aria-hidden="true" />
+                      Songs, Music &amp; Quran Recitations
+                    </span>
+                  </div>
+                  <div className="space-y-1">
+                    {musicResults.map((track) => (
+                      <button
+                        key={track.id}
+                        type="button"
+                        onClick={() => {
+                          setIsOpen(false);
+                          onPlayTrack(track);
+                        }}
+                        className="flex w-full cursor-pointer items-center gap-3 rounded-xl p-1.5 text-left transition-colors hover:bg-white/5"
+                      >
+                        <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-zinc-900 text-[#e50914]">
+                          <Play className="h-4 w-4 translate-x-0.5 fill-current" aria-hidden="true" />
+                        </span>
+                        <div className="min-w-0 flex-1">
+                          <p className="truncate text-sm font-medium text-zinc-100">
+                            {track.title}
+                          </p>
+                          <p className="truncate text-xs text-zinc-400">
+                            {track.category} · {track.artist} · {track.duration}
+                          </p>
+                        </div>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              ) : null}
+
+              {/* Free Full MP4 (Internet Archive) */}
+              {archiveResults.length > 0 ? (
+                <div className="space-y-1.5 border-t border-white/5 pt-2.5">
+                  <div className="px-1.5">
+                    <span className="flex items-center gap-1.5 text-[11px] font-semibold text-emerald-400">
+                      <Film className="h-3.5 w-3.5" aria-hidden="true" />
+                      Free Full Movies &amp; Cartoons (MP4)
+                    </span>
+                  </div>
+                  <div className="space-y-1">
+                    {archiveResults.map((arc) => (
+                      <button
+                        key={arc.id}
+                        type="button"
+                        onClick={() => {
+                          setIsOpen(false);
+                          void resolveArchiveMp4Url(arc.identifier).then((mp4) => {
+                            if (mp4) onPlayArchive(arc, mp4);
+                          });
+                        }}
+                        className="flex w-full cursor-pointer items-center gap-3 rounded-xl p-1.5 text-left transition-colors hover:bg-white/5"
+                      >
+                        <div className="h-10 w-16 shrink-0 overflow-hidden rounded-md bg-zinc-900">
+                          <PosterArtwork
+                            src={arc.thumbnailUrl}
+                            alt={arc.title}
+                            title={arc.title}
+                            tone={arc.accentTone}
+                          />
+                        </div>
+                        <div className="min-w-0 flex-1">
+                          <p className="truncate text-sm font-medium text-zinc-100">
+                            {arc.title}
+                          </p>
+                          <p className="truncate text-xs text-zinc-400 tabular-nums">
+                            {arc.kind === 'cartoon' ? 'Full Cartoon' : 'Full Movie'} · {arc.year} · MP4
+                          </p>
+                        </div>
+                        <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[#e50914] text-white">
+                          <Play className="h-3.5 w-3.5 translate-x-0.5 fill-current" aria-hidden="true" />
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              ) : null}
+
+              {!searching &&
+              mediaResults.length === 0 &&
+              archiveResults.length === 0 &&
+              musicResults.length === 0 ? (
+                <div className="py-5 text-center">
+                  <p className="text-sm font-medium text-zinc-200">
+                    No family-safe matches for &ldquo;{query.trim()}&rdquo;
+                  </p>
+                  <p className="mt-1 text-xs text-zinc-500">
+                    Try another movie, drama, artist, or Surah name.
+                  </p>
+                </div>
+              ) : null}
+
+              {searching &&
+              mediaResults.length === 0 &&
+              archiveResults.length === 0 &&
+              musicResults.length === 0 ? (
+                <p className="py-4 text-center text-xs text-zinc-400">
+                  Searching TMDB, Archive MP4 &amp; Music safely (include_adult=false)...
+                </p>
+              ) : null}
+            </div>
+          ) : null}
+        </div>
+      ) : null}
+    </div>
+  );
+
+  return (
+    <header className="fixed inset-x-0 top-0 z-40 border-b border-white/5 bg-[#09090b]/90 backdrop-blur-md">
+      <div className="mx-auto max-w-[1440px] px-4 sm:px-6 lg:px-10">
+        <div className="flex h-14 items-center justify-between gap-4 md:h-16 md:gap-6">
+          {/* Brand wordmark + Desktop live search bar */}
+          <div className="flex min-w-0 flex-1 items-center gap-4 lg:gap-6">
+            <button
+              type="button"
+              onClick={() => onSelectTab('home')}
+              className="font-display shrink-0 cursor-pointer whitespace-nowrap text-left text-base font-bold tracking-tight text-white transition-opacity hover:opacity-90 sm:text-lg"
+            >
+              <span className="text-[#e50914]">SJ</span> Movie Box
+            </button>
+
+            {/* Always-visible live Search Bar on desktop right next to SJ Movie Box */}
+            <div className="hidden min-w-0 flex-1 max-w-md md:block">
+              {renderSearchBar('desktop', 'w-full')}
+            </div>
+          </div>
+
+          {/* Nav links (desktop) */}
+          <nav
+            aria-label="Primary navigation"
+            className="hidden items-center gap-5 lg:flex xl:gap-6"
+          >
+            {NAV_ITEMS.map((item) => {
+              const isActive = activeTab === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => onSelectTab(item.id)}
+                  className={`relative shrink-0 cursor-pointer whitespace-nowrap py-1 text-sm font-medium transition-colors ${
+                    isActive ? 'text-white' : 'text-zinc-400 hover:text-zinc-100'
+                  }`}
+                >
+                  {item.label}
+                  {isActive ? (
+                    <span
+                      aria-hidden="true"
+                      className="absolute inset-x-0 -bottom-[1px] h-[2px] rounded-full bg-[#e50914]"
+                    />
+                  ) : null}
+                </button>
+              );
+            })}
+          </nav>
+
+          {/* Primary action */}
           <button
             type="button"
             onClick={onOpenCustomStream}
@@ -67,6 +606,9 @@ export function Header({ activeTab, onSelectTab, onOpenCustomStream }: HeaderPro
             <span>Play Link</span>
           </button>
         </div>
+
+        {/* Always-visible live Search Bar on mobile inside compact header */}
+        <div className="pb-2.5 md:hidden">{renderSearchBar('mobile', 'w-full')}</div>
       </div>
     </header>
   );

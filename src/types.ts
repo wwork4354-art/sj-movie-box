@@ -51,8 +51,23 @@ export interface MediaItem {
   accentTone?: 'amber' | 'crimson' | 'emerald' | 'indigo' | 'teal' | 'slate' | 'rose';
   youtubeId?: string;
   directVideoUrl?: string;
+  archiveIdentifier?: string;
   isFeatured?: boolean;
-  source: 'curated' | 'tmdb';
+  source: 'curated' | 'tmdb' | 'archive';
+}
+
+export interface ArchiveItem {
+  id: string;
+  identifier: string;
+  title: string;
+  kind: 'movie' | 'cartoon';
+  year: number;
+  duration: string;
+  description: string;
+  creator: string;
+  thumbnailUrl: string;
+  directMp4Url?: string;
+  accentTone: 'amber' | 'crimson' | 'emerald' | 'indigo' | 'teal' | 'rose' | 'slate';
 }
 
 export interface MusicTrack {
@@ -100,6 +115,8 @@ export interface PlayerSession {
   overview?: string;
   youtubeId?: string;
   directVideoUrl?: string;
+  archiveIdentifier?: string;
+  initialMode?: 'full' | 'trailer' | 'mp4';
   isCustomStream?: boolean;
   mediaItem?: MediaItem;
   musicTrack?: MusicTrack;

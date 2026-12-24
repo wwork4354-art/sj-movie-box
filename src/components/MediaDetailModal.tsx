@@ -10,7 +10,7 @@ interface MediaDetailModalProps {
   tmdbApiKey: string;
   isSaved: boolean;
   isDownloaded: boolean;
-  onPlay: (item: MediaItem, overrideYoutubeId?: string) => void;
+  onPlay: (item: MediaItem, overrideYoutubeId?: string, initialMode?: 'full' | 'trailer') => void;
   onToggleSave: (item: MediaItem) => void;
   onSaveOffline: (item: MediaItem) => void;
   onClose: () => void;
@@ -104,14 +104,30 @@ export function MediaDetailModal({
 
         {/* Scrollable body */}
         <div className="flex-1 space-y-6 overflow-y-auto p-5 sm:p-6">
-          <div className="flex flex-wrap items-center gap-3">
+          <div className="flex flex-wrap items-center gap-2.5">
             <button
               type="button"
-              onClick={() => onPlay(item, trailerId)}
-              className="inline-flex min-h-[44px] cursor-pointer items-center gap-2 rounded-lg bg-[#e50914] px-6 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-[#c80711]"
+              onClick={() => onPlay(item, trailerId, 'full')}
+              className="inline-flex min-h-[44px] cursor-pointer items-center gap-2 rounded-lg bg-[#e50914] px-5 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-[#c80711]"
             >
               <Play className="h-4 w-4 fill-current" aria-hidden="true" />
-              <span>{trailerId ? 'Play Full / Trailer' : 'Open in Player'}</span>
+              <span>
+                {item.category === 'movie' ||
+                item.category === 'bollywood' ||
+                item.category === 'punjabi' ||
+                item.category === 'south_indian'
+                  ? 'Watch Full Movie'
+                  : 'Watch Full Episode'}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => onPlay(item, trailerId, 'trailer')}
+              className="inline-flex min-h-[44px] cursor-pointer items-center gap-2 rounded-lg border border-white/15 bg-zinc-900 px-4 py-2.5 text-sm font-medium text-zinc-100 transition-colors hover:bg-zinc-800"
+            >
+              <Play className="h-4 w-4" aria-hidden="true" />
+              <span>Official Trailer</span>
             </button>
 
             <button
@@ -124,7 +140,7 @@ export function MediaDetailModal({
               ) : (
                 <Bookmark className="h-4 w-4" aria-hidden="true" />
               )}
-              <span>{isSaved ? 'Saved to Watchlist' : 'Watchlist'}</span>
+              <span>{isSaved ? 'In Watchlist' : 'Watchlist'}</span>
             </button>
 
             <button
@@ -137,7 +153,7 @@ export function MediaDetailModal({
               ) : (
                 <Download className="h-4 w-4" aria-hidden="true" />
               )}
-              <span>{isDownloaded ? 'In Offline Vault' : 'Save Offline'}</span>
+              <span>{isDownloaded ? 'In Vault' : 'Offline Vault'}</span>
             </button>
           </div>
 

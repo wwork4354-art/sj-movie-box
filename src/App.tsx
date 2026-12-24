@@ -7,6 +7,7 @@ import {
 } from './constants';
 import type {
   AppTab,
+  ArchiveItem,
   MediaCategory,
   MediaItem,
   MusicTrack,
@@ -20,6 +21,7 @@ import { fetchAutoUpdatingTmdbCatalog, fetchTmdbDetails } from './utils/tmdb';
 import { BottomNav } from './components/BottomNav';
 import { ExploreView } from './components/ExploreView';
 import { Footer } from './components/Footer';
+import { FreeArchiveSection } from './components/FreeArchiveSection';
 import { Header } from './components/Header';
 import { HeroBanner } from './components/HeroBanner';
 import { MediaDetailModal } from './components/MediaDetailModal';
@@ -121,7 +123,7 @@ export default function App() {
     }
   }, [downloads]);
 
-  // Keyboard shortcut '/' focuses Explore search
+  // Keyboard shortcut '/' focuses the live search bar in the top header
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (
@@ -131,8 +133,7 @@ export default function App() {
         !(e.target instanceof HTMLSelectElement)
       ) {
         e.preventDefault();
-        setActiveTab('explore');
-        window.setTimeout(() => searchInputRef.current?.focus(), 60);
+        searchInputRef.current?.focus();
       }
     };
     window.addEventListener('keydown', onKey);
@@ -289,7 +290,11 @@ export default function App() {
     });
   };
 
-  const openMediaPlayer = (item: MediaItem, overrideYoutubeId?: string) => {
+  const openMediaPlayer = (
+    item: MediaItem,
+    overrideYoutubeId?: string,
+    initialMode: 'full' | 'trailer' = 'full'
+  ) => {
     setSelectedMedia(null);
     setPlayerQuality(preferences.defaultQuality);
     setPlayerLanguage(preferences.defaultLanguage);
@@ -300,6 +305,7 @@ export default function App() {
       overview: item.overview,
       youtubeId: initialYt || (item.source === 'curated' ? 'aqz-KE-bpKQ' : undefined),
       directVideoUrl: item.directVideoUrl,
+      initialMode: item.directVideoUrl ? 'mp4' : initialMode,
       mediaItem: item,
     });
 
@@ -323,6 +329,39 @@ export default function App() {
         }
       );
     }
+  };
+
+  const openArchivePlayer = (item: ArchiveItem, resolvedMp4Url: string) => {
+    setPlayerQuality(preferences.defaultQuality);
+    setPlayerLanguage(preferences.defaultLanguage);
+    const mappedMedia: MediaItem = {
+      id: item.id,
+      title: item.title,
+      category: item.kind === 'cartoon' ? 'cartoon' : 'movie',
+      year: item.year,
+      rating: 8.6,
+      duration: item.duration,
+      genre: item.kind === 'cartoon' ? 'Classic Cartoon' : 'Public Domain Classic',
+      language: 'English · Multi Sub',
+      ageRating: 'U / Family',
+      overview: item.description,
+      cast: [item.creator],
+      posterUrl: item.thumbnailUrl,
+      backdropUrl: item.thumbnailUrl,
+      accentTone: item.accentTone,
+      directVideoUrl: resolvedMp4Url,
+      archiveIdentifier: item.identifier,
+      source: 'archive',
+    };
+    setPlayerSession({
+      title: item.title,
+      subtitle: `${item.year} · ${item.duration} · Internet Archive MP4`,
+      overview: item.description,
+      directVideoUrl: resolvedMp4Url,
+      archiveIdentifier: item.identifier,
+      initialMode: 'mp4',
+      mediaItem: mappedMedia,
+    });
   };
 
   const openTrackPlayer = (track: MusicTrack) => {
@@ -376,8 +415,15 @@ export default function App() {
     <div className="min-h-screen bg-[#09090b] text-zinc-100">
       <Header
         activeTab={activeTab}
+        catalog={catalog}
+        tmdbApiKey={preferences.tmdbApiKey}
+        searchInputRef={searchInputRef}
         onSelectTab={handleSelectTab}
         onOpenCustomStream={openCustomStreamPlayer}
+        onSelectMedia={(item) => setSelectedMedia(item)}
+        onPlayMedia={(item) => openMediaPlayer(item)}
+        onPlayTrack={openTrackPlayer}
+        onPlayArchive={openArchivePlayer}
       />
 
       <main className="min-h-[calc(100vh-140px)]">
@@ -480,6 +526,12 @@ export default function App() {
                 onSeeAll={() => handleSeeAllCategory('cartoon')}
               />
 
+              {/* Dedicated Free Full Movies & Cartoons (MP4) section via Internet Archive */}
+              <FreeArchiveSection
+                onPlayArchiveItem={openArchivePlayer}
+                onNotify={showToast}
+              />
+
               {/* Quick Songs & Quran Recitations preview row */}
               <section className="space-y-4 px-4 sm:px-6 lg:px-10">
                 <div className="flex items-end justify-between gap-4">
@@ -533,7 +585,6 @@ export default function App() {
             tmdbApiKey={preferences.tmdbApiKey}
             savedIds={savedIds}
             initialCategory={exploreCategory}
-            searchInputRef={searchInputRef}
             onSelect={setSelectedMedia}
             onPlay={(item) => openMediaPlayer(item)}
           />
@@ -603,7 +654,7 @@ export default function App() {
           tmdbApiKey={preferences.tmdbApiKey}
           isSaved={savedIds.has(selectedMedia.id)}
           isDownloaded={downloadedIds.has(selectedMedia.id)}
-          onPlay={(item, ytId) => openMediaPlayer(item, ytId)}
+          onPlay={(item, ytId, mode) => openMediaPlayer(item, ytId, mode)}
           onToggleSave={toggleSaveMedia}
           onSaveOffline={(item) => enqueueDownload(mediaToVault(item))}
           onClose={() => setSelectedMedia(null)}

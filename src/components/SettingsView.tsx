@@ -56,7 +56,7 @@ export function SettingsView({
   };
 
   return (
-    <div className="mx-auto max-w-4xl space-y-8 px-4 pb-12 pt-22 sm:px-6 md:pt-24 lg:px-8">
+    <div className="mx-auto max-w-4xl space-y-8 px-4 pb-12 pt-30 sm:px-6 md:pt-24 lg:px-8">
       <div className="space-y-1">
         <h1 className="font-display text-2xl font-bold tracking-tight text-white sm:text-3xl">
           Profile &amp; Settings

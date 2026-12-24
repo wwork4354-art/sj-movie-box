@@ -1,0 +1,313 @@
+import type { ArchiveItem, MediaCategory } from '../types';
+import { isTextFamilySafe } from './safeFilter';
+
+/**
+ * Curated verified public-domain, strictly family-friendly full-length movies & cartoons
+ * hosted on the Internet Archive (archive.org).
+ */
+export const CURATED_ARCHIVE_ITEMS: ArchiveItem[] = [
+  {
+    id: 'arc-gullivers-travels',
+    identifier: 'GulliversTravels1939_201707',
+    title: "Gulliver's Travels",
+    kind: 'cartoon',
+    year: 1939,
+    duration: '1h 16m',
+    description:
+      'Classic Fleischer Studios full-length animated adventure where a shipwrecked traveler washes ashore in the miniature kingdom of Lilliput.',
+    creator: 'Fleischer Studios · Public Domain',
+    thumbnailUrl: 'https://archive.org/services/img/GulliversTravels1939_201707',
+    accentTone: 'rose',
+  },
+  {
+    id: 'arc-big-buck-bunny',
+    identifier: 'BigBuckBunny_124',
+    title: 'Big Buck Bunny (Full HD)',
+    kind: 'cartoon',
+    year: 2008,
+    duration: '10m · Full Short',
+    description:
+      'Open-source 3D animated family comedy by Blender Foundation following a kind-hearted rabbit restoring peace in his forest meadow.',
+    creator: 'Blender Foundation · CC Open',
+    thumbnailUrl: 'https://archive.org/services/img/BigBuckBunny_124',
+    accentTone: 'emerald',
+  },
+  {
+    id: 'arc-the-general',
+    identifier: 'The_General_Buster_Keaton',
+    title: 'The General',
+    kind: 'movie',
+    year: 1926,
+    duration: '1h 19m',
+    description:
+      'Buster Keaton’s celebrated full-length action-comedy epic featuring legendary real-steam locomotive stunts and timeless humor.',
+    creator: 'Buster Keaton · Public Domain',
+    thumbnailUrl: 'https://archive.org/services/img/The_General_Buster_Keaton',
+    accentTone: 'amber',
+  },
+  {
+    id: 'arc-superman-monsters',
+    identifier: 'superman_the_mechanical_monsters',
+    title: 'Superman: The Mechanical Monsters',
+    kind: 'cartoon',
+    year: 1941,
+    duration: '10m · Classic Cartoon',
+    description:
+      'Iconic restored Fleischer animated adventure pitting Superman against giant flying robots across Metropolis.',
+    creator: 'Fleischer Studios · Public Domain',
+    thumbnailUrl: 'https://archive.org/services/img/superman_the_mechanical_monsters',
+    accentTone: 'indigo',
+  },
+  {
+    id: 'arc-his-girl-friday',
+    identifier: 'his_girl_friday',
+    title: 'His Girl Friday',
+    kind: 'movie',
+    year: 1940,
+    duration: '1h 32m',
+    description:
+      'Fast-paced screwball newsroom comedy directed by Howard Hawks starring Cary Grant and Rosalind Russell.',
+    creator: 'Howard Hawks · Public Domain',
+    thumbnailUrl: 'https://archive.org/services/img/his_girl_friday',
+    accentTone: 'slate',
+  },
+  {
+    id: 'arc-royal-wedding',
+    identifier: 'royal_wedding',
+    title: 'Royal Wedding',
+    kind: 'movie',
+    year: 1951,
+    duration: '1h 33m',
+    description:
+      'Joyful Technicolor musical comedy following a brother-and-sister dance team performing in London during a royal celebration.',
+    creator: 'MGM Classic · Public Domain',
+    thumbnailUrl: 'https://archive.org/services/img/royal_wedding',
+    accentTone: 'teal',
+  },
+  {
+    id: 'arc-sherlock-woman-green',
+    identifier: 'Sherlock.Holmes.The.Woman.in.Green.1945',
+    title: 'Sherlock Holmes: The Woman in Green',
+    kind: 'movie',
+    year: 1945,
+    duration: '1h 08m',
+    description:
+      'Classic Basil Rathbone mystery where Sherlock Holmes and Dr. Watson unravel an elaborate deception in London.',
+    creator: 'Universal Classic · Public Domain',
+    thumbnailUrl: 'https://archive.org/services/img/Sherlock.Holmes.The.Woman.in.Green.1945',
+    accentTone: 'indigo',
+  },
+  {
+    id: 'arc-cartoon-classics-vol1',
+    identifier: 'cartoon-classics-vol-1-25-favorite-cartoons-3-hours',
+    title: '25 Classic Cartoons Marathon',
+    kind: 'cartoon',
+    year: 1945,
+    duration: '3h 00m · Collection',
+    description:
+      'Three-hour family marathon featuring 25 beloved vintage public-domain cartoons in full length.',
+    creator: 'Classic Animation Vault',
+    thumbnailUrl:
+      'https://archive.org/services/img/cartoon-classics-vol-1-25-favorite-cartoons-3-hours',
+    accentTone: 'crimson',
+  },
+];
+
+interface ArchiveFileEntry {
+  name: string;
+  format?: string;
+  size?: string;
+  source?: string;
+}
+
+const resolvedUrlCache = new Map<string, string>();
+
+/**
+ * Resolves a real, direct playable & downloadable MP4 URL from Internet Archive metadata JSON.
+ */
+export async function resolveArchiveMp4Url(identifier: string): Promise<string | null> {
+  if (resolvedUrlCache.has(identifier)) {
+    return resolvedUrlCache.get(identifier) ?? null;
+  }
+
+  try {
+    const res = await fetch(`https://archive.org/metadata/${encodeURIComponent(identifier)}`);
+    if (!res.ok) return null;
+    const data = (await res.json()) as { files?: ArchiveFileEntry[] };
+    const files = Array.isArray(data.files) ? data.files : [];
+
+    // Filter strictly to safe .mp4 video files
+    const mp4Files = files.filter(
+      (f) =>
+        f.name &&
+        f.name.toLowerCase().endsWith('.mp4') &&
+        !f.name.toLowerCase().includes('trailer') &&
+        !f.name.toLowerCase().includes('sample') &&
+        isTextFamilySafe(f.name)
+    );
+
+    if (mp4Files.length === 0) return null;
+
+    // Prefer original h.264/MPEG4 mp4 with reasonable file size (avoid tiny previews)
+    mp4Files.sort((a, b) => {
+      const aScore = (a.format?.toLowerCase().includes('mpeg4') ? 2 : 0) + (a.source === 'original' ? 1 : 0);
+      const bScore = (b.format?.toLowerCase().includes('mpeg4') ? 2 : 0) + (b.source === 'original' ? 1 : 0);
+      if (aScore !== bScore) return bScore - aScore;
+      const aSize = Number(a.size || 0);
+      const bSize = Number(b.size || 0);
+      return bSize - aSize;
+    });
+
+    const chosen = mp4Files[0];
+    const encodedPath = chosen.name
+      .split('/')
+      .map((part) => encodeURIComponent(part))
+      .join('/');
+    const url = `https://archive.org/download/${encodeURIComponent(identifier)}/${encodedPath}`;
+    resolvedUrlCache.set(identifier, url);
+    return url;
+  } catch {
+    return null;
+  }
+}
+
+interface ArchiveSearchDoc {
+  identifier: string;
+  title?: string;
+  description?: string | string[];
+  year?: number | string;
+  creator?: string | string[];
+  collection?: string | string[];
+}
+
+/**
+ * Searches Internet Archive public-domain movies & cartoons with strict family-friendly filters.
+ */
+export async function searchArchiveOrgSafe(
+  query: string,
+  kind: 'all' | 'movie' | 'cartoon' = 'all',
+  signal?: AbortSignal
+): Promise<ArchiveItem[]> {
+  const cleaned = query.trim();
+  if (cleaned && !isTextFamilySafe(cleaned)) return [];
+
+  const collectionClause =
+    kind === 'cartoon'
+      ? '(collection:animationandcartoons OR subject:cartoon OR subject:animation)'
+      : kind === 'movie'
+        ? '(collection:feature_films OR collection:moviesandfilms)'
+        : '(collection:feature_films OR collection:animationandcartoons)';
+
+  const textClause = cleaned ? `AND (title:(${cleaned}) OR description:(${cleaned}))` : '';
+  const safetyExclusions =
+    'AND -subject:(adult OR erotica OR xxx OR nsfw OR gore OR horror OR explicit OR nudity)';
+
+  const q = `mediatype:movies AND format:MPEG4 AND ${collectionClause} ${textClause} ${safetyExclusions}`;
+  const url = `https://archive.org/advancedsearch.php?q=${encodeURIComponent(
+    q
+  )}&fl[]=identifier&fl[]=title&fl[]=description&fl[]=year&fl[]=creator&fl[]=collection&sort[]=downloads+desc&rows=12&page=1&output=json`;
+
+  try {
+    const res = await fetch(url, { signal });
+    if (!res.ok) return [];
+    const data = (await res.json()) as { response?: { docs?: ArchiveSearchDoc[] } };
+    const docs = data.response?.docs ?? [];
+
+    return docs
+      .filter((d) => {
+        const desc = Array.isArray(d.description) ? d.description.join(' ') : d.description ?? '';
+        return (
+          Boolean(d.identifier) &&
+          isTextFamilySafe(d.title) &&
+          isTextFamilySafe(desc) &&
+          isTextFamilySafe(d.identifier)
+        );
+      })
+      .map((d) => {
+        const rawDesc = Array.isArray(d.description)
+          ? d.description.join(' ')
+          : d.description ?? 'Public-domain full-length video on Internet Archive.';
+        const cleanDesc = rawDesc.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
+        const creatorStr = Array.isArray(d.creator) ? d.creator[0] : d.creator;
+        const coll = Array.isArray(d.collection) ? d.collection.join(' ') : d.collection ?? '';
+        const isCartoon =
+          kind === 'cartoon' ||
+          coll.toLowerCase().includes('animation') ||
+          coll.toLowerCase().includes('cartoon') ||
+          (d.title ?? '').toLowerCase().includes('cartoon');
+
+        return {
+          id: `arc-${d.identifier}`,
+          identifier: d.identifier,
+          title: (d.title || d.identifier).slice(0, 72),
+          kind: isCartoon ? 'cartoon' : 'movie',
+          year: Number(String(d.year || '1945').slice(0, 4)) || 1945,
+          duration: isCartoon ? 'Full Cartoon · MP4' : 'Full Movie · MP4',
+          description: cleanDesc.slice(0, 180) || 'Free public-domain full-length MP4 stream.',
+          creator: creatorStr || 'Internet Archive · Public Domain',
+          thumbnailUrl: `https://archive.org/services/img/${encodeURIComponent(d.identifier)}`,
+          accentTone: isCartoon ? 'rose' : 'amber',
+        };
+      });
+  } catch {
+    return [];
+  }
+}
+
+export interface OfficialChannelPreset {
+  id: string;
+  label: string;
+  querySuffix: string;
+}
+
+export const OFFICIAL_CHANNEL_PRESETS: OfficialChannelPreset[] = [
+  { id: 'auto', label: 'Auto Best', querySuffix: '' },
+  { id: 'goldmines', label: 'Goldmines', querySuffix: 'Goldmines full movie' },
+  { id: 'shemaroo', label: 'Shemaroo', querySuffix: 'Shemaroo full movie' },
+  { id: 'humtv', label: 'Hum TV', querySuffix: 'Hum TV full episode' },
+  { id: 'ary', label: 'ARY Digital', querySuffix: 'ARY Digital full episode' },
+  { id: 'tseries', label: 'T-Series', querySuffix: 'T-Series full video' },
+  { id: 'cartoons', label: 'Official Cartoons', querySuffix: 'official full episode cartoon' },
+];
+
+/**
+ * Builds a family-safe full-length official YouTube search query tailored to the title's category.
+ */
+export function buildFullYouTubeSearchQuery(
+  title: string,
+  category?: MediaCategory,
+  channelPresetId?: string
+): string {
+  const safeTitle = title.trim();
+  const preset = OFFICIAL_CHANNEL_PRESETS.find((p) => p.id === channelPresetId);
+  if (preset && preset.querySuffix) {
+    return `${safeTitle} ${preset.querySuffix}`;
+  }
+
+  switch (category) {
+    case 'bollywood':
+      return `${safeTitle} full movie official Goldmines OR Shemaroo`;
+    case 'south_indian':
+      return `${safeTitle} full movie hindi dubbed official Goldmines`;
+    case 'punjabi':
+      return `${safeTitle} full punjabi movie official`;
+    case 'pak_drama':
+      return `${safeTitle} full episode official Hum TV OR ARY Digital`;
+    case 'turkish_drama':
+      return `${safeTitle} full episode urdu dubbed official`;
+    case 'cartoon':
+      return `${safeTitle} full episode official cartoon kids`;
+    case 'series':
+      return `${safeTitle} episode 1 full official`;
+    default:
+      return `${safeTitle} full movie official`;
+  }
+}
+
+export function buildYouTubeSearchEmbedUrl(query: string, langCode = 'en'): string {
+  return `https://www.youtube-nocookie.com/embed?listType=search&list=${encodeURIComponent(
+    query
+  )}&rel=0&modestbranding=1&hl=${encodeURIComponent(langCode)}&cc_lang_pref=${encodeURIComponent(
+    langCode
+  )}`;
+}

@@ -4,6 +4,8 @@ import {
   Bookmark,
   Check,
   Download,
+  ExternalLink,
+  Film,
   Globe,
   Link2,
   ListMusic,
@@ -11,6 +13,7 @@ import {
   Minimize,
   Play,
   Settings2,
+  Tv,
   Upload,
   X,
 } from 'lucide-react';
@@ -24,6 +27,11 @@ import type {
   PlayerSession,
   QualityOption,
 } from '../types';
+import {
+  OFFICIAL_CHANNEL_PRESETS,
+  buildFullYouTubeSearchQuery,
+  buildYouTubeSearchEmbedUrl,
+} from '../utils/archive';
 import { parseM3UPlaylist, validateStreamUrl } from '../utils/safeFilter';
 
 interface VideoPlayerModalProps {
@@ -56,6 +64,16 @@ export function VideoPlayerModal({
   const hlsRef = useRef<Hls | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
+  const isMusicSession = Boolean(session.musicTrack);
+  const hasDirectMp4 = Boolean(session.directVideoUrl);
+
+  const [playMode, setPlayMode] = useState<'full' | 'trailer' | 'mp4'>(() => {
+    if (session.initialMode) return session.initialMode;
+    if (session.isCustomStream || hasDirectMp4) return 'mp4';
+    if (isMusicSession) return 'trailer';
+    return 'full';
+  });
+  const [channelPreset, setChannelPreset] = useState<string>('auto');
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [showCustomBar, setShowCustomBar] = useState(Boolean(session.isCustomStream));
   const [customInput, setCustomInput] = useState(session.directVideoUrl ?? '');
@@ -80,7 +98,7 @@ export function VideoPlayerModal({
     }
   }, [session.youtubeId, activeYoutubeId, activeDirectUrl]);
 
-  // Escape key closes modal; F toggles fullscreen
+  // Escape closes modal; F toggles fullscreen
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
@@ -115,7 +133,7 @@ export function VideoPlayerModal({
     };
   }, []);
 
-  // Attach HLS.js / HTML5 video for direct streams
+  // Attach HLS.js / HTML5 video for direct MP4/M3U8 streams
   useEffect(() => {
     const video = videoRef.current;
     if (hlsRef.current) {
@@ -123,7 +141,7 @@ export function VideoPlayerModal({
       hlsRef.current = null;
     }
 
-    if (!activeDirectUrl || activeYoutubeId || !video) {
+    if (playMode !== 'mp4' || !activeDirectUrl || !video) {
       return;
     }
 
@@ -163,7 +181,7 @@ export function VideoPlayerModal({
         hlsRef.current = null;
       }
     };
-  }, [activeDirectUrl, activeYoutubeId]);
+  }, [activeDirectUrl, playMode]);
 
   const toggleFullscreen = async () => {
     const node = containerRef.current;
@@ -190,12 +208,12 @@ export function VideoPlayerModal({
     if (check.youtubeId) {
       setActiveDirectUrl(undefined);
       setActiveYoutubeId(check.youtubeId);
+      setPlayMode('trailer');
       setActiveTitle('Custom YouTube Stream');
       setActiveSubtitle(`Playing via safe embed · ${selectedLang.name}`);
       return;
     }
 
-    // If user pasted an M3U playlist file (not single m3u8 manifest), attempt to parse channels
     if (check.url.toLowerCase().endsWith('.m3u')) {
       try {
         const res = await fetch(check.url);
@@ -207,18 +225,20 @@ export function VideoPlayerModal({
             setShowPlaylist(true);
             setActiveYoutubeId(undefined);
             setActiveDirectUrl(channels[0].url);
+            setPlayMode('mp4');
             setActiveTitle(channels[0].name);
             setActiveSubtitle(`M3U Playlist · ${channels.length} safe channels`);
             return;
           }
         }
       } catch {
-        // Fall through to direct playback attempt
+        // Fall through to direct playback
       }
     }
 
     setActiveYoutubeId(undefined);
     setActiveDirectUrl(check.url);
+    setPlayMode('mp4');
     setActiveTitle('Custom Stream');
     setActiveSubtitle(check.isHls ? 'HLS / M3U8 Adaptive Stream' : 'Direct Video Stream');
   };
@@ -239,6 +259,7 @@ export function VideoPlayerModal({
       setShowPlaylist(true);
       setActiveYoutubeId(undefined);
       setActiveDirectUrl(channels[0].url);
+      setPlayMode('mp4');
       setActiveTitle(channels[0].name);
       setActiveSubtitle(`${channels[0].group} · ${channels.length} channels loaded`);
     };
@@ -247,28 +268,53 @@ export function VideoPlayerModal({
   };
 
   const selectChannel = (ch: M3UChannel) => {
-    const ytCheck = validateStreamUrl(ch.url);
-    if (!ytCheck.valid) {
-      setStreamError(ytCheck.error ?? 'Blocked stream URL');
+    const check = validateStreamUrl(ch.url);
+    if (!check.valid) {
+      setStreamError(check.error ?? 'Blocked stream URL');
       return;
     }
     setStreamError(null);
-    if (ytCheck.youtubeId) {
+    if (check.youtubeId) {
       setActiveDirectUrl(undefined);
-      setActiveYoutubeId(ytCheck.youtubeId);
+      setActiveYoutubeId(check.youtubeId);
+      setPlayMode('trailer');
     } else {
       setActiveYoutubeId(undefined);
-      setActiveDirectUrl(ytCheck.url);
+      setActiveDirectUrl(check.url);
+      setPlayMode('mp4');
     }
     setActiveTitle(ch.name);
     setActiveSubtitle(`${ch.group} · ${selectedLang.name}`);
   };
 
-  const youtubeSrc = activeYoutubeId
-    ? `https://www.youtube-nocookie.com/embed/${activeYoutubeId}?autoplay=1&rel=0&modestbranding=1&hl=${encodeURIComponent(
-        selectedLang.ytCode
-      )}&cc_lang_pref=${encodeURIComponent(selectedLang.ytCode)}`
-    : null;
+  const fullModeLabel =
+    session.mediaItem?.category === 'pak_drama' ||
+    session.mediaItem?.category === 'turkish_drama' ||
+    session.mediaItem?.category === 'series' ||
+    session.mediaItem?.category === 'cartoon'
+      ? 'Watch Full Episode'
+      : 'Watch Full Movie';
+
+  const fullSearchQuery = buildFullYouTubeSearchQuery(
+    activeTitle,
+    session.mediaItem?.category,
+    channelPreset
+  );
+
+  const iframeSrc =
+    playMode === 'full' && !session.isCustomStream && !isMusicSession
+      ? buildYouTubeSearchEmbedUrl(fullSearchQuery, selectedLang.ytCode)
+      : playMode === 'trailer' && activeYoutubeId
+        ? `https://www.youtube-nocookie.com/embed/${activeYoutubeId}?autoplay=1&rel=0&modestbranding=1&hl=${encodeURIComponent(
+            selectedLang.ytCode
+          )}&cc_lang_pref=${encodeURIComponent(selectedLang.ytCode)}`
+        : null;
+
+  const isDirectMp4Downloadable =
+    Boolean(activeDirectUrl) &&
+    activeDirectUrl!.toLowerCase().includes('.mp4');
+
+  const showModeSwitcher = !session.isCustomStream && !isMusicSession;
 
   return (
     <div
@@ -309,7 +355,6 @@ export function VideoPlayerModal({
             <span className="hidden sm:inline">M3U Link</span>
           </button>
 
-          {/* Playlist drawer toggle when loaded */}
           {playlist.length > 0 ? (
             <button
               type="button"
@@ -322,7 +367,6 @@ export function VideoPlayerModal({
             </button>
           ) : null}
 
-          {/* Fullscreen toggle */}
           <button
             type="button"
             onClick={toggleFullscreen}
@@ -336,7 +380,6 @@ export function VideoPlayerModal({
             )}
           </button>
 
-          {/* Close player */}
           <button
             type="button"
             onClick={onClose}
@@ -347,6 +390,94 @@ export function VideoPlayerModal({
           </button>
         </div>
       </div>
+
+      {/* Mode Switcher Bar: Watch Full Movie / Full Episode vs Official Trailer vs Direct MP4 */}
+      {showModeSwitcher ? (
+        <div className="shrink-0 border-b border-white/10 bg-[#0e0e13] px-3 py-2 sm:px-5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="inline-flex flex-wrap items-center gap-1 rounded-lg bg-zinc-950 p-1">
+              {hasDirectMp4 ? (
+                <button
+                  type="button"
+                  onClick={() => setPlayMode('mp4')}
+                  className={`inline-flex min-h-[34px] cursor-pointer items-center gap-1.5 rounded-md px-3 text-xs font-semibold transition-colors ${
+                    playMode === 'mp4'
+                      ? 'bg-[#e50914] text-white'
+                      : 'text-zinc-400 hover:text-white'
+                  }`}
+                >
+                  <Film className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>Full MP4 (Direct)</span>
+                </button>
+              ) : null}
+
+              <button
+                type="button"
+                onClick={() => setPlayMode('full')}
+                className={`inline-flex min-h-[34px] cursor-pointer items-center gap-1.5 rounded-md px-3 text-xs font-semibold transition-colors ${
+                  playMode === 'full'
+                    ? 'bg-[#e50914] text-white'
+                    : 'text-zinc-400 hover:text-white'
+                }`}
+              >
+                <Tv className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>{fullModeLabel}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setPlayMode('trailer')}
+                className={`inline-flex min-h-[34px] cursor-pointer items-center gap-1.5 rounded-md px-3 text-xs font-semibold transition-colors ${
+                  playMode === 'trailer'
+                    ? 'bg-[#e50914] text-white'
+                    : 'text-zinc-400 hover:text-white'
+                }`}
+              >
+                <Play className="h-3.5 w-3.5 fill-current" aria-hidden="true" />
+                <span>Official Trailer</span>
+              </button>
+            </div>
+
+            {playMode === 'full' ? (
+              <a
+                href={`https://www.youtube.com/results?search_query=${encodeURIComponent(
+                  fullSearchQuery
+                )}`}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex min-h-[34px] shrink-0 items-center gap-1.5 rounded-lg border border-white/10 bg-zinc-900 px-3 text-xs font-medium text-zinc-200 transition-colors hover:bg-zinc-800 hover:text-white"
+              >
+                <span>Open Full on YouTube</span>
+                <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+              </a>
+            ) : null}
+          </div>
+
+          {/* Official Full-Length Channel Selector when in Full Movie / Episode mode */}
+          {playMode === 'full' ? (
+            <div className="cinema-scroll mt-2 flex items-center gap-1.5 overflow-x-auto pb-0.5">
+              <span className="mr-1 shrink-0 text-[11px] text-zinc-500">Official source:</span>
+              {OFFICIAL_CHANNEL_PRESETS.map((preset) => {
+                const active = channelPreset === preset.id;
+                return (
+                  <button
+                    key={preset.id}
+                    type="button"
+                    onClick={() => setChannelPreset(preset.id)}
+                    className={`min-h-[28px] shrink-0 cursor-pointer whitespace-nowrap rounded-md px-2.5 text-[11px] font-medium transition-colors ${
+                      active
+                        ? 'bg-zinc-200 text-zinc-950'
+                        : 'bg-zinc-900 text-zinc-400 hover:bg-zinc-800 hover:text-zinc-200'
+                    }`}
+                  >
+                    {preset.label}
+                  </button>
+                );
+              })}
+            </div>
+          ) : null}
+        </div>
+      ) : null}
 
       {/* Expandable Custom Stream / M3U URL Bar */}
       {showCustomBar ? (
@@ -415,29 +546,33 @@ export function VideoPlayerModal({
       {/* Main Landscape Stage */}
       <div className="relative flex min-h-0 flex-1 overflow-hidden">
         <div className="relative flex flex-1 items-center justify-center bg-black">
-          {youtubeSrc ? (
-            <iframe
-              key={`${activeYoutubeId}-${selectedLang.ytCode}`}
-              src={youtubeSrc}
-              title={activeTitle}
-              allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; fullscreen"
-              allowFullScreen
-              className="h-full w-full border-0"
-            />
-          ) : activeDirectUrl ? (
+          {playMode === 'mp4' && activeDirectUrl ? (
             <video
               ref={videoRef}
               controls
               playsInline
               className="max-h-full w-full bg-black object-contain"
             />
+          ) : iframeSrc ? (
+            <iframe
+              key={`${playMode}-${channelPreset}-${activeYoutubeId ?? 'search'}-${selectedLang.ytCode}`}
+              src={iframeSrc}
+              title={activeTitle}
+              allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; fullscreen"
+              allowFullScreen
+              className="h-full w-full border-0"
+            />
           ) : (
             <div className="max-w-md space-y-3 px-6 text-center">
               <p className="font-display text-lg font-semibold text-white">
-                Paste any stream or M3U link above
+                {session.isCustomStream
+                  ? 'Paste any stream or M3U link above'
+                  : 'Loading official video stream...'}
               </p>
               <p className="text-sm text-zinc-400">
-                Supports HLS (.m3u8), M3U playlists, direct MP4/WebM links, and safe YouTube links in landscape fullscreen.
+                {session.isCustomStream
+                  ? 'Supports HLS (.m3u8), M3U playlists, direct MP4/WebM links, and safe YouTube links in landscape fullscreen.'
+                  : 'You can also switch between Watch Full Movie / Full Episode and Official Trailer using the buttons above.'}
               </p>
             </div>
           )}
@@ -491,9 +626,8 @@ export function VideoPlayerModal({
         ) : null}
       </div>
 
-      {/* Bottom Controls Strip: Quality (4K IMAX–480p), 13 Languages, Watchlist, Offline Vault */}
+      {/* Bottom Controls Strip */}
       <div className="relative shrink-0 border-t border-white/10 bg-[#09090b]/95 px-3 py-2.5 backdrop-blur-md sm:px-5 sm:py-3">
-        {/* Popover Menus */}
         {showSettingsMenu === 'quality' ? (
           <div className="mb-3 rounded-xl border border-white/10 bg-[#141418] p-3">
             <div className="mb-2 flex items-center justify-between">
@@ -607,7 +741,31 @@ export function VideoPlayerModal({
             </button>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            {isDirectMp4Downloadable ? (
+              <a
+                href={activeDirectUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                download={`${activeTitle.replace(/[^a-z0-9]+/gi, '_')}.mp4`}
+                className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg border border-emerald-500/30 bg-emerald-950/50 px-3 text-xs font-semibold text-emerald-200 transition-colors hover:bg-emerald-900/60"
+              >
+                <Download className="h-4 w-4" aria-hidden="true" />
+                <span>Download MP4</span>
+              </a>
+            ) : null}
+
+            <a
+              href="https://workers.dev"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg bg-[#e50914] px-3.5 text-xs font-semibold text-white transition-colors hover:bg-[#c80711]"
+            >
+              <Download className="h-4 w-4" aria-hidden="true" />
+              <span>Download via SJ Downloader</span>
+              <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+            </a>
+
             {!session.isCustomStream ? (
               <>
                 <button
@@ -620,7 +778,7 @@ export function VideoPlayerModal({
                   ) : (
                     <Bookmark className="h-4 w-4" aria-hidden="true" />
                   )}
-                  <span>{isSaved ? 'Saved' : 'Watchlist'}</span>
+                  <span className="hidden sm:inline">{isSaved ? 'Saved' : 'Watchlist'}</span>
                 </button>
                 <button
                   type="button"
@@ -632,7 +790,7 @@ export function VideoPlayerModal({
                   ) : (
                     <Download className="h-4 w-4" aria-hidden="true" />
                   )}
-                  <span>{isDownloaded ? 'In Vault' : 'Offline Vault'}</span>
+                  <span className="hidden sm:inline">{isDownloaded ? 'In Vault' : 'Vault'}</span>
                 </button>
               </>
             ) : null}
