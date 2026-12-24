@@ -1,0 +1,244 @@
+import type { M3UChannel, MediaItem } from '../types';
+
+/**
+ * Strict 100% family-friendly filter.
+ * Always enforced across TMDB calls, search queries, music searches, and custom stream metadata.
+ */
+const BLOCKED_KEYWORDS: readonly string[] = [
+  'porn',
+  'porno',
+  'pornography',
+  'xxx',
+  'nsfw',
+  'hentai',
+  'erotic',
+  'erotica',
+  'explicit',
+  'nude',
+  'nudity',
+  'naked',
+  'sex',
+  'sexual',
+  'sexuality',
+  'adult only',
+  '18+',
+  'x-rated',
+  'nc-17',
+  'nc17',
+  'r-18',
+  'r18',
+  'softcore',
+  'hardcore',
+  'playboy',
+  'stripper',
+  'striptease',
+  'escort',
+  'fetish',
+  'bdsm',
+  'brothel',
+  'camgirl',
+  'onlyfans',
+  'uncensored',
+  'gore',
+  'splatter',
+  'snuff',
+  'ecchi',
+  'harem',
+  'milf',
+  'seduction',
+  'lust',
+  'boobs',
+  'breasts',
+  'bikini contest',
+  'intimate scene',
+  'hot scene',
+  'bold scene',
+  'kissing scene',
+  'item song',
+];
+
+const BLOCKED_REGEX = new RegExp(
+  `\\b(${BLOCKED_KEYWORDS.map((kw) => kw.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')})\\b`,
+  'i'
+);
+
+export function isTextFamilySafe(text: string | undefined | null): boolean {
+  if (!text) return true;
+  const normalized = text.toLowerCase();
+  if (normalized.includes('18+') || normalized.includes('xxx') || normalized.includes('nsfw')) {
+    return false;
+  }
+  return !BLOCKED_REGEX.test(normalized);
+}
+
+export function sanitizeSearchQuery(query: string): {
+  safe: boolean;
+  cleaned: string;
+  reason?: string;
+} {
+  const cleaned = query.trim();
+  if (!cleaned) {
+    return { safe: true, cleaned: '' };
+  }
+  if (!isTextFamilySafe(cleaned)) {
+    return {
+      safe: false,
+      cleaned: '',
+      reason:
+        'Blocked by the strict Family-Friendly Safe Filter. Adult, explicit, or 18+ searches are hidden across Jatt CineGen — MOVIX.',
+    };
+  }
+  return { safe: true, cleaned };
+}
+
+export function filterMediaItems(items: MediaItem[]): MediaItem[] {
+  return items.filter(
+    (item) =>
+      isTextFamilySafe(item.title) &&
+      isTextFamilySafe(item.overview) &&
+      isTextFamilySafe(item.genre)
+  );
+}
+
+export function isTmdbRecordFamilySafe(record: {
+  adult?: boolean;
+  title?: string;
+  name?: string;
+  overview?: string;
+  original_title?: string;
+  original_name?: string;
+}): boolean {
+  if (record.adult === true) return false;
+  return (
+    isTextFamilySafe(record.title) &&
+    isTextFamilySafe(record.name) &&
+    isTextFamilySafe(record.overview) &&
+    isTextFamilySafe(record.original_title) &&
+    isTextFamilySafe(record.original_name)
+  );
+}
+
+/**
+ * Validates custom stream URLs so only http/https streams are permitted
+ * and explicit keywords in the URL are blocked.
+ */
+export function validateStreamUrl(rawUrl: string): {
+  valid: boolean;
+  url: string;
+  isHls: boolean;
+  youtubeId?: string;
+  error?: string;
+} {
+  const trimmed = rawUrl.trim();
+  if (!trimmed) {
+    return { valid: false, url: '', isHls: false, error: 'Please paste a stream or video link.' };
+  }
+
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    return {
+      valid: false,
+      url: '',
+      isHls: false,
+      error: 'Please enter a valid URL starting with https:// or http://.',
+    };
+  }
+
+  if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+    return {
+      valid: false,
+      url: '',
+      isHls: false,
+      error: 'Only http:// and https:// video links are supported.',
+    };
+  }
+
+  if (!isTextFamilySafe(decodeURIComponent(trimmed))) {
+    return {
+      valid: false,
+      url: '',
+      isHls: false,
+      error: 'This link was blocked by the Family-Friendly Safe Filter.',
+    };
+  }
+
+  const youtubeId = extractYouTubeId(trimmed);
+  const pathLower = parsed.pathname.toLowerCase();
+  const isHls =
+    pathLower.endsWith('.m3u8') ||
+    pathLower.endsWith('.m3u') ||
+    trimmed.toLowerCase().includes('.m3u8?');
+
+  return {
+    valid: true,
+    url: parsed.toString(),
+    isHls,
+    youtubeId: youtubeId ?? undefined,
+  };
+}
+
+export function extractYouTubeId(url: string): string | null {
+  try {
+    const parsed = new URL(url);
+    const host = parsed.hostname.replace(/^www\./, '');
+    if (host === 'youtu.be') {
+      const id = parsed.pathname.slice(1).split('/')[0];
+      return /^[a-zA-Z0-9_-]{11}$/.test(id) ? id : null;
+    }
+    if (host === 'youtube.com' || host === 'm.youtube.com' || host === 'youtube-nocookie.com') {
+      const v = parsed.searchParams.get('v');
+      if (v && /^[a-zA-Z0-9_-]{11}$/.test(v)) return v;
+      const parts = parsed.pathname.split('/').filter(Boolean);
+      const embedIdx = parts.findIndex((p) => p === 'embed' || p === 'shorts' || p === 'live');
+      if (embedIdx !== -1 && parts[embedIdx + 1] && /^[a-zA-Z0-9_-]{11}$/.test(parts[embedIdx + 1])) {
+        return parts[embedIdx + 1];
+      }
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+/**
+ * Parses an M3U playlist text (#EXTM3U / #EXTINF lines) into playable family-safe channels.
+ */
+export function parseM3UPlaylist(content: string): M3UChannel[] {
+  const lines = content.split(/\r?\n/).map((l) => l.trim());
+  const channels: M3UChannel[] = [];
+  let pendingName = '';
+  let pendingGroup = 'General';
+  let pendingLogo: string | undefined;
+
+  for (const line of lines) {
+    if (!line) continue;
+    if (line.startsWith('#EXTINF')) {
+      const groupMatch = line.match(/group-title="([^"]*)"/i);
+      const logoMatch = line.match(/tvg-logo="([^"]*)"/i);
+      const commaIdx = line.lastIndexOf(',');
+      pendingName = commaIdx !== -1 ? line.slice(commaIdx + 1).trim() : 'Channel';
+      pendingGroup = groupMatch ? groupMatch[1].trim() || 'General' : 'General';
+      pendingLogo = logoMatch ? logoMatch[1].trim() : undefined;
+      continue;
+    }
+    if (line.startsWith('#')) continue;
+
+    const check = validateStreamUrl(line);
+    if (check.valid && isTextFamilySafe(pendingName) && isTextFamilySafe(pendingGroup)) {
+      channels.push({
+        id: `m3u-${channels.length}-${Date.now()}`,
+        name: pendingName || `Stream ${channels.length + 1}`,
+        group: pendingGroup,
+        url: check.url,
+        logo: pendingLogo,
+      });
+    }
+    pendingName = '';
+    pendingGroup = 'General';
+    pendingLogo = undefined;
+  }
+
+  return channels;
+}

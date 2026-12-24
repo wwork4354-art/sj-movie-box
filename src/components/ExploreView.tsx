@@ -1,0 +1,230 @@
+import { useEffect, useState } from 'react';
+import { Play, Search, ShieldCheck, X } from 'lucide-react';
+import { CATEGORY_LABELS } from '../constants';
+import type { MediaCategory, MediaItem } from '../types';
+import { sanitizeSearchQuery } from '../utils/safeFilter';
+import { searchTmdbSafe } from '../utils/tmdb';
+import { PosterArtwork } from './PosterArtwork';
+
+interface ExploreViewProps {
+  catalog: MediaItem[];
+  tmdbApiKey: string;
+  savedIds: Set<string>;
+  initialCategory?: MediaCategory | 'all';
+  searchInputRef?: React.RefObject<HTMLInputElement | null>;
+  onSelect: (item: MediaItem) => void;
+  onPlay: (item: MediaItem) => void;
+}
+
+const FILTER_TABS: { id: MediaCategory | 'all'; label: string }[] = [
+  { id: 'all', label: 'All Titles' },
+  { id: 'movie', label: 'Hollywood' },
+  { id: 'bollywood', label: 'Bollywood' },
+  { id: 'punjabi', label: 'Punjabi' },
+  { id: 'south_indian', label: 'South Indian' },
+  { id: 'series', label: 'Web Series' },
+  { id: 'pak_drama', label: 'Pakistani Dramas' },
+  { id: 'turkish_drama', label: 'Turkish Dramas' },
+  { id: 'cartoon', label: 'Cartoons' },
+];
+
+export function ExploreView({
+  catalog,
+  tmdbApiKey,
+  initialCategory = 'all',
+  searchInputRef,
+  onSelect,
+  onPlay,
+}: ExploreViewProps) {
+  const [category, setCategory] = useState<MediaCategory | 'all'>(initialCategory);
+  const [query, setQuery] = useState('');
+  const [blockedMsg, setBlockedMsg] = useState<string | null>(null);
+  const [tmdbResults, setTmdbResults] = useState<MediaItem[]>([]);
+  const [searching, setSearching] = useState(false);
+
+  useEffect(() => {
+    setCategory(initialCategory);
+  }, [initialCategory]);
+
+  // Debounced safe TMDB live search
+  useEffect(() => {
+    const check = sanitizeSearchQuery(query);
+    if (!check.safe) {
+      setBlockedMsg(check.reason ?? 'Blocked by safe filter.');
+      setTmdbResults([]);
+      setSearching(false);
+      return;
+    }
+    setBlockedMsg(null);
+
+    if (!check.cleaned || !tmdbApiKey.trim()) {
+      setTmdbResults([]);
+      setSearching(false);
+      return;
+    }
+
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => {
+      setSearching(true);
+      void searchTmdbSafe(tmdbApiKey, check.cleaned, controller.signal)
+        .then((res) => setTmdbResults(res))
+        .catch(() => setTmdbResults([]))
+        .finally(() => setSearching(false));
+    }, 350);
+
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [query, tmdbApiKey]);
+
+  const check = sanitizeSearchQuery(query);
+  const localMatches = check.safe
+    ? catalog.filter((item) => {
+        if (category !== 'all' && item.category !== category) return false;
+        if (!check.cleaned) return true;
+        const q = check.cleaned.toLowerCase();
+        return (
+          item.title.toLowerCase().includes(q) ||
+          item.genre.toLowerCase().includes(q) ||
+          item.language.toLowerCase().includes(q) ||
+          item.overview.toLowerCase().includes(q) ||
+          item.cast.some((c) => c.toLowerCase().includes(q))
+        );
+      })
+    : [];
+
+  // Merge unique live TMDB search hits
+  const mergedMap = new Map<string, MediaItem>();
+  for (const item of localMatches) mergedMap.set(item.id, item);
+  for (const item of tmdbResults) {
+    if (category === 'all' || item.category === category) {
+      mergedMap.set(item.id, item);
+    }
+  }
+  const results = Array.from(mergedMap.values());
+
+  return (
+    <div className="mx-auto max-w-[1440px] space-y-6 px-4 pb-10 pt-22 sm:px-6 md:pt-24 lg:px-10">
+      <div className="space-y-2">
+        <h1 className="font-display text-2xl font-bold tracking-tight text-white sm:text-3xl">
+          Explore Catalog
+        </h1>
+        <p className="flex items-center gap-1.5 text-xs text-zinc-400 sm:text-sm">
+          <ShieldCheck className="h-4 w-4 text-emerald-400" aria-hidden="true" />
+          <span>Strict Family-Safe Filter is active across every row and search query.</span>
+        </p>
+      </div>
+
+      {/* Search bar */}
+      <div className="relative max-w-2xl">
+        <Search
+          className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-zinc-400"
+          aria-hidden="true"
+        />
+        <input
+          ref={searchInputRef}
+          type="search"
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+          placeholder="Search movies, Pakistani or Turkish dramas, cartoons, cast..."
+          className="min-h-[46px] w-full rounded-xl border border-white/10 bg-[#141418] pl-10 pr-10 text-sm text-white placeholder-zinc-500 transition-colors focus:border-[#e50914] focus:outline-none"
+        />
+        {query ? (
+          <button
+            type="button"
+            onClick={() => setQuery('')}
+            aria-label="Clear search"
+            className="absolute right-2.5 top-1/2 flex h-8 w-8 -translate-y-1/2 cursor-pointer items-center justify-center rounded-lg text-zinc-400 hover:bg-white/10 hover:text-white"
+          >
+            <X className="h-4 w-4" aria-hidden="true" />
+          </button>
+        ) : null}
+      </div>
+
+      {/* Interactive filter tabs */}
+      <div className="cinema-scroll flex items-center gap-2 overflow-x-auto pb-1">
+        {FILTER_TABS.map((tab) => {
+          const active = category === tab.id;
+          return (
+            <button
+              key={tab.id}
+              type="button"
+              onClick={() => setCategory(tab.id)}
+              className={`min-h-[40px] shrink-0 cursor-pointer whitespace-nowrap rounded-lg px-4 text-xs font-medium transition-colors sm:text-sm ${
+                active
+                  ? 'bg-[#e50914] text-white'
+                  : 'bg-zinc-900 text-zinc-300 hover:bg-zinc-800 hover:text-white'
+              }`}
+            >
+              {tab.label}
+            </button>
+          );
+        })}
+      </div>
+
+      {blockedMsg ? (
+        <div className="rounded-xl border border-amber-500/30 bg-amber-950/30 p-5 text-sm text-amber-200">
+          {blockedMsg}
+        </div>
+      ) : null}
+
+      {searching ? (
+        <p className="text-xs text-zinc-400">Searching TMDB safely (include_adult=false)...</p>
+      ) : null}
+
+      {/* Grid of matching titles */}
+      {results.length > 0 ? (
+        <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6">
+          {results.map((item) => (
+            <article key={item.id} className="group flex flex-col gap-2">
+              <div className="relative aspect-[3/4] w-full overflow-hidden rounded-xl bg-zinc-900">
+                <button
+                  type="button"
+                  onClick={() => onSelect(item)}
+                  className="block h-full w-full cursor-pointer"
+                >
+                  <PosterArtwork
+                    src={item.posterUrl}
+                    alt={item.title}
+                    title={item.title}
+                    subtitle={CATEGORY_LABELS[item.category]}
+                    tone={item.accentTone}
+                    className="transition-transform duration-300 group-hover:scale-105"
+                  />
+                </button>
+                <div className="pointer-events-none absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/85 to-transparent p-2.5 opacity-0 transition-opacity duration-200 group-hover:opacity-100">
+                  <button
+                    type="button"
+                    onClick={() => onPlay(item)}
+                    className="pointer-events-auto inline-flex min-h-[36px] w-full cursor-pointer items-center justify-center gap-1.5 rounded-lg bg-[#e50914] text-xs font-semibold text-white hover:bg-[#c80711]"
+                  >
+                    <Play className="h-3.5 w-3.5 fill-current" aria-hidden="true" />
+                    <span>Play</span>
+                  </button>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => onSelect(item)}
+                className="cursor-pointer space-y-0.5 text-left"
+              >
+                <h3 className="truncate text-sm font-medium text-zinc-100">{item.title}</h3>
+                <p className="truncate text-xs text-zinc-400 tabular-nums">
+                  {item.year} · {item.rating.toFixed(1)} · {item.genre}
+                </p>
+              </button>
+            </article>
+          ))}
+        </div>
+      ) : !blockedMsg ? (
+        <div className="rounded-xl border border-white/10 bg-[#121216] p-8 text-center">
+          <p className="text-sm font-medium text-zinc-200">No matching family-safe titles found</p>
+          <p className="mt-1 text-xs text-zinc-400">
+            Try another keyword or add a free TMDB API key in Settings to expand live results.
+          </p>
+        </div>
+      ) : null}
+    </div>
+  );
+}

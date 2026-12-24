@@ -1,0 +1,287 @@
+import type { MediaCategory, MediaItem } from '../types';
+import {
+  filterMediaItems,
+  isTextFamilySafe,
+  isTmdbRecordFamilySafe,
+} from './safeFilter';
+
+const TMDB_BASE = 'https://api.themoviedb.org/3';
+const TMDB_IMG_POSTER = 'https://image.tmdb.org/t/p/w500';
+const TMDB_IMG_BACKDROP = 'https://image.tmdb.org/t/p/w1280';
+
+// Genre IDs known to be family-safe or broadly suitable
+const GENRE_MAP: Record<number, string> = {
+  12: 'Adventure',
+  14: 'Fantasy',
+  16: 'Animation',
+  18: 'Drama',
+  28: 'Action',
+  35: 'Comedy',
+  36: 'History',
+  80: 'Mystery',
+  99: 'Documentary',
+  10402: 'Music',
+  10751: 'Family',
+  10759: 'Action & Adventure',
+  10762: 'Kids',
+  10765: 'Sci-Fi & Fantasy',
+  878: 'Sci-Fi',
+};
+
+interface TmdbResult {
+  id: number;
+  media_type?: 'movie' | 'tv';
+  title?: string;
+  name?: string;
+  original_title?: string;
+  original_name?: string;
+  overview?: string;
+  poster_path?: string | null;
+  backdrop_path?: string | null;
+  vote_average?: number;
+  release_date?: string;
+  first_air_date?: string;
+  genre_ids?: number[];
+  original_language?: string;
+  adult?: boolean;
+}
+
+function mapTmdbRecord(
+  record: TmdbResult,
+  category: MediaCategory,
+  fallbackType: 'movie' | 'tv'
+): MediaItem {
+  const mediaType = record.media_type ?? fallbackType;
+  const dateStr = record.release_date || record.first_air_date || '2025';
+  const year = parseInt(dateStr.slice(0, 4), 10) || 2025;
+  const genreName =
+    record.genre_ids && record.genre_ids.length > 0
+      ? record.genre_ids
+          .map((id) => GENRE_MAP[id])
+          .filter(Boolean)
+          .slice(0, 2)
+          .join(' · ') || 'Feature'
+      : 'Feature';
+
+  const langCode = (record.original_language || 'en').toUpperCase();
+
+  return {
+    id: `tmdb-${mediaType}-${record.id}`,
+    tmdbId: record.id,
+    mediaType,
+    title: (record.title || record.name || 'Untitled').trim(),
+    category,
+    year,
+    rating: record.vote_average ? Math.round(record.vote_average * 10) / 10 : 7.5,
+    duration: mediaType === 'movie' ? 'Feature Film' : 'Series',
+    genre: genreName,
+    language: langCode,
+    ageRating: category === 'cartoon' ? 'G / Kids' : 'U / Family',
+    overview:
+      record.overview?.trim() ||
+      'Available in HD with multi-language subtitles in Jatt CineGen — MOVIX.',
+    cast: [],
+    posterUrl: record.poster_path ? `${TMDB_IMG_POSTER}${record.poster_path}` : undefined,
+    backdropUrl: record.backdrop_path
+      ? `${TMDB_IMG_BACKDROP}${record.backdrop_path}`
+      : undefined,
+    accentTone:
+      category === 'turkish_drama' || category === 'punjabi'
+        ? 'amber'
+        : category === 'pak_drama'
+          ? 'indigo'
+          : category === 'bollywood' || category === 'south_indian'
+            ? 'crimson'
+            : category === 'cartoon'
+              ? 'rose'
+              : 'slate',
+    source: 'tmdb',
+  };
+}
+
+async function fetchTmdbJson<T>(url: string, signal?: AbortSignal): Promise<T> {
+  const res = await fetch(url, { signal });
+  if (!res.ok) {
+    throw new Error(`TMDB responded with status ${res.status}`);
+  }
+  return res.json() as Promise<T>;
+}
+
+export async function verifyTmdbKey(apiKey: string): Promise<{ ok: boolean; message: string }> {
+  const key = apiKey.trim();
+  if (!key) {
+    return { ok: false, message: 'Enter a TMDB v3 API key to verify.' };
+  }
+  try {
+    const data = await fetchTmdbJson<{ results?: unknown[] }>(
+      `${TMDB_BASE}/trending/movie/week?api_key=${encodeURIComponent(key)}&include_adult=false`
+    );
+    if (Array.isArray(data.results)) {
+      return { ok: true, message: 'Connected to TMDB. Auto-updating catalog is active.' };
+    }
+    return { ok: false, message: 'Unexpected TMDB response.' };
+  } catch {
+    return { ok: false, message: 'Could not connect. Check that your TMDB v3 API key is valid.' };
+  }
+}
+
+export async function fetchAutoUpdatingTmdbCatalog(
+  apiKey: string,
+  signal?: AbortSignal
+): Promise<MediaItem[]> {
+  const key = encodeURIComponent(apiKey.trim());
+  const params = `api_key=${key}&include_adult=false&language=en-US&page=1`;
+
+  const [
+    hollywoodRes,
+    bollywoodRes,
+    punjabiRes,
+    southRes,
+    seriesRes,
+    pakRes,
+    turkRes,
+    cartoonRes,
+  ] = await Promise.allSettled([
+    fetchTmdbJson<{ results: TmdbResult[] }>(
+      `${TMDB_BASE}/discover/movie?${params}&with_original_language=en&sort_by=popularity.desc&certification_country=US&certification.lte=PG-13`,
+      signal
+    ),
+    fetchTmdbJson<{ results: TmdbResult[] }>(
+      `${TMDB_BASE}/discover/movie?${params}&with_original_language=hi&with_origin_country=IN&sort_by=popularity.desc`,
+      signal
+    ),
+    fetchTmdbJson<{ results: TmdbResult[] }>(
+      `${TMDB_BASE}/discover/movie?${params}&with_original_language=pa&sort_by=popularity.desc`,
+      signal
+    ),
+    fetchTmdbJson<{ results: TmdbResult[] }>(
+      `${TMDB_BASE}/discover/movie?${params}&with_original_language=ta|te|ml|kn&with_origin_country=IN&sort_by=popularity.desc`,
+      signal
+    ),
+    fetchTmdbJson<{ results: TmdbResult[] }>(
+      `${TMDB_BASE}/discover/tv?${params}&sort_by=popularity.desc&without_genres=10767,10764`,
+      signal
+    ),
+    fetchTmdbJson<{ results: TmdbResult[] }>(
+      `${TMDB_BASE}/discover/tv?${params}&with_origin_country=PK&sort_by=popularity.desc`,
+      signal
+    ),
+    fetchTmdbJson<{ results: TmdbResult[] }>(
+      `${TMDB_BASE}/discover/tv?${params}&with_origin_country=TR&sort_by=popularity.desc`,
+      signal
+    ),
+    fetchTmdbJson<{ results: TmdbResult[] }>(
+      `${TMDB_BASE}/discover/movie?${params}&with_genres=16,10751&sort_by=popularity.desc`,
+      signal
+    ),
+  ]);
+
+  const combined: MediaItem[] = [];
+  const collect = (
+    settled: PromiseSettledResult<{ results: TmdbResult[] }>,
+    category: MediaCategory,
+    fallbackType: 'movie' | 'tv'
+  ) => {
+    if (settled.status !== 'fulfilled' || !Array.isArray(settled.value.results)) return;
+    const safeRecords = settled.value.results
+      .filter((r) => isTmdbRecordFamilySafe(r) && Boolean(r.poster_path))
+      .slice(0, 14);
+    for (const r of safeRecords) {
+      combined.push(mapTmdbRecord(r, category, fallbackType));
+    }
+  };
+
+  collect(hollywoodRes, 'movie', 'movie');
+  collect(bollywoodRes, 'bollywood', 'movie');
+  collect(punjabiRes, 'punjabi', 'movie');
+  collect(southRes, 'south_indian', 'movie');
+  collect(seriesRes, 'series', 'tv');
+  collect(pakRes, 'pak_drama', 'tv');
+  collect(turkRes, 'turkish_drama', 'tv');
+  collect(cartoonRes, 'cartoon', 'movie');
+
+  return filterMediaItems(combined);
+}
+
+export async function searchTmdbSafe(
+  apiKey: string,
+  query: string,
+  signal?: AbortSignal
+): Promise<MediaItem[]> {
+  if (!apiKey.trim() || !query.trim() || !isTextFamilySafe(query)) {
+    return [];
+  }
+  const url = `${TMDB_BASE}/search/multi?api_key=${encodeURIComponent(
+    apiKey.trim()
+  )}&include_adult=false&language=en-US&query=${encodeURIComponent(query.trim())}&page=1`;
+
+  const data = await fetchTmdbJson<{ results?: TmdbResult[] }>(url, signal);
+  const results = (data.results ?? [])
+    .filter((r) => (r.media_type === 'movie' || r.media_type === 'tv') && isTmdbRecordFamilySafe(r))
+    .slice(0, 18)
+    .map((r) => {
+      const lang = r.original_language;
+      const cat: MediaCategory = r.genre_ids?.includes(16)
+        ? 'cartoon'
+        : lang === 'tr'
+          ? 'turkish_drama'
+          : lang === 'ur'
+            ? 'pak_drama'
+            : lang === 'pa'
+              ? r.media_type === 'tv'
+                ? 'pak_drama'
+                : 'punjabi'
+              : lang === 'hi' && r.media_type === 'movie'
+                ? 'bollywood'
+                : (lang === 'ta' || lang === 'te' || lang === 'ml' || lang === 'kn') &&
+                    r.media_type === 'movie'
+                  ? 'south_indian'
+                  : r.media_type === 'tv'
+                    ? 'series'
+                    : 'movie';
+      return mapTmdbRecord(r, cat, r.media_type === 'tv' ? 'tv' : 'movie');
+    });
+
+  return filterMediaItems(results);
+}
+
+export async function fetchTmdbDetails(
+  apiKey: string,
+  tmdbId: number,
+  mediaType: 'movie' | 'tv'
+): Promise<{ cast: string[]; youtubeId?: string }> {
+  if (!apiKey.trim()) return { cast: [] };
+  const key = encodeURIComponent(apiKey.trim());
+  try {
+    const [videosRes, creditsRes] = await Promise.allSettled([
+      fetchTmdbJson<{
+        results?: { site: string; type: string; key: string; name?: string; official?: boolean }[];
+      }>(`${TMDB_BASE}/${mediaType}/${tmdbId}/videos?api_key=${key}&include_adult=false`),
+      fetchTmdbJson<{ cast?: { name: string }[] }>(
+        `${TMDB_BASE}/${mediaType}/${tmdbId}/credits?api_key=${key}`
+      ),
+    ]);
+
+    let youtubeId: string | undefined;
+    if (videosRes.status === 'fulfilled' && Array.isArray(videosRes.value.results)) {
+      const safeYt = videosRes.value.results.filter(
+        (v) => v.site === 'YouTube' && isTextFamilySafe(v.name)
+      );
+      const preferred =
+        safeYt.find((v) => v.type === 'Trailer' && v.official) ||
+        safeYt.find((v) => v.type === 'Trailer') ||
+        safeYt.find((v) => v.type === 'Teaser') ||
+        safeYt[0];
+      youtubeId = preferred?.key;
+    }
+
+    const cast: string[] =
+      creditsRes.status === 'fulfilled' && Array.isArray(creditsRes.value.cast)
+        ? creditsRes.value.cast.slice(0, 6).map((c) => c.name)
+        : [];
+
+    return { cast, youtubeId };
+  } catch {
+    return { cast: [] };
+  }
+}

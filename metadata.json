@@ -1,0 +1,6 @@
+{
+  "name": "Jatt CineGen — MOVIX",
+  "description": "Family-friendly streaming and entertainment hub featuring auto-updating movies, Pakistani & Turkish dramas, cartoons, trending music & Quran recitations, 13-language full-screen player, custom M3U/HLS streaming, and offline vault. Created by Salman Jatt.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
