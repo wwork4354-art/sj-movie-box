@@ -59,12 +59,30 @@ export function SettingsView({
     <div className="mx-auto max-w-4xl space-y-8 px-4 pb-12 pt-22 sm:px-6 md:pt-24 lg:px-8">
       <div className="space-y-1">
         <h1 className="font-display text-2xl font-bold tracking-tight text-white sm:text-3xl">
-          Settings &amp; Sources
+          Profile &amp; Settings
         </h1>
         <p className="text-sm text-zinc-400">
-          Connect your free TMDB API key, choose default playback quality &amp; language, and manage stream tools.
+          Manage your SJ Movie Box profile, TMDB catalog connection, playback quality, and preferred language.
         </p>
       </div>
+
+      {/* Profile & Creator Credit Card */}
+      <section className="flex flex-col gap-4 rounded-2xl border border-white/10 bg-[#121216] p-5 sm:flex-row sm:items-center sm:justify-between sm:p-6">
+        <div className="flex items-center gap-4">
+          <div className="flex h-14 w-14 shrink-0 items-center justify-center rounded-full bg-[#e50914] font-display text-xl font-bold tracking-tight text-white">
+            SJ
+          </div>
+          <div className="space-y-0.5">
+            <h2 className="font-display text-lg font-bold text-white">SJ Movie Box</h2>
+            <p className="text-sm text-zinc-300">
+              Created &amp; Developed by <span className="font-semibold text-white">Salman Jatt</span>
+            </p>
+            <p className="text-xs text-zinc-400">
+              Family-safe streaming profile · 13 languages · Offline Vault enabled
+            </p>
+          </div>
+        </div>
+      </section>
 
       {/* TMDB API Key Configuration */}
       <section className="space-y-4 rounded-2xl border border-white/10 bg-[#121216] p-5 sm:p-6">
@@ -124,7 +142,7 @@ export function SettingsView({
                 ? `TMDB Live (${liveCount} safe titles loaded)`
                 : tmdbStatus === 'loading'
                   ? 'Syncing TMDB catalog...'
-                  : 'Built-in Curated MOVIX Catalog'}
+                  : 'Built-in Curated SJ Movie Box Catalog'}
             </span>
           </span>
           {preferences.tmdbApiKey ? (
@@ -250,7 +268,7 @@ export function SettingsView({
       </section>
 
       <p className="text-center text-xs text-zinc-500">
-        Jatt CineGen — MOVIX · Created &amp; Developed by Salman Jatt
+        SJ Movie Box · Created &amp; Developed by Salman Jatt
       </p>
     </div>
   );

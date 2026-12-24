@@ -65,7 +65,7 @@ export function PosterArtwork({
     >
       <div className="flex items-center justify-between">
         <span className={`text-[11px] font-medium tracking-wide ${accent}`}>
-          {kind === 'music' ? 'MOVIX Audio' : 'MOVIX'}
+          {kind === 'music' ? 'SJ Audio' : 'SJ Movie Box'}
         </span>
         <Icon className={`h-4 w-4 ${accent}`} aria-hidden="true" />
       </div>

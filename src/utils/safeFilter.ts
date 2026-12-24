@@ -85,7 +85,7 @@ export function sanitizeSearchQuery(query: string): {
       safe: false,
       cleaned: '',
       reason:
-        'Blocked by the strict Family-Friendly Safe Filter. Adult, explicit, or 18+ searches are hidden across Jatt CineGen — MOVIX.',
+        'Blocked by the strict Family-Friendly Safe Filter. Adult, explicit, or 18+ searches are hidden across SJ Movie Box.',
     };
   }
   return { safe: true, cleaned };

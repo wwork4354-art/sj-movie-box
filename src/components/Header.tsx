@@ -25,7 +25,7 @@ export function Header({ activeTab, onSelectTab, onOpenCustomStream }: HeaderPro
           onClick={() => onSelectTab('home')}
           className="font-display shrink-0 cursor-pointer whitespace-nowrap text-left text-base font-bold tracking-tight text-white transition-opacity hover:opacity-90 sm:text-lg"
         >
-          Jatt CineGen <span className="text-[#e50914]">MOVIX</span>
+          <span className="text-[#e50914]">SJ</span> Movie Box
         </button>
 
         {/* Zone 2: 5 clean single-line text navigation links */}

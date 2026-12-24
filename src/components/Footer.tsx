@@ -11,10 +11,10 @@ export function Footer({ onSelectTab, onOpenCustomStream }: FooterProps) {
       <div className="mx-auto flex max-w-[1440px] flex-col gap-6 px-4 sm:flex-row sm:items-end sm:justify-between sm:px-6 lg:px-10">
         <div className="space-y-2">
           <p className="font-display text-lg font-bold tracking-tight text-white">
-            Jatt CineGen <span className="text-[#e50914]">MOVIX</span>
+            <span className="text-[#e50914]">SJ</span> Movie Box
           </p>
           <p className="text-sm text-zinc-400">
-            Created and Developed by <span className="font-medium text-zinc-200">Salman Jatt</span>
+            Created &amp; Developed by <span className="font-medium text-zinc-200">Salman Jatt</span>
           </p>
           <p className="max-w-md text-xs leading-relaxed text-zinc-500">
             Family-safe entertainment hub supporting official TMDB discovery, open trailers, YouTube music &amp; Quran recitations, and user-provided M3U/HLS streams.

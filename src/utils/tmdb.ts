@@ -79,7 +79,7 @@ function mapTmdbRecord(
     ageRating: category === 'cartoon' ? 'G / Kids' : 'U / Family',
     overview:
       record.overview?.trim() ||
-      'Available in HD with multi-language subtitles in Jatt CineGen — MOVIX.',
+      'Available in HD with multi-language subtitles in SJ Movie Box.',
     cast: [],
     posterUrl: record.poster_path ? `${TMDB_IMG_POSTER}${record.poster_path}` : undefined,
     backdropUrl: record.backdrop_path
