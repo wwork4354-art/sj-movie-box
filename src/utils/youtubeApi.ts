@@ -45,30 +45,52 @@ function decodeHtmlEntities(input: string): string {
     .replace(/&gt;/g, '>');
 }
 
+export interface YouTubeSearchOptions {
+  videoDefinition?: 'any' | 'high' | 'standard';
+  prefer4K?: boolean;
+}
+
+function detectYouTubeDefinitionLabel(title: string, videoDefinition: string): string | undefined {
+  if (/\b(4k|2160p|uhd|ultra\s*hd)\b/i.test(title)) return '4K UHD';
+  if (/\b(1080p|full\s*hd|fhd)\b/i.test(title)) return '1080p FHD';
+  if (/\b(720p|hd)\b/i.test(title) || videoDefinition === 'high') return 'HD';
+  return undefined;
+}
+
 /**
  * Searches YouTube Data API v3 strictly for embeddable, family-safe, LONG (>20 min) full-length videos.
- * Always enforces: type=video, videoDuration=long, videoEmbeddable=true, safeSearch=strict.
+ * Always enforces: part=snippet, type=video, videoEmbeddable=true, videoSyndicated=true, videoDuration=long, safeSearch=strict.
+ * Also double-checks status.embeddable via videos.list so "Video unavailable" (embed disabled) items are filtered out.
+ * When prefer4K is active, adds videoDefinition=high and "4K Ultra HD" keywords.
  */
 export async function searchYouTubeLongVideos(
   query: string,
   apiKey: string,
   signal?: AbortSignal,
-  maxResults = 8
+  maxResults = 8,
+  options?: YouTubeSearchOptions
 ): Promise<{ videos: YouTubeLongVideo[]; error?: string }> {
   const cleanedKey = apiKey.trim();
-  const cleanedQuery = query.trim();
+  const baseQuery = query.trim();
 
   if (!cleanedKey) {
     return { videos: [] };
   }
-  if (!cleanedQuery || !isTextFamilySafe(cleanedQuery)) {
+  if (!baseQuery || !isTextFamilySafe(baseQuery)) {
     return {
       videos: [],
       error: 'Search blocked by the strict Family-Friendly Safe Filter.',
     };
   }
 
-  const cacheKey = `yt:${hashKeyPart(cleanedKey)}:${maxResults}:${cleanedQuery.toLowerCase()}`;
+  const prefer4K = Boolean(options?.prefer4K);
+  const videoDefinition = prefer4K ? 'high' : options?.videoDefinition ?? 'any';
+  const effectiveQuery =
+    prefer4K && !/\b(4k|2160p|uhd|ultra\s*hd)\b/i.test(baseQuery)
+      ? `${baseQuery} 4K Ultra HD`
+      : baseQuery;
+
+  const cacheKey = `yt:${hashKeyPart(cleanedKey)}:${maxResults}:${videoDefinition}:${prefer4K ? '4k' : 'std'}:${effectiveQuery.toLowerCase()}`;
   const cached = getCached<YouTubeLongVideo[]>(cacheKey);
   if (cached && cached.length > 0) {
     return { videos: cached };
@@ -79,11 +101,16 @@ export async function searchYouTubeLongVideos(
     type: 'video',
     videoDuration: 'long',
     videoEmbeddable: 'true',
+    videoSyndicated: 'true',
     safeSearch: 'strict',
     maxResults: String(maxResults),
-    q: cleanedQuery,
+    q: effectiveQuery,
     key: cleanedKey,
   });
+
+  if (videoDefinition !== 'any') {
+    params.set('videoDefinition', videoDefinition);
+  }
 
   try {
     const res = await fetch(`${YT_API_BASE}/search?${params.toString()}`, { signal });
@@ -126,13 +153,37 @@ export async function searchYouTubeLongVideos(
           channelTitle,
           thumbnailUrl,
           publishedAt: item.snippet?.publishedAt ?? '',
+          definitionLabel: detectYouTubeDefinitionLabel(title, videoDefinition),
         };
       });
 
+    // Double-check embeddability via videos?part=status so stale search results with disabled embeds are dropped
+    let embeddableVideos = safeVideos;
     if (safeVideos.length > 0) {
-      setCached(cacheKey, safeVideos, YT_CACHE_TTL);
+      const verifiedSet = await verifyEmbeddableYouTubeIds(
+        safeVideos.map((v) => v.videoId),
+        cleanedKey,
+        signal
+      );
+      if (verifiedSet) {
+        embeddableVideos = safeVideos.filter((v) => verifiedSet.has(v.videoId));
+      }
     }
-    return { videos: safeVideos };
+
+    if (prefer4K) {
+      const rank = (v: YouTubeLongVideo) => {
+        if (v.definitionLabel === '4K UHD') return 3;
+        if (v.definitionLabel === '1080p FHD') return 2;
+        if (v.definitionLabel === 'HD') return 1;
+        return 0;
+      };
+      embeddableVideos.sort((a, b) => rank(b) - rank(a));
+    }
+
+    if (embeddableVideos.length > 0) {
+      setCached(cacheKey, embeddableVideos, YT_CACHE_TTL);
+    }
+    return { videos: embeddableVideos };
   } catch (err) {
     if ((err as Error)?.name === 'AbortError') {
       return { videos: [] };
@@ -141,6 +192,61 @@ export async function searchYouTubeLongVideos(
       videos: [],
       error: 'Could not reach YouTube Data API v3. Using backup safe embed.',
     };
+  }
+}
+
+interface YouTubeVideosStatusResponse {
+  items?: {
+    id?: string;
+    status?: {
+      embeddable?: boolean;
+      privacyStatus?: string;
+      uploadStatus?: string;
+    };
+  }[];
+}
+
+/**
+ * Verifies with YouTube Data API v3 `videos?part=status` that the given video IDs are
+ * public, processed, and explicitly allow external website embedding (`status.embeddable === true`).
+ * Returns null if the verification request fails so callers can gracefully retain search results.
+ */
+export async function verifyEmbeddableYouTubeIds(
+  videoIds: string[],
+  apiKey: string,
+  signal?: AbortSignal
+): Promise<Set<string> | null> {
+  const key = apiKey.trim();
+  const uniqueIds = Array.from(new Set(videoIds.filter((id) => /^[a-zA-Z0-9_-]{11}$/.test(id)))).slice(
+    0,
+    50
+  );
+  if (!key || uniqueIds.length === 0) return null;
+
+  try {
+    const params = new URLSearchParams({
+      part: 'status',
+      id: uniqueIds.join(','),
+      key,
+    });
+    const res = await fetch(`${YT_API_BASE}/videos?${params.toString()}`, { signal });
+    if (!res.ok) return null;
+    const data = (await res.json()) as YouTubeVideosStatusResponse;
+    const items = Array.isArray(data.items) ? data.items : [];
+    const allowed = new Set<string>();
+    for (const item of items) {
+      if (
+        item.id &&
+        item.status?.embeddable === true &&
+        item.status?.privacyStatus === 'public' &&
+        (item.status?.uploadStatus === undefined || item.status?.uploadStatus === 'processed')
+      ) {
+        allowed.add(item.id);
+      }
+    }
+    return allowed;
+  } catch {
+    return null;
   }
 }
 
@@ -157,6 +263,6 @@ export async function verifyYouTubeApiKey(
   }
   return {
     ok: true,
-    message: `Connected to YouTube Data API v3 (videoDuration=long & safeSearch=strict active). Found ${result.videos.length} full-length matches.`,
+    message: `Connected to YouTube Data API v3 (videoEmbeddable=true, videoDuration=long & safeSearch=strict active). Found ${result.videos.length} embeddable full-length matches.`,
   };
 }

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import Hls from 'hls.js';
 import {
+  AlertTriangle,
   Bookmark,
   Check,
   Download,
@@ -22,6 +23,7 @@ import {
   LANGUAGES_13,
   QUALITY_OPTIONS,
   SAMPLE_STREAMS,
+  getQualityMeta,
 } from '../constants';
 import type {
   ArchiveItem,
@@ -35,7 +37,6 @@ import type {
 import {
   OFFICIAL_CHANNEL_PRESETS,
   buildFullYouTubeSearchQuery,
-  buildYouTubeSearchEmbedUrl,
   resolveArchiveMp4Url,
   searchArchiveOrgSafe,
 } from '../utils/archive';
@@ -51,6 +52,7 @@ import {
   searchVimeoSafeVideos,
 } from '../utils/vimeo';
 import { searchYouTubeLongVideos } from '../utils/youtubeApi';
+import { YouTubeEmbedStage } from './YouTubeEmbedStage';
 
 interface VideoPlayerModalProps {
   session: PlayerSession;
@@ -114,13 +116,22 @@ export function VideoPlayerModal({
   );
   const [showSettingsMenu, setShowSettingsMenu] = useState<'none' | 'quality' | 'language'>('none');
 
-  // YouTube Data API v3 (>20 min) live lookup state
+  // YouTube Data API v3 (>20 min) live lookup & embed error fallback state
   const [ytLongMatches, setYtLongMatches] = useState<YouTubeLongVideo[]>([]);
   const [selectedYtLongId, setSelectedYtLongId] = useState<string | null>(null);
   const [ytLoading, setYtLoading] = useState(false);
+  const [ytEmbedError, setYtEmbedError] = useState<{ videoId: string; reason: string } | null>(
+    null
+  );
+  const [ytFallbackNotice, setYtFallbackNotice] = useState<string | null>(null);
+  const failedYtIdsRef = useRef<Set<string>>(new Set());
+  const autoFallbackTriggeredRef = useRef(false);
 
   // Internet Archive (archive.org) direct MP4 live lookup state
   const [archiveMatches, setArchiveMatches] = useState<ArchiveItem[]>([]);
+  const [activeArchiveId, setActiveArchiveId] = useState<string | null>(
+    session.archiveIdentifier ?? null
+  );
   const [archiveLoading, setArchiveLoading] = useState(false);
   const [archiveNotice, setArchiveNotice] = useState<string | null>(null);
 
@@ -137,7 +148,18 @@ export function VideoPlayerModal({
   const [vimeoNotice, setVimeoNotice] = useState<string | null>(null);
 
   const selectedLang = LANGUAGES_13.find((l) => l.code === languageCode) ?? LANGUAGES_13[0];
-  const selectedQuality = QUALITY_OPTIONS.find((q) => q.id === quality) ?? QUALITY_OPTIONS[0];
+  const selectedQuality = getQualityMeta(quality);
+  const is4KSelected = selectedQuality.tier === '4k';
+  const qualityBadgeClass =
+    selectedQuality.tier === '4k'
+      ? 'border-amber-400/50 bg-amber-500/20 text-amber-200'
+      : selectedQuality.tier === '1080p'
+        ? 'border-[#e50914]/50 bg-[#e50914]/20 text-red-100'
+        : selectedQuality.tier === '720p'
+          ? 'border-sky-400/40 bg-sky-500/15 text-sky-200'
+          : selectedQuality.tier === '480p'
+            ? 'border-emerald-400/40 bg-emerald-500/15 text-emerald-200'
+            : 'border-white/20 bg-white/10 text-zinc-100';
 
   // Sync asynchronously loaded TMDB trailer ID into the open player
   useEffect(() => {
@@ -207,6 +229,23 @@ export function VideoPlayerModal({
       hls.loadSource(activeDirectUrl);
       hls.attachMedia(video);
       hls.on(Hls.Events.MANIFEST_PARSED, () => {
+        const cap =
+          selectedQuality.tier === '480p'
+            ? 480
+            : selectedQuality.tier === '720p'
+              ? 720
+              : selectedQuality.tier === '1080p'
+                ? 1080
+                : 0;
+        if (cap > 0 && hls.levels.length > 0) {
+          let maxIdx = -1;
+          hls.levels.forEach((lvl, idx) => {
+            if ((lvl.height ?? 0) <= cap && idx > maxIdx) maxIdx = idx;
+          });
+          hls.autoLevelCapping = maxIdx >= 0 ? maxIdx : 0;
+        } else {
+          hls.autoLevelCapping = -1;
+        }
         void video.play().catch(() => {});
       });
       hls.on(Hls.Events.ERROR, (_evt, data) => {
@@ -230,6 +269,31 @@ export function VideoPlayerModal({
       }
     };
   }, [activeDirectUrl, playMode]);
+
+  // Dynamically apply HLS quality cap when the user switches quality during M3U8 playback
+  useEffect(() => {
+    const hls = hlsRef.current;
+    if (!hls || hls.levels.length === 0) return;
+    const cap =
+      selectedQuality.tier === '480p'
+        ? 480
+        : selectedQuality.tier === '720p'
+          ? 720
+          : selectedQuality.tier === '1080p'
+            ? 1080
+            : 0;
+    if (cap > 0) {
+      let maxIdx = -1;
+      hls.levels.forEach((lvl, idx) => {
+        if ((lvl.height ?? 0) <= cap && idx > maxIdx) maxIdx = idx;
+      });
+      hls.autoLevelCapping = maxIdx >= 0 ? maxIdx : 0;
+      hls.nextLevel = maxIdx >= 0 ? maxIdx : 0;
+    } else {
+      hls.autoLevelCapping = -1;
+      hls.nextLevel = -1;
+    }
+  }, [selectedQuality.tier]);
 
   const toggleFullscreen = async () => {
     const node = containerRef.current;
@@ -346,7 +410,7 @@ export function VideoPlayerModal({
 
   const trailerTabLabel = isExactFullYoutube ? 'Play Official Full Upload' : 'Official Trailer';
 
-  const fullSearchQuery = session.customSearchQuery
+  const baseFullSearchQuery = session.customSearchQuery
     ? channelPreset === 'auto'
       ? session.customSearchQuery
       : buildFullYouTubeSearchQuery(
@@ -360,6 +424,20 @@ export function VideoPlayerModal({
         channelPreset
       );
 
+  const fullSearchQuery =
+    is4KSelected && !/\b(4k|2160p|uhd|ultra\s*hd)\b/i.test(baseFullSearchQuery)
+      ? `${baseFullSearchQuery} 4K Ultra HD`
+      : baseFullSearchQuery;
+
+  const ytVqParam = encodeURIComponent(selectedQuality.ytVq);
+
+  const activeYtVideoId =
+    playMode === 'full' && !session.isCustomStream && !isMusicSession
+      ? selectedYtLongId
+      : playMode === 'trailer'
+        ? activeYoutubeId ?? null
+        : null;
+
   const iframeSrc =
     playMode === 'vimeo'
       ? activeVimeoId
@@ -369,26 +447,69 @@ export function VideoPlayerModal({
         ? activeDmId
           ? buildDailymotionEmbedUrl(activeDmId)
           : null
-        : playMode === 'full' && !session.isCustomStream && !isMusicSession
-          ? selectedYtLongId
-            ? `https://www.youtube-nocookie.com/embed/${selectedYtLongId}?autoplay=1&rel=0&modestbranding=1&hl=${encodeURIComponent(
-                selectedLang.ytCode
-              )}&cc_lang_pref=${encodeURIComponent(selectedLang.ytCode)}`
-            : buildYouTubeSearchEmbedUrl(fullSearchQuery, selectedLang.ytCode)
-          : playMode === 'trailer' && activeYoutubeId
-            ? `https://www.youtube-nocookie.com/embed/${activeYoutubeId}?autoplay=1&rel=0&modestbranding=1&hl=${encodeURIComponent(
-                selectedLang.ytCode
-              )}&cc_lang_pref=${encodeURIComponent(selectedLang.ytCode)}`
-            : null;
+        : null;
 
-  // Automatically query YouTube Data API v3 (videoDuration=long, safeSearch=strict) when in Full mode
+  const buildDmQueryForTitle = () =>
+    session.mediaItem?.category === 'pak_drama'
+      ? `${session.title} full episode`
+      : session.mediaItem?.category === 'turkish_drama'
+        ? `${session.title} urdu dubbed full episode`
+        : session.mediaItem?.category === 'cartoon'
+          ? `${session.title} cartoon full episode`
+          : `${session.title} full movie`;
+
+  const triggerSmartFallbackToDailymotionOrArchive = async (reason: string) => {
+    setDmLoading(true);
+    setDmNotice(null);
+    setYtFallbackNotice(null);
+
+    const dmRes = await searchDailymotionLongVideos(buildDmQueryForTitle(), undefined, 15);
+    setDmLoading(false);
+
+    if (!dmRes.error && dmRes.videos.length > 0) {
+      setDmMatches(dmRes.videos);
+      setActiveDmId(dmRes.videos[0].id);
+      setActiveSubtitle(
+        `${dmRes.videos[0].durationLabel} · ${dmRes.videos[0].ownerName} · Dailymotion`
+      );
+      setYtEmbedError(null);
+      setPlayMode('dailymotion');
+      setYtFallbackNotice(`${reason} Auto-switched to Dailymotion (20+ min full-length).`);
+      return;
+    }
+
+    // No Dailymotion match: show crisp error/recovery screen with 1-click Dailymotion / Archive.org MP4 buttons
+    setYtEmbedError({
+      videoId: activeYtVideoId || 'unavailable',
+      reason: `${reason} We couldn't find a 20+ minute Dailymotion copy yet — try Archive.org MP4 below.`,
+    });
+  };
+
+  // Automatically query YouTube Data API v3 (videoEmbeddable=true, type=video, part=snippet, videoDuration=long, safeSearch=strict)
+  // If VITE_YOUTUBE_API_KEY is missing (or returns 0 embeddable matches), auto-fallback to keyless Dailymotion search.
   useEffect(() => {
-    if (
-      playMode !== 'full' ||
-      session.isCustomStream ||
-      isMusicSession ||
-      !youtubeApiKey.trim()
-    ) {
+    if (playMode !== 'full' || session.isCustomStream || isMusicSession) {
+      return;
+    }
+
+    setYtEmbedError(null);
+
+    if (!youtubeApiKey.trim()) {
+      setYtLongMatches([]);
+      setSelectedYtLongId(null);
+      setYtLoading(false);
+      if (!autoFallbackTriggeredRef.current) {
+        autoFallbackTriggeredRef.current = true;
+        void triggerSmartFallbackToDailymotionOrArchive(
+          'YouTube API key is not configured.'
+        );
+      } else {
+        setYtEmbedError({
+          videoId: 'no-api-key',
+          reason:
+            'Add VITE_YOUTUBE_API_KEY in Settings for direct YouTube search, or watch immediately on Dailymotion / Archive.org MP4.',
+        });
+      }
       return;
     }
 
@@ -396,12 +517,40 @@ export function VideoPlayerModal({
     setYtLoading(true);
     setSelectedYtLongId(null);
 
-    void searchYouTubeLongVideos(fullSearchQuery, youtubeApiKey, controller.signal, 8)
+    const videoDefinition: 'any' | 'high' | 'standard' =
+      selectedQuality.tier === '4k' ||
+      selectedQuality.tier === '1080p' ||
+      selectedQuality.tier === '720p'
+        ? 'high'
+        : selectedQuality.tier === '480p'
+          ? 'standard'
+          : 'any';
+
+    void searchYouTubeLongVideos(fullSearchQuery, youtubeApiKey, controller.signal, 8, {
+      videoDefinition,
+      prefer4K: is4KSelected,
+    })
       .then((res) => {
         if (controller.signal.aborted) return;
-        setYtLongMatches(res.videos);
-        if (res.videos.length > 0) {
-          setSelectedYtLongId(res.videos[0].videoId);
+        const usable = res.videos.filter((v) => !failedYtIdsRef.current.has(v.videoId));
+        setYtLongMatches(usable);
+        if (usable.length > 0) {
+          setSelectedYtLongId(usable[0].videoId);
+          setYtEmbedError(null);
+        } else {
+          if (!autoFallbackTriggeredRef.current) {
+            autoFallbackTriggeredRef.current = true;
+            void triggerSmartFallbackToDailymotionOrArchive(
+              res.error || 'No embeddable full-length YouTube upload was found for this title.'
+            );
+          } else {
+            setYtEmbedError({
+              videoId: 'no-embeddable-match',
+              reason:
+                res.error ||
+                'No embeddable full-length YouTube video matched this search.',
+            });
+          }
         }
       })
       .finally(() => {
@@ -409,12 +558,64 @@ export function VideoPlayerModal({
       });
 
     return () => controller.abort();
-  }, [playMode, fullSearchQuery, youtubeApiKey, session.isCustomStream, isMusicSession]);
+  }, [
+    playMode,
+    fullSearchQuery,
+    youtubeApiKey,
+    session.isCustomStream,
+    isMusicSession,
+    selectedQuality.tier,
+    is4KSelected,
+  ]);
+
+  const handleYouTubeEmbedError = (failedId: string, reason: string) => {
+    failedYtIdsRef.current.add(failedId);
+
+    // If we have another untested embeddable YouTube match in full mode, automatically try it first
+    if (playMode === 'full') {
+      const nextMatch = ytLongMatches.find((v) => !failedYtIdsRef.current.has(v.videoId));
+      if (nextMatch) {
+        setSelectedYtLongId(nextMatch.videoId);
+        setYtFallbackNotice('Skipped an embed-restricted upload and switched to the next YouTube match.');
+        return;
+      }
+    }
+
+    setYtEmbedError({ videoId: failedId, reason });
+  };
+
+  // 1-click "Switch to Dailymotion / Archive.org MP4" recovery action
+  const handleSwitchToDailymotionOrArchive = async () => {
+    setYtEmbedError(null);
+    setYtFallbackNotice(null);
+    setDmLoading(true);
+    setDmNotice(null);
+    setPlayMode('dailymotion');
+
+    if (activeDmId) {
+      setDmLoading(false);
+      return;
+    }
+
+    const dmRes = await searchDailymotionLongVideos(buildDmQueryForTitle(), undefined, 15);
+    setDmLoading(false);
+    if (!dmRes.error && dmRes.videos.length > 0) {
+      setDmMatches(dmRes.videos);
+      setActiveDmId(dmRes.videos[0].id);
+      setActiveSubtitle(
+        `${dmRes.videos[0].durationLabel} · ${dmRes.videos[0].ownerName} · Dailymotion`
+      );
+      return;
+    }
+
+    // Automatically chain to Archive.org MP4 when Dailymotion has no 20+ min match
+    await handleFindArchiveMp4();
+  };
 
   // Search Internet Archive (no API key needed) for direct public-domain full MP4 copies of this title
   const handleFindArchiveMp4 = async () => {
     setPlayMode('mp4');
-    if (activeDirectUrl && session.archiveIdentifier) {
+    if (activeDirectUrl && activeArchiveId) {
       return;
     }
     setArchiveLoading(true);
@@ -429,11 +630,14 @@ export function VideoPlayerModal({
       setArchiveLoading(false);
       return;
     }
-    const mp4 = await resolveArchiveMp4Url(matches[0].identifier);
+    const mp4 = await resolveArchiveMp4Url(matches[0].identifier, selectedQuality.tier);
     setArchiveLoading(false);
     if (mp4) {
+      setActiveArchiveId(matches[0].identifier);
       setActiveDirectUrl(mp4);
-      setActiveSubtitle(`${matches[0].year} · Internet Archive Public Domain MP4`);
+      setActiveSubtitle(
+        `${matches[0].year} · Internet Archive MP4 (${selectedQuality.badge})`
+      );
     } else {
       setArchiveNotice('Found an Archive.org item, but no direct playable MP4 file was listed.');
     }
@@ -442,16 +646,30 @@ export function VideoPlayerModal({
   const handleSelectArchiveMatch = async (item: ArchiveItem) => {
     setArchiveLoading(true);
     setArchiveNotice(null);
-    const mp4 = await resolveArchiveMp4Url(item.identifier);
+    const mp4 = await resolveArchiveMp4Url(item.identifier, selectedQuality.tier);
     setArchiveLoading(false);
     if (mp4) {
+      setActiveArchiveId(item.identifier);
       setActiveDirectUrl(mp4);
       setActiveTitle(item.title);
-      setActiveSubtitle(`${item.year} · Internet Archive Public Domain MP4`);
+      setActiveSubtitle(`${item.year} · Internet Archive MP4 (${selectedQuality.badge})`);
     } else {
       setArchiveNotice('No playable MP4 file found for that Archive.org upload.');
     }
   };
+
+  // Re-select Internet Archive MP4 resolution when switching quality tier
+  useEffect(() => {
+    if (playMode !== 'mp4' || !activeArchiveId) return;
+    let cancelled = false;
+    void resolveArchiveMp4Url(activeArchiveId, selectedQuality.tier).then((mp4) => {
+      if (cancelled || !mp4 || mp4 === activeDirectUrl) return;
+      setActiveDirectUrl(mp4);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [playMode, activeArchiveId, selectedQuality.tier]);
 
   // Search Dailymotion public API (no key required) for 20+ min full-length uploads of this title
   const handleWatchOnDailymotion = async () => {
@@ -492,10 +710,10 @@ export function VideoPlayerModal({
     setActiveSubtitle(`${vid.durationLabel} · ${vid.ownerName} · Dailymotion`);
   };
 
-  // Search Vimeo API (optional Bearer token, content_rating=safe) for safe HD matches
-  const handleWatchOnVimeo = async () => {
+  // Search Vimeo API (optional Bearer token, content_rating=safe) for safe HD/4K matches
+  const handleWatchOnVimeo = async (forceRefresh = false) => {
     setPlayMode('vimeo');
-    if (activeVimeoId) {
+    if (activeVimeoId && !forceRefresh) {
       return;
     }
     if (!vimeoToken.trim()) {
@@ -506,7 +724,13 @@ export function VideoPlayerModal({
     }
     setVimeoLoading(true);
     setVimeoNotice(null);
-    const res = await searchVimeoSafeVideos(session.title, vimeoToken, undefined, 15);
+    const res = await searchVimeoSafeVideos(
+      session.title,
+      vimeoToken,
+      undefined,
+      15,
+      is4KSelected
+    );
     setVimeoLoading(false);
     if (res.error) {
       setVimeoNotice(res.error);
@@ -515,20 +739,45 @@ export function VideoPlayerModal({
     setVimeoMatches(res.videos);
     if (res.videos.length === 0) {
       setVimeoNotice(
-        `No safe HD Vimeo video matched "${session.title}". Try YouTube Full-Length, Dailymotion, or Archive.org MP4.`
+        `No safe ${is4KSelected ? '4K/UHD' : 'HD'} Vimeo video matched "${session.title}". Try YouTube Full-Length, Dailymotion, or Archive.org MP4.`
       );
       return;
     }
     setActiveVimeoId(res.videos[0].id);
-    setActiveSubtitle(`${res.videos[0].durationLabel} · ${res.videos[0].ownerName} · Vimeo HD`);
+    setActiveSubtitle(
+      `${res.videos[0].durationLabel} · ${res.videos[0].qualityLabel ?? 'HD'} · ${res.videos[0].ownerName} · Vimeo`
+    );
   };
 
   const handleSelectVimeoMatch = (vid: VimeoVideo) => {
     setVimeoNotice(null);
     setActiveVimeoId(vid.id);
     setActiveTitle(vid.title);
-    setActiveSubtitle(`${vid.durationLabel} · ${vid.ownerName} · Vimeo HD`);
+    setActiveSubtitle(
+      `${vid.durationLabel} · ${vid.qualityLabel ?? 'HD'} · ${vid.ownerName} · Vimeo`
+    );
   };
+
+  // Re-prioritize Vimeo results if user switches to/from 4K while inside Vimeo mode
+  useEffect(() => {
+    if (playMode !== 'vimeo' || !vimeoToken.trim() || vimeoMatches.length === 0) return;
+    let cancelled = false;
+    void searchVimeoSafeVideos(session.title, vimeoToken, undefined, 15, is4KSelected).then(
+      (res) => {
+        if (cancelled || res.error || res.videos.length === 0) return;
+        setVimeoMatches(res.videos);
+        if (is4KSelected) {
+          setActiveVimeoId(res.videos[0].id);
+          setActiveSubtitle(
+            `${res.videos[0].durationLabel} · ${res.videos[0].qualityLabel ?? 'HD'} · ${res.videos[0].ownerName} · Vimeo`
+          );
+        }
+      }
+    );
+    return () => {
+      cancelled = true;
+    };
+  }, [is4KSelected]);
 
   const isDirectMp4Downloadable =
     Boolean(activeDirectUrl) &&
@@ -547,13 +796,20 @@ export function VideoPlayerModal({
       {/* Top Player Control Bar */}
       <div className="flex shrink-0 items-center justify-between gap-3 border-b border-white/10 bg-[#09090b]/95 px-3 py-2.5 backdrop-blur-md sm:px-5 sm:py-3">
         <div className="min-w-0 flex-1">
-          <h2 className="font-display truncate text-sm font-semibold text-white sm:text-base">
-            {activeTitle}
-          </h2>
+          <div className="flex items-center gap-2">
+            <h2 className="font-display truncate text-sm font-semibold text-white sm:text-base">
+              {activeTitle}
+            </h2>
+            <span
+              className={`inline-flex shrink-0 items-center rounded border px-1.5 py-0.5 font-mono text-[10px] font-bold tracking-wider uppercase ${qualityBadgeClass}`}
+            >
+              {selectedQuality.badge}
+            </span>
+          </div>
           <p className="flex items-center gap-1.5 truncate text-xs text-zinc-400">
             <span className="truncate">{activeSubtitle}</span>
             <span aria-hidden="true">·</span>
-            <span className="font-mono tabular-nums">{selectedQuality.label}</span>
+            <span className="font-mono tabular-nums">{selectedQuality.res}</span>
             <span aria-hidden="true">·</span>
             <span>{selectedLang.name}</span>
           </p>
@@ -682,18 +938,32 @@ export function VideoPlayerModal({
               </button>
             </div>
 
-            {playMode === 'full' ? (
-              <a
-                href={`https://www.youtube.com/results?search_query=${encodeURIComponent(
-                  fullSearchQuery
-                )}`}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex min-h-[34px] shrink-0 items-center gap-1.5 rounded-lg border border-white/10 bg-zinc-900 px-3 text-xs font-medium text-zinc-200 transition-colors hover:bg-zinc-800 hover:text-white"
-              >
-                <span>Open Full on YouTube</span>
-                <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
-              </a>
+            {playMode === 'full' || playMode === 'trailer' ? (
+              <div className="flex flex-wrap items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => void handleSwitchToDailymotionOrArchive()}
+                  className="inline-flex min-h-[34px] shrink-0 cursor-pointer items-center gap-1.5 rounded-lg border border-amber-400/35 bg-amber-500/15 px-3 text-xs font-semibold text-amber-200 transition-colors hover:bg-amber-500/25 hover:text-amber-100"
+                >
+                  <Tv className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>Switch to Dailymotion / Archive.org MP4</span>
+                </button>
+                <a
+                  href={
+                    playMode === 'trailer' && activeYoutubeId
+                      ? `https://www.youtube.com/watch?v=${encodeURIComponent(activeYoutubeId)}`
+                      : `https://www.youtube.com/results?search_query=${encodeURIComponent(
+                          fullSearchQuery
+                        )}`
+                  }
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex min-h-[34px] shrink-0 items-center gap-1.5 rounded-lg border border-white/10 bg-zinc-900 px-3 text-xs font-medium text-zinc-200 transition-colors hover:bg-zinc-800 hover:text-white"
+                >
+                  <span>Open on YouTube</span>
+                  <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+                </a>
+              </div>
             ) : playMode === 'dailymotion' && activeDmId ? (
               <a
                 href={buildDailymotionWatchUrl(activeDmId)}
@@ -758,14 +1028,18 @@ export function VideoPlayerModal({
                       <button
                         key={vid.videoId}
                         type="button"
-                        onClick={() => setSelectedYtLongId(vid.videoId)}
+                        onClick={() => {
+                          setYtEmbedError(null);
+                          setSelectedYtLongId(vid.videoId);
+                        }}
                         title={`${vid.title} — ${vid.channelTitle}`}
-                        className={`min-h-[28px] max-w-[230px] shrink-0 cursor-pointer truncate rounded-md border px-2.5 text-[11px] font-medium transition-colors ${
+                        className={`min-h-[28px] max-w-[250px] shrink-0 cursor-pointer truncate rounded-md border px-2.5 text-[11px] font-medium transition-colors ${
                           isPicked
                             ? 'border-[#e50914] bg-[#e50914]/20 text-white'
                             : 'border-white/10 bg-zinc-900 text-zinc-300 hover:bg-zinc-800'
                         }`}
                       >
+                        {vid.definitionLabel ? `[${vid.definitionLabel}] ` : ''}
                         {vid.channelTitle}: {vid.title}
                       </button>
                     );
@@ -816,12 +1090,13 @@ export function VideoPlayerModal({
                     type="button"
                     onClick={() => handleSelectVimeoMatch(vid)}
                     title={`${vid.title} — ${vid.durationLabel}`}
-                    className={`min-h-[28px] max-w-[230px] shrink-0 cursor-pointer truncate rounded-md border px-2.5 text-[11px] font-medium transition-colors ${
+                    className={`min-h-[28px] max-w-[250px] shrink-0 cursor-pointer truncate rounded-md border px-2.5 text-[11px] font-medium transition-colors ${
                       isPicked
                         ? 'border-[#e50914] bg-[#e50914]/20 text-white'
                         : 'border-white/10 bg-zinc-900 text-zinc-300 hover:bg-zinc-800 hover:text-white'
                     }`}
                   >
+                    {vid.qualityLabel ? `[${vid.qualityLabel}] ` : ''}
                     {vid.durationLabel} · {vid.title}
                   </button>
                 );
@@ -849,6 +1124,44 @@ export function VideoPlayerModal({
           ) : null}
         </div>
       ) : null}
+
+      {/* Sleek Video Quality Selector Bar (Auto, 4K Ultra HD 2160p, 1080p Full HD, 720p HD, 480p Data Saver) */}
+      <div className="shrink-0 border-b border-white/10 bg-[#0b0b0f] px-3 py-1.5 sm:px-5">
+        <div className="cinema-scroll flex items-center justify-between gap-2 overflow-x-auto">
+          <div className="flex items-center gap-1.5">
+            <span className="mr-1 shrink-0 text-[11px] font-semibold tracking-wide text-zinc-400">
+              Quality:
+            </span>
+            {QUALITY_OPTIONS.map((q) => {
+              const active = q.id === selectedQuality.id;
+              const is4k = q.tier === '4k';
+              return (
+                <button
+                  key={q.id}
+                  type="button"
+                  onClick={() => onChangeQuality(q.id)}
+                  aria-pressed={active}
+                  className={`inline-flex min-h-[30px] shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-md border px-2.5 text-[11px] font-semibold transition-colors ${
+                    active
+                      ? is4k
+                        ? 'border-amber-400/70 bg-amber-500/20 text-amber-100'
+                        : 'border-[#e50914] bg-[#e50914]/20 text-white'
+                      : 'border-white/10 bg-zinc-900/80 text-zinc-400 hover:bg-zinc-800 hover:text-zinc-200'
+                  }`}
+                >
+                  <span>{q.label}</span>
+                </button>
+              );
+            })}
+          </div>
+
+          <span
+            className={`hidden shrink-0 items-center rounded border px-2 py-0.5 font-mono text-[10px] font-bold tracking-wider uppercase sm:inline-flex ${qualityBadgeClass}`}
+          >
+            {selectedQuality.badge} · {selectedQuality.bitrate}
+          </span>
+        </div>
+      </div>
 
       {/* Expandable Custom Stream / M3U URL Bar */}
       {showCustomBar ? (
@@ -1000,9 +1313,74 @@ export function VideoPlayerModal({
                 <span>Switch to YouTube Full-Length</span>
               </button>
             </div>
+          ) : (playMode === 'full' || playMode === 'trailer') && (ytLoading || dmLoading) ? (
+            <div className="flex flex-col items-center gap-3 px-6 text-center">
+              <Loader2 className="h-7 w-7 animate-spin text-[#e50914]" aria-hidden="true" />
+              <p className="text-sm text-zinc-300">
+                {dmLoading
+                  ? 'YouTube unavailable — switching automatically to Dailymotion (20+ min)...'
+                  : 'Finding embeddable full-length videos (videoEmbeddable=true)...'}
+              </p>
+            </div>
+          ) : (playMode === 'full' || playMode === 'trailer') && ytEmbedError ? (
+            <div className="max-w-lg space-y-4 rounded-2xl border border-white/10 bg-[#111115]/95 px-6 py-7 text-center shadow-2xl">
+              <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-amber-500/15 text-amber-300">
+                <AlertTriangle className="h-6 w-6" aria-hidden="true" />
+              </div>
+              <div className="space-y-1.5">
+                <p className="font-display text-lg font-semibold text-white">
+                  YouTube Embed Unavailable
+                </p>
+                <p className="text-sm leading-relaxed text-zinc-400">
+                  {ytEmbedError.reason}
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center justify-center gap-2.5 pt-1">
+                <button
+                  type="button"
+                  onClick={() => void handleSwitchToDailymotionOrArchive()}
+                  className="inline-flex min-h-[42px] cursor-pointer items-center gap-2 rounded-lg bg-[#e50914] px-4 text-xs font-semibold text-white transition-colors hover:bg-[#c80711]"
+                >
+                  <Tv className="h-4 w-4" aria-hidden="true" />
+                  <span>Switch to Dailymotion / Archive.org MP4</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void handleFindArchiveMp4()}
+                  className="inline-flex min-h-[42px] cursor-pointer items-center gap-2 rounded-lg border border-white/15 bg-zinc-900 px-4 text-xs font-semibold text-zinc-100 transition-colors hover:bg-zinc-800"
+                >
+                  <Film className="h-4 w-4" aria-hidden="true" />
+                  <span>Archive.org MP4</span>
+                </button>
+                <a
+                  href={
+                    playMode === 'trailer' && activeYoutubeId
+                      ? `https://www.youtube.com/watch?v=${encodeURIComponent(activeYoutubeId)}`
+                      : `https://www.youtube.com/results?search_query=${encodeURIComponent(
+                          fullSearchQuery
+                        )}`
+                  }
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex min-h-[42px] items-center gap-1.5 rounded-lg border border-white/10 bg-zinc-950 px-3.5 text-xs font-medium text-zinc-300 transition-colors hover:bg-zinc-900 hover:text-white"
+                >
+                  <span>Open on YouTube</span>
+                  <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+                </a>
+              </div>
+            </div>
+          ) : activeYtVideoId ? (
+            <YouTubeEmbedStage
+              key={`${playMode}-${activeYtVideoId}-${selectedQuality.tier}-${selectedLang.ytCode}`}
+              videoId={activeYtVideoId}
+              title={activeTitle}
+              langCode={selectedLang.ytCode}
+              vq={ytVqParam}
+              onEmbedError={handleYouTubeEmbedError}
+            />
           ) : iframeSrc ? (
             <iframe
-              key={`${playMode}-${channelPreset}-${activeVimeoId ?? 'novimeo'}-${activeDmId ?? 'nodm'}-${selectedYtLongId ?? activeYoutubeId ?? 'search'}-${selectedLang.ytCode}`}
+              key={`${playMode}-${channelPreset}-${selectedQuality.tier}-${activeVimeoId ?? 'novimeo'}-${activeDmId ?? 'nodm'}-${selectedLang.ytCode}`}
               src={iframeSrc}
               title={activeTitle}
               allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; fullscreen; web-share"
@@ -1014,15 +1392,57 @@ export function VideoPlayerModal({
               <p className="font-display text-lg font-semibold text-white">
                 {session.isCustomStream
                   ? 'Paste any stream or M3U link above'
-                  : 'Loading official video stream...'}
+                  : 'Finding the best playable stream...'}
               </p>
               <p className="text-sm text-zinc-400">
                 {session.isCustomStream
                   ? 'Supports HLS (.m3u8), M3U playlists, direct MP4/WebM links, and safe YouTube links in landscape fullscreen.'
-                  : 'You can also switch between Watch Full Movie / Full Episode and Official Trailer using the buttons above.'}
+                  : 'You can switch immediately between Dailymotion, Archive.org MP4, Vimeo HD, or YouTube.'}
               </p>
+              {!session.isCustomStream && !isMusicSession ? (
+                <button
+                  type="button"
+                  onClick={() => void handleSwitchToDailymotionOrArchive()}
+                  className="inline-flex min-h-[40px] cursor-pointer items-center gap-2 rounded-lg bg-[#e50914] px-4 text-xs font-semibold text-white hover:bg-[#c80711]"
+                >
+                  <Tv className="h-4 w-4" aria-hidden="true" />
+                  <span>Switch to Dailymotion / Archive.org MP4</span>
+                </button>
+              ) : null}
             </div>
           )}
+
+          {/* Auto-fallback notice banner when switching seamlessly from YouTube */}
+          {ytFallbackNotice ? (
+            <div className="absolute left-3 right-28 top-3 z-10 flex flex-wrap items-center gap-2 rounded-lg border border-amber-400/35 bg-zinc-950/90 px-3 py-2 text-xs text-amber-100 shadow-lg backdrop-blur-md">
+              <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-amber-300" aria-hidden="true" />
+              <span className="flex-1 truncate">{ytFallbackNotice}</span>
+              <button
+                type="button"
+                onClick={() => void handleFindArchiveMp4()}
+                className="shrink-0 cursor-pointer font-semibold text-amber-300 underline decoration-amber-400/50 underline-offset-2 hover:text-amber-200"
+              >
+                Try Archive.org MP4
+              </button>
+              <button
+                type="button"
+                onClick={() => setYtFallbackNotice(null)}
+                aria-label="Dismiss notice"
+                className="cursor-pointer text-zinc-400 hover:text-white"
+              >
+                <X className="h-3.5 w-3.5" aria-hidden="true" />
+              </button>
+            </div>
+          ) : null}
+
+          {/* Floating crisp quality badge on player stage */}
+          <div className="pointer-events-none absolute right-3 top-3 z-10 hidden sm:inline-flex">
+            <span
+              className={`rounded border px-2 py-1 font-mono text-[10px] font-bold tracking-widest uppercase shadow-lg backdrop-blur-md ${qualityBadgeClass}`}
+            >
+              {selectedQuality.badge}
+            </span>
+          </div>
 
           {streamError ? (
             <div className="absolute inset-x-4 bottom-4 mx-auto max-w-lg rounded-lg border border-red-500/30 bg-zinc-950/95 px-4 py-3 text-xs text-red-200 backdrop-blur-md">
@@ -1087,9 +1507,9 @@ export function VideoPlayerModal({
                 Done
               </button>
             </div>
-            <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+            <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-5">
               {QUALITY_OPTIONS.map((q) => {
-                const active = q.id === quality;
+                const active = q.id === selectedQuality.id;
                 return (
                   <button
                     key={q.id}
@@ -1100,11 +1520,13 @@ export function VideoPlayerModal({
                     }}
                     className={`flex min-h-[44px] cursor-pointer flex-col items-start justify-center rounded-lg border px-3 py-2 text-left transition-colors ${
                       active
-                        ? 'border-[#e50914] bg-[#e50914]/15 text-white'
+                        ? q.tier === '4k'
+                          ? 'border-amber-400/70 bg-amber-500/20 text-amber-100'
+                          : 'border-[#e50914] bg-[#e50914]/15 text-white'
                         : 'border-white/10 bg-zinc-900/70 text-zinc-300 hover:bg-zinc-800'
                     }`}
                   >
-                    <span className="text-sm font-semibold">{q.label}</span>
+                    <span className="text-xs font-semibold">{q.label}</span>
                     <span className="font-mono text-[11px] tabular-nums text-zinc-400">
                       {q.res} · {q.bitrate}
                     </span>

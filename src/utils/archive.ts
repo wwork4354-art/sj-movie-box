@@ -122,13 +122,32 @@ interface ArchiveFileEntry {
   format?: string;
   size?: string;
   source?: string;
+  width?: string | number;
+  height?: string | number;
+}
+
+export type ArchiveQualityTier = 'auto' | '4k' | '1080p' | '720p' | '480p';
+
+function filePixels(file: ArchiveFileEntry): number {
+  const w = Number(file.width || 0);
+  const h = Number(file.height || 0);
+  if (w > 0 && h > 0) return w * h;
+  if (/2160|4k|uhd/i.test(file.name)) return 3840 * 2160;
+  if (/1080/i.test(file.name)) return 1920 * 1080;
+  if (/720/i.test(file.name)) return 1280 * 720;
+  if (/480|512kb/i.test(file.name)) return 854 * 480;
+  return 0;
 }
 
 /**
- * Resolves a real, direct playable & downloadable MP4 URL from Internet Archive metadata JSON.
+ * Resolves a real, direct playable & downloadable MP4 URL from Internet Archive metadata JSON,
+ * selecting the stream that best matches the requested quality tier.
  */
-export async function resolveArchiveMp4Url(identifier: string): Promise<string | null> {
-  const cacheKey = `arc:mp4:${identifier}`;
+export async function resolveArchiveMp4Url(
+  identifier: string,
+  qualityTier: ArchiveQualityTier = 'auto'
+): Promise<string | null> {
+  const cacheKey = `arc:mp4:${identifier}:${qualityTier}`;
   const cached = getCached<string>(cacheKey);
   if (cached) return cached;
 
@@ -150,17 +169,50 @@ export async function resolveArchiveMp4Url(identifier: string): Promise<string |
 
     if (mp4Files.length === 0) return null;
 
-    // Prefer original h.264/MPEG4 mp4 with reasonable file size (avoid tiny previews)
-    mp4Files.sort((a, b) => {
-      const aScore = (a.format?.toLowerCase().includes('mpeg4') ? 2 : 0) + (a.source === 'original' ? 1 : 0);
-      const bScore = (b.format?.toLowerCase().includes('mpeg4') ? 2 : 0) + (b.source === 'original' ? 1 : 0);
-      if (aScore !== bScore) return bScore - aScore;
-      const aSize = Number(a.size || 0);
-      const bSize = Number(b.size || 0);
-      return bSize - aSize;
-    });
+    let chosen: ArchiveFileEntry;
 
-    const chosen = mp4Files[0];
+    if (qualityTier === '480p') {
+      // Pick the smallest playable MP4 (>= 5 MB when available) to save data
+      const sortedSmall = [...mp4Files].sort(
+        (a, b) => Number(a.size || 0) - Number(b.size || 0)
+      );
+      chosen =
+        sortedSmall.find((f) => Number(f.size || 0) >= 5 * 1024 * 1024) ?? sortedSmall[0];
+    } else if (qualityTier === '720p') {
+      // Prefer files closest to 720p height or median size
+      const with720 = mp4Files.filter(
+        (f) =>
+          (Number(f.height || 0) >= 600 && Number(f.height || 0) <= 800) ||
+          /720/i.test(f.name)
+      );
+      if (with720.length > 0) {
+        with720.sort((a, b) => Number(b.size || 0) - Number(a.size || 0));
+        chosen = with720[0];
+      } else {
+        const sortedAsc = [...mp4Files].sort(
+          (a, b) => Number(a.size || 0) - Number(b.size || 0)
+        );
+        chosen = sortedAsc[Math.floor((sortedAsc.length - 1) / 2)];
+      }
+    } else {
+      // '4k', 'auto', and '1080p': prioritize highest resolution, MPEG4/original, and largest file size
+      const sortedHigh = [...mp4Files].sort((a, b) => {
+        const aPx = filePixels(a);
+        const bPx = filePixels(b);
+        if (qualityTier === '4k' && aPx !== bPx) return bPx - aPx;
+        const aScore =
+          (a.format?.toLowerCase().includes('mpeg4') ? 2 : 0) +
+          (a.source === 'original' ? 1 : 0);
+        const bScore =
+          (b.format?.toLowerCase().includes('mpeg4') ? 2 : 0) +
+          (b.source === 'original' ? 1 : 0);
+        if (aPx !== bPx) return bPx - aPx;
+        if (aScore !== bScore) return bScore - aScore;
+        return Number(b.size || 0) - Number(a.size || 0);
+      });
+      chosen = sortedHigh[0];
+    }
+
     const encodedPath = chosen.name
       .split('/')
       .map((part) => encodeURIComponent(part))

@@ -513,6 +513,7 @@ export function SettingsView({
           <div className="grid grid-cols-2 gap-2">
             {QUALITY_OPTIONS.map((q) => {
               const active = preferences.defaultQuality === q.id;
+              const isAuto = q.tier === 'auto';
               return (
                 <button
                   key={q.id}
@@ -524,14 +525,18 @@ export function SettingsView({
                     })
                   }
                   className={`flex min-h-[44px] cursor-pointer flex-col items-start justify-center rounded-lg border px-3 py-2 text-left transition-colors ${
+                    isAuto ? 'col-span-2' : ''
+                  } ${
                     active
-                      ? 'border-[#e50914] bg-[#e50914]/15 text-white'
+                      ? q.tier === '4k'
+                        ? 'border-amber-400/70 bg-amber-500/20 text-amber-100'
+                        : 'border-[#e50914] bg-[#e50914]/15 text-white'
                       : 'border-white/10 bg-zinc-900 text-zinc-300 hover:bg-zinc-800'
                   }`}
                 >
                   <span className="text-xs font-semibold">{q.label}</span>
                   <span className="font-mono text-[11px] tabular-nums text-zinc-400">
-                    {q.res}
+                    {q.res} · {q.bitrate}
                   </span>
                 </button>
               );

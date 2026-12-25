@@ -8,7 +8,12 @@ export type MediaCategory =
   | 'turkish_drama'
   | 'cartoon';
 
-export type QualityOption = '4K IMAX' | '1080p HD' | '720p' | '480p';
+export type QualityOption =
+  | 'Auto (Best)'
+  | '4K Ultra HD (2160p)'
+  | '1080p Full HD'
+  | '720p HD'
+  | '480p Data Saver';
 
 export type MusicCategory =
   | 'All'
@@ -57,6 +62,7 @@ export interface MediaItem {
   playExactYoutube?: boolean;
   isFeatured?: boolean;
   isTrending?: boolean;
+  qualityBadge?: '4K ULTRA HD' | 'FULL HD 1080P';
   source: 'curated' | 'tmdb' | 'archive' | 'dailymotion' | 'vimeo';
 }
 
@@ -66,6 +72,7 @@ export interface YouTubeLongVideo {
   channelTitle: string;
   thumbnailUrl: string;
   publishedAt: string;
+  definitionLabel?: string;
 }
 
 export interface ArchiveItem {
@@ -103,6 +110,9 @@ export interface VimeoVideo {
   ownerName: string;
   embedUrl: string;
   watchUrl: string;
+  width?: number;
+  height?: number;
+  qualityLabel?: string;
 }
 
 export interface JamendoTrack {

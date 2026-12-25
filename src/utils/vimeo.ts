@@ -52,6 +52,8 @@ interface VimeoApiItem {
   name?: string;
   description?: string | null;
   duration?: number;
+  width?: number;
+  height?: number;
   link?: string;
   content_rating_class?: string;
   privacy?: { embed?: string };
@@ -73,37 +75,59 @@ function extractVimeoId(uri?: string): string | null {
   return match ? match[1] : null;
 }
 
+function getVimeoQualityLabel(width?: number, height?: number, title = ''): string {
+  const w = Number(width || 0);
+  const h = Number(height || 0);
+  if (w >= 3840 || h >= 2160 || /\b(4k|uhd|2160p|ultra\s*hd)\b/i.test(title)) {
+    return '4K UHD';
+  }
+  if (w >= 1920 || h >= 1080 || /\b(1080p|full\s*hd|fhd)\b/i.test(title)) {
+    return '1080p FHD';
+  }
+  if (w >= 1280 || h >= 720) {
+    return '720p HD';
+  }
+  return 'HD';
+}
+
 /**
  * Searches Vimeo API for family-safe HD films & documentaries.
  * Strictly enforces filter=content_rating&filter_content_rating=safe&per_page=15.
+ * When prefer4K is true, adds 4K/UHD keywords and prioritizes 2160p/1080p videos first.
  */
 export async function searchVimeoSafeVideos(
   query: string,
   token: string,
   signal?: AbortSignal,
-  perPage = 15
+  perPage = 15,
+  prefer4K = false
 ): Promise<{ videos: VimeoVideo[]; error?: string }> {
   const cleanedToken = token.trim();
-  const cleanedQuery = query.trim();
+  const baseQuery = query.trim();
 
   if (!cleanedToken) {
     return { videos: [] };
   }
-  if (!cleanedQuery || !isTextFamilySafe(cleanedQuery)) {
+  if (!baseQuery || !isTextFamilySafe(baseQuery)) {
     return {
       videos: [],
       error: 'Blocked by the strict Family-Friendly Safe Filter.',
     };
   }
 
-  const cacheKey = `vimeo:${hashKeyPart(cleanedToken)}:${perPage}:${cleanedQuery.toLowerCase()}`;
+  const effectiveQuery =
+    prefer4K && !/\b(4k|uhd|2160p|ultra\s*hd)\b/i.test(baseQuery)
+      ? `${baseQuery} 4K UHD`
+      : baseQuery;
+
+  const cacheKey = `vimeo:${hashKeyPart(cleanedToken)}:${perPage}:${prefer4K ? '4k' : 'hd'}:${effectiveQuery.toLowerCase()}`;
   const cached = getCached<VimeoVideo[]>(cacheKey);
   if (cached && cached.length > 0) {
     return { videos: cached };
   }
 
   const params = new URLSearchParams({
-    query: cleanedQuery,
+    query: effectiveQuery,
     filter: 'content_rating',
     filter_content_rating: 'safe',
     per_page: String(perPage),
@@ -139,6 +163,8 @@ export async function searchVimeoSafeVideos(
       const description = item.description?.trim() ?? '';
       const ownerName = item.user?.name?.trim() || 'Vimeo Creator';
       const durationSeconds = Number(item.duration ?? 0);
+      const width = Number(item.width ?? 0) || undefined;
+      const height = Number(item.height ?? 0) || undefined;
 
       if (
         !id ||
@@ -169,11 +195,24 @@ export async function searchVimeoSafeVideos(
           ownerName,
           embedUrl: buildVimeoEmbedUrl(id),
           watchUrl: item.link || buildVimeoWatchUrl(id),
+          width,
+          height,
+          qualityLabel: getVimeoQualityLabel(width, height, title),
         });
       }
     }
 
     const videos = Array.from(byId.values());
+    if (prefer4K) {
+      const rank = (v: VimeoVideo) => {
+        if (v.qualityLabel === '4K UHD') return 3;
+        if (v.qualityLabel === '1080p FHD') return 2;
+        if (v.qualityLabel === '720p HD') return 1;
+        return 0;
+      };
+      videos.sort((a, b) => rank(b) - rank(a) || (b.width ?? 0) - (a.width ?? 0));
+    }
+
     if (videos.length > 0) {
       setCached(cacheKey, videos, VIMEO_CACHE_TTL);
     }

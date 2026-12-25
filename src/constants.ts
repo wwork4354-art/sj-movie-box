@@ -317,17 +317,270 @@ export const FULL_DRAMAS_YOUTUBE: MediaItem[] = [
   },
 ];
 
+/**
+ * Dedicated Home row for 4K Ultra HD (2160p) & Full HD (1080p) movies.
+ * All titles are verified family-safe official uploads with crisp resolution badges.
+ */
+export const ULTRA_HD_MOVIES: MediaItem[] = [
+  {
+    id: 'uhd-big-buck-bunny',
+    title: 'Big Buck Bunny (4K 60fps)',
+    category: 'cartoon',
+    year: 2015,
+    rating: 8.8,
+    duration: '10m · 4K 60fps',
+    genre: '4K Ultra HD · Blender',
+    language: 'Global / All Ages',
+    ageRating: 'G / Kids',
+    overview:
+      'Mastered natively in 4K 60fps Ultra HD by the Blender Foundation — crisp animation showcase for testing 2160p playback.',
+    cast: ['Blender Open Studio'],
+    posterUrl: 'https://i.ytimg.com/vi/aqz-KE-bpKQ/hqdefault.jpg',
+    backdropUrl: 'https://i.ytimg.com/vi/aqz-KE-bpKQ/hqdefault.jpg',
+    accentTone: 'emerald',
+    youtubeId: 'aqz-KE-bpKQ',
+    playExactYoutube: true,
+    qualityBadge: '4K ULTRA HD',
+    source: 'curated',
+  },
+  {
+    id: 'uhd-tears-of-steel',
+    title: 'Tears of Steel (4K Open Film)',
+    category: 'movie',
+    year: 2012,
+    rating: 8.4,
+    duration: '12m · 4K Master',
+    genre: 'Sci-Fi · 4K Open Cinema',
+    language: 'English · Multi Sub',
+    ageRating: 'PG',
+    overview:
+      'Official Blender Foundation open-cinema science fiction film shot and mastered in 4K resolution.',
+    cast: ['Derek de Lint', 'Sergio Hasselbaink'],
+    posterUrl: 'https://i.ytimg.com/vi/R6MlUcmOul8/hqdefault.jpg',
+    backdropUrl: 'https://i.ytimg.com/vi/R6MlUcmOul8/hqdefault.jpg',
+    accentTone: 'slate',
+    youtubeId: 'R6MlUcmOul8',
+    playExactYoutube: true,
+    qualityBadge: '4K ULTRA HD',
+    source: 'curated',
+  },
+  {
+    id: 'uhd-sintel-remaster',
+    title: 'Sintel: Dragon Quest (4K)',
+    category: 'cartoon',
+    year: 2010,
+    rating: 8.6,
+    duration: '15m · 4K Remaster',
+    genre: 'Fantasy · 4K Animation',
+    language: 'English · Multi Sub',
+    ageRating: 'PG',
+    overview:
+      'Acclaimed fantasy animated short remastered in stunning 4K resolution following a young traveler and her lost dragon.',
+    cast: ['Halina Reijn', 'Thom Hoffman'],
+    posterUrl: 'https://i.ytimg.com/vi/u5CVsCnxyWg/hqdefault.jpg',
+    backdropUrl: 'https://i.ytimg.com/vi/u5CVsCnxyWg/hqdefault.jpg',
+    accentTone: 'crimson',
+    youtubeId: 'u5CVsCnxyWg',
+    playExactYoutube: true,
+    qualityBadge: '4K ULTRA HD',
+    source: 'curated',
+  },
+  {
+    id: 'uhd-sarrainodu',
+    title: 'Sarrainodu (Full HD)',
+    category: 'south_indian',
+    year: 2016,
+    rating: 8.6,
+    duration: '2h 39m · 1080p',
+    genre: 'Action · Goldmines FHD',
+    language: 'Hindi Dubbed',
+    ageRating: 'U/A Family',
+    overview:
+      'Full-length South Indian blockbuster starring Allu Arjun in crisp Full HD 1080p official upload from Goldmines.',
+    cast: ['Allu Arjun', 'Rakul Preet Singh', 'Catherine Tresa'],
+    posterUrl: 'https://i.ytimg.com/vi/B6h-kQLQqec/hqdefault.jpg',
+    backdropUrl: 'https://i.ytimg.com/vi/B6h-kQLQqec/hqdefault.jpg',
+    accentTone: 'crimson',
+    youtubeId: 'B6h-kQLQqec',
+    playExactYoutube: true,
+    qualityBadge: 'FULL HD 1080P',
+    source: 'curated',
+  },
+  {
+    id: 'uhd-lucky-racer',
+    title: 'Lucky The Racer (Full HD)',
+    category: 'south_indian',
+    year: 2014,
+    rating: 8.8,
+    duration: '2h 40m · 1080p',
+    genre: 'Comedy Action · FHD',
+    language: 'Hindi Dubbed',
+    ageRating: 'U / Family',
+    overview:
+      'Official Full HD Hindi dubbed blockbuster featuring Allu Arjun and Shruti Haasan from Goldmines.',
+    cast: ['Allu Arjun', 'Shruti Haasan', 'Prakash Raj'],
+    posterUrl: 'https://i.ytimg.com/vi/87Ai7pdYegY/hqdefault.jpg',
+    backdropUrl: 'https://i.ytimg.com/vi/87Ai7pdYegY/hqdefault.jpg',
+    accentTone: 'amber',
+    youtubeId: '87Ai7pdYegY',
+    playExactYoutube: true,
+    qualityBadge: 'FULL HD 1080P',
+    source: 'curated',
+  },
+  {
+    id: 'uhd-golmaal',
+    title: 'Golmaal: Fun Unlimited (FHD)',
+    category: 'bollywood',
+    year: 2006,
+    rating: 8.5,
+    duration: '2h 30m · 1080p',
+    genre: 'Family Comedy · Shemaroo',
+    language: 'Hindi',
+    ageRating: 'U / Family',
+    overview:
+      'Beloved Bollywood comedy classic streaming in official Full HD quality from Shemaroo.',
+    cast: ['Ajay Devgn', 'Arshad Warsi', 'Sharman Joshi'],
+    posterUrl: 'https://i.ytimg.com/vi/S41NJc6cr2k/hqdefault.jpg',
+    backdropUrl: 'https://i.ytimg.com/vi/S41NJc6cr2k/hqdefault.jpg',
+    accentTone: 'teal',
+    youtubeId: 'S41NJc6cr2k',
+    playExactYoutube: true,
+    qualityBadge: 'FULL HD 1080P',
+    source: 'curated',
+  },
+  {
+    id: 'uhd-hum-aapke',
+    title: 'Hum Aapke Hain Koun..! (FHD)',
+    category: 'bollywood',
+    year: 1994,
+    rating: 8.9,
+    duration: '3h 26m · 1080p',
+    genre: 'Family Classic · Rajshri',
+    language: 'Hindi',
+    ageRating: 'U / All Ages',
+    overview:
+      'Timeless Rajshri musical family classic presented in crisp Full HD widescreen.',
+    cast: ['Salman Khan', 'Madhuri Dixit', 'Mohnish Bahl'],
+    posterUrl: 'https://i.ytimg.com/vi/n2SSfaAHL8k/hqdefault.jpg',
+    backdropUrl: 'https://i.ytimg.com/vi/n2SSfaAHL8k/hqdefault.jpg',
+    accentTone: 'rose',
+    youtubeId: 'n2SSfaAHL8k',
+    playExactYoutube: true,
+    qualityBadge: 'FULL HD 1080P',
+    source: 'curated',
+  },
+  {
+    id: 'uhd-kanchana-2',
+    title: 'Kanchana 2 (Full HD)',
+    category: 'south_indian',
+    year: 2015,
+    rating: 8.3,
+    duration: '2h 28m · 1080p',
+    genre: 'Thriller Comedy · FHD',
+    language: 'Hindi Dubbed',
+    ageRating: 'U/A Family',
+    overview:
+      'Popular South Indian hit starring Raghava Lawrence and Taapsee Pannu in Full HD.',
+    cast: ['Raghava Lawrence', 'Taapsee Pannu', 'Nithya Menen'],
+    posterUrl: 'https://i.ytimg.com/vi/aA9y1a25OnU/hqdefault.jpg',
+    backdropUrl: 'https://i.ytimg.com/vi/aA9y1a25OnU/hqdefault.jpg',
+    accentTone: 'indigo',
+    youtubeId: 'aA9y1a25OnU',
+    playExactYoutube: true,
+    qualityBadge: 'FULL HD 1080P',
+    source: 'curated',
+  },
+];
+
+export type QualityTier = 'auto' | '4k' | '1080p' | '720p' | '480p';
+
 export const QUALITY_OPTIONS: {
   id: QualityOption;
   label: string;
+  shortLabel: string;
+  badge: string;
   bitrate: string;
   res: string;
+  tier: QualityTier;
+  ytVq: string;
 }[] = [
-  { id: '4K IMAX', label: '4K IMAX', bitrate: '28 Mbps', res: '3840×2160' },
-  { id: '1080p HD', label: '1080p HD', bitrate: '12 Mbps', res: '1920×1080' },
-  { id: '720p', label: '720p', bitrate: '5.5 Mbps', res: '1280×720' },
-  { id: '480p', label: '480p', bitrate: '2.2 Mbps', res: '854×480' },
+  {
+    id: 'Auto (Best)',
+    label: 'Auto (Best)',
+    shortLabel: 'Auto',
+    badge: 'AUTO BEST',
+    bitrate: 'Adaptive',
+    res: 'Best Available',
+    tier: 'auto',
+    ytVq: 'hd1080',
+  },
+  {
+    id: '4K Ultra HD (2160p)',
+    label: '4K Ultra HD (2160p)',
+    shortLabel: '4K 2160p',
+    badge: '4K ULTRA HD',
+    bitrate: '28–45 Mbps',
+    res: '3840×2160',
+    tier: '4k',
+    ytVq: 'hd2160',
+  },
+  {
+    id: '1080p Full HD',
+    label: '1080p Full HD',
+    shortLabel: '1080p FHD',
+    badge: 'FULL HD 1080P',
+    bitrate: '12 Mbps',
+    res: '1920×1080',
+    tier: '1080p',
+    ytVq: 'hd1080',
+  },
+  {
+    id: '720p HD',
+    label: '720p HD',
+    shortLabel: '720p HD',
+    badge: 'HD 720P',
+    bitrate: '5.5 Mbps',
+    res: '1280×720',
+    tier: '720p',
+    ytVq: 'hd720',
+  },
+  {
+    id: '480p Data Saver',
+    label: '480p Data Saver',
+    shortLabel: '480p Saver',
+    badge: '480P DATA SAVER',
+    bitrate: '2.2 Mbps',
+    res: '854×480',
+    tier: '480p',
+    ytVq: 'large',
+  },
 ];
+
+export function normalizeQualityOption(raw?: string | null): QualityOption {
+  switch (raw) {
+    case 'Auto (Best)':
+    case '4K Ultra HD (2160p)':
+    case '1080p Full HD':
+    case '720p HD':
+    case '480p Data Saver':
+      return raw;
+    case '4K IMAX':
+      return '4K Ultra HD (2160p)';
+    case '1080p HD':
+      return '1080p Full HD';
+    case '720p':
+      return '720p HD';
+    case '480p':
+      return '480p Data Saver';
+    default:
+      return '1080p Full HD';
+  }
+}
+
+export function getQualityMeta(q: QualityOption) {
+  const normalized = normalizeQualityOption(q);
+  return QUALITY_OPTIONS.find((opt) => opt.id === normalized) ?? QUALITY_OPTIONS[2];
+}
 
 export const LANGUAGES_13: LanguageOption[] = [
   { code: 'ur', name: 'Urdu', nativeName: 'اردو', ytCode: 'ur' },

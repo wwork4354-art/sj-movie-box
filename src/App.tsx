@@ -8,6 +8,8 @@ import {
   FULL_DRAMAS_YOUTUBE,
   FULL_MOVIES_YOUTUBE,
   LANGUAGES_13,
+  ULTRA_HD_MOVIES,
+  normalizeQualityOption,
 } from './constants';
 import type {
   AppTab,
@@ -56,7 +58,7 @@ const DEFAULT_PREFS: UserPreferences = {
   youtubeApiKey: '',
   vimeoToken: DEFAULT_VIMEO_TOKEN,
   jamendoClientId: DEFAULT_JAMENDO_CLIENT_ID,
-  defaultQuality: '1080p HD',
+  defaultQuality: '1080p Full HD',
   defaultLanguage: 'ur',
   autoplayNext: true,
 };
@@ -82,6 +84,7 @@ export default function App() {
       tmdbApiKey: stored.tmdbApiKey?.trim() || DEFAULT_TMDB_API_KEY,
       vimeoToken: stored.vimeoToken?.trim() || DEFAULT_VIMEO_TOKEN,
       jamendoClientId: stored.jamendoClientId?.trim() || DEFAULT_JAMENDO_CLIENT_ID,
+      defaultQuality: normalizeQualityOption(stored.defaultQuality),
     };
   });
   const [watchlist, setWatchlist] = useState<VaultEntry[]>(() =>
@@ -283,7 +286,7 @@ export default function App() {
     subtitle: `${track.artist} · ${track.duration}`,
     posterUrl: `https://i.ytimg.com/vi/${track.youtubeId}/hqdefault.jpg`,
     accentTone: track.thumbnailTone,
-    quality: '1080p HD',
+    quality: '1080p Full HD',
     language: track.category,
     sizeMB: track.category === 'Quran Recitations' ? 42 : 18,
     status: 'saved',
@@ -486,7 +489,7 @@ export default function App() {
   };
 
   const openVaultPlayer = (entry: VaultEntry) => {
-    setPlayerQuality(entry.quality);
+    setPlayerQuality(normalizeQualityOption(entry.quality));
     setPlayerLanguage(preferences.defaultLanguage);
     setPlayerSession({
       title: entry.title,
@@ -594,6 +597,17 @@ export default function App() {
                 onPlay={(item) => openMediaPlayer(item)}
                 onToggleSave={toggleSaveMedia}
                 onSeeAll={() => handleSeeAllCategory('pak_drama')}
+              />
+
+              <MediaRow
+                title="4K Ultra HD & Full HD Movies (2160p / 1080p)"
+                subtitle="Curated 4K 60fps open cinema and Full HD 1080p family-safe full-length movies"
+                items={ULTRA_HD_MOVIES}
+                savedIds={savedIds}
+                onSelect={(item) => openMediaPlayer(item)}
+                onPlay={(item) => openMediaPlayer(item)}
+                onToggleSave={toggleSaveMedia}
+                onSeeAll={() => handleSeeAllCategory('movie')}
               />
 
               {trendingRow.length > 0 ? (

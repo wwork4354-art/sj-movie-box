@@ -173,7 +173,7 @@ export function MediaDetailModal({
             <div>
               <h3 className="text-xs font-semibold text-zinc-400">Quality &amp; Languages</h3>
               <p className="mt-1.5 text-sm text-zinc-200">
-                4K IMAX · 1080p HD · 720p · 480p
+                Auto (Best) · 4K Ultra HD (2160p) · 1080p Full HD · 720p HD · 480p Data Saver
               </p>
               <p className="mt-1.5 flex items-start gap-1.5 text-xs leading-relaxed text-zinc-400">
                 <Globe className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />

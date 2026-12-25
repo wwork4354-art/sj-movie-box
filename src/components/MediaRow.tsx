@@ -99,6 +99,18 @@ export function MediaRow({
                     />
                   </button>
 
+                  {item.qualityBadge ? (
+                    <span
+                      className={`pointer-events-none absolute left-2 top-2 z-10 rounded border px-1.5 py-0.5 font-mono text-[9px] font-bold tracking-wider uppercase backdrop-blur-sm ${
+                        item.qualityBadge === '4K ULTRA HD'
+                          ? 'border-amber-400/60 bg-black/75 text-amber-300'
+                          : 'border-white/25 bg-black/75 text-zinc-100'
+                      }`}
+                    >
+                      {item.qualityBadge === '4K ULTRA HD' ? '4K UHD' : '1080p FHD'}
+                    </span>
+                  ) : null}
+
                   {/* Hover actions scrim */}
                   <div className="pointer-events-none absolute inset-0 flex flex-col justify-between bg-gradient-to-t from-black/80 via-transparent to-black/40 p-2.5 opacity-0 transition-opacity duration-200 group-hover/card:opacity-100">
                     <div className="flex justify-end">
