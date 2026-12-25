@@ -1,7 +1,9 @@
 import type { YouTubeLongVideo } from '../types';
+import { getCached, hashKeyPart, setCached } from './cache';
 import { isTextFamilySafe } from './safeFilter';
 
 const YT_API_BASE = 'https://www.googleapis.com/youtube/v3';
+const YT_CACHE_TTL = 20 * 60 * 1000;
 
 export function getEffectiveYoutubeApiKey(customKey?: string): string {
   const fromPrefs = customKey?.trim();
@@ -66,6 +68,12 @@ export async function searchYouTubeLongVideos(
     };
   }
 
+  const cacheKey = `yt:${hashKeyPart(cleanedKey)}:${maxResults}:${cleanedQuery.toLowerCase()}`;
+  const cached = getCached<YouTubeLongVideo[]>(cacheKey);
+  if (cached && cached.length > 0) {
+    return { videos: cached };
+  }
+
   const params = new URLSearchParams({
     part: 'snippet',
     type: 'video',
@@ -121,6 +129,9 @@ export async function searchYouTubeLongVideos(
         };
       });
 
+    if (safeVideos.length > 0) {
+      setCached(cacheKey, safeVideos, YT_CACHE_TTL);
+    }
     return { videos: safeVideos };
   } catch (err) {
     if ((err as Error)?.name === 'AbortError') {

@@ -1,8 +1,11 @@
+import { DEFAULT_VIMEO_TOKEN } from '../constants';
 import type { VimeoVideo } from '../types';
+import { getCached, hashKeyPart, setCached } from './cache';
 import { formatDurationSeconds } from './dailymotion';
 import { isTextFamilySafe } from './safeFilter';
 
 const VIMEO_API_BASE = 'https://api.vimeo.com/videos';
+const VIMEO_CACHE_TTL = 15 * 60 * 1000;
 
 export type VimeoCategoryFilter =
   | 'all'
@@ -27,7 +30,7 @@ export function getEffectiveVimeoToken(customToken?: string): string {
   const fromPrefs = customToken?.trim();
   if (fromPrefs) return fromPrefs;
   const fromEnv = (import.meta.env.VITE_VIMEO_TOKEN as string | undefined)?.trim();
-  return fromEnv || '';
+  return fromEnv || DEFAULT_VIMEO_TOKEN;
 }
 
 export function hasEnvVimeoToken(): boolean {
@@ -91,6 +94,12 @@ export async function searchVimeoSafeVideos(
       videos: [],
       error: 'Blocked by the strict Family-Friendly Safe Filter.',
     };
+  }
+
+  const cacheKey = `vimeo:${hashKeyPart(cleanedToken)}:${perPage}:${cleanedQuery.toLowerCase()}`;
+  const cached = getCached<VimeoVideo[]>(cacheKey);
+  if (cached && cached.length > 0) {
+    return { videos: cached };
   }
 
   const params = new URLSearchParams({
@@ -164,7 +173,11 @@ export async function searchVimeoSafeVideos(
       }
     }
 
-    return { videos: Array.from(byId.values()) };
+    const videos = Array.from(byId.values());
+    if (videos.length > 0) {
+      setCached(cacheKey, videos, VIMEO_CACHE_TTL);
+    }
+    return { videos };
   } catch (err) {
     if ((err as Error)?.name === 'AbortError') {
       return { videos: [] };

@@ -3,22 +3,27 @@ import { Bookmark, Check, Download, ExternalLink, Play, Search, ShieldCheck, X }
 import { CURATED_MUSIC, MUSIC_CATEGORIES, MUSIC_STAGE_IMG } from '../constants';
 import type { MusicCategory, MusicTrack } from '../types';
 import { sanitizeSearchQuery } from '../utils/safeFilter';
+import { JamendoMusicSection } from './JamendoMusicSection';
 import { PosterArtwork } from './PosterArtwork';
 
 interface MusicViewProps {
+  jamendoClientId: string;
   savedIds: Set<string>;
   downloadedIds: Set<string>;
   onPlayTrack: (track: MusicTrack) => void;
   onToggleSaveTrack: (track: MusicTrack) => void;
   onDownloadTrack: (track: MusicTrack) => void;
+  onNotify: (msg: string) => void;
 }
 
 export function MusicView({
+  jamendoClientId,
   savedIds,
   downloadedIds,
   onPlayTrack,
   onToggleSaveTrack,
   onDownloadTrack,
+  onNotify,
 }: MusicViewProps) {
   const [category, setCategory] = useState<MusicCategory>('All');
   const [query, setQuery] = useState('');
@@ -54,6 +59,8 @@ export function MusicView({
           src={MUSIC_STAGE_IMG}
           alt="Songs, music, and Quran recitations stage"
           referrerPolicy="no-referrer"
+          loading="lazy"
+          decoding="async"
           className="absolute inset-0 h-full w-full object-cover opacity-55"
         />
         <div
@@ -240,6 +247,13 @@ export function MusicView({
             ) : null}
           </div>
         ) : null}
+
+        <div className="border-t border-white/10 pt-8">
+          <JamendoMusicSection
+            clientId={jamendoClientId}
+            onNotify={onNotify}
+          />
+        </div>
       </div>
     </div>
   );

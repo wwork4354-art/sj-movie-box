@@ -1,7 +1,9 @@
 import type { DailymotionVideo } from '../types';
+import { getCached, setCached } from './cache';
 import { isTextFamilySafe } from './safeFilter';
 
 const DM_API_BASE = 'https://api.dailymotion.com/videos';
+const DM_CACHE_TTL = 15 * 60 * 1000;
 
 export type DailymotionCategoryFilter =
   | 'all'
@@ -76,6 +78,12 @@ export async function searchDailymotionLongVideos(
     };
   }
 
+  const cacheKey = `dm:${limit}:${cleaned.toLowerCase()}`;
+  const cached = getCached<DailymotionVideo[]>(cacheKey);
+  if (cached && cached.length > 0) {
+    return { videos: cached };
+  }
+
   const params = new URLSearchParams({
     search: cleaned,
     fields: 'id,title,thumbnail_720_url,duration,explicit,owner.screenname',
@@ -136,7 +144,11 @@ export async function searchDailymotionLongVideos(
       }
     }
 
-    return { videos: Array.from(byId.values()) };
+    const videos = Array.from(byId.values());
+    if (videos.length > 0) {
+      setCached(cacheKey, videos, DM_CACHE_TTL);
+    }
+    return { videos };
   } catch (err) {
     if ((err as Error)?.name === 'AbortError') {
       return { videos: [] };

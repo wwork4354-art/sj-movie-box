@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   CURATED_MUSIC,
+  DEFAULT_JAMENDO_CLIENT_ID,
   DEFAULT_TMDB_API_KEY,
+  DEFAULT_VIMEO_TOKEN,
   FALLBACK_CATALOG,
   FULL_DRAMAS_YOUTUBE,
   FULL_MOVIES_YOUTUBE,
@@ -20,6 +22,7 @@ import type {
   VaultEntry,
   VimeoVideo,
 } from './types';
+import { getEffectiveJamendoClientId } from './utils/jamendo';
 import { filterMediaItems } from './utils/safeFilter';
 import { fetchAutoUpdatingTmdbCatalog, fetchTmdbDetails } from './utils/tmdb';
 import { getEffectiveVimeoToken } from './utils/vimeo';
@@ -31,9 +34,11 @@ import { Footer } from './components/Footer';
 import { FreeArchiveSection } from './components/FreeArchiveSection';
 import { Header } from './components/Header';
 import { HeroBanner } from './components/HeroBanner';
+import { JamendoMusicSection } from './components/JamendoMusicSection';
 import { MediaDetailModal } from './components/MediaDetailModal';
 import { MediaRow } from './components/MediaRow';
 import { MusicView } from './components/MusicView';
+import { OfflineIndicator } from './components/OfflineIndicator';
 import { SettingsView } from './components/SettingsView';
 import { VaultView } from './components/VaultView';
 import { VideoPlayerModal } from './components/VideoPlayerModal';
@@ -49,7 +54,8 @@ const STORAGE_KEYS = {
 const DEFAULT_PREFS: UserPreferences = {
   tmdbApiKey: DEFAULT_TMDB_API_KEY,
   youtubeApiKey: '',
-  vimeoToken: '',
+  vimeoToken: DEFAULT_VIMEO_TOKEN,
+  jamendoClientId: DEFAULT_JAMENDO_CLIENT_ID,
   defaultQuality: '1080p HD',
   defaultLanguage: 'ur',
   autoplayNext: true,
@@ -74,6 +80,8 @@ export default function App() {
       ...DEFAULT_PREFS,
       ...stored,
       tmdbApiKey: stored.tmdbApiKey?.trim() || DEFAULT_TMDB_API_KEY,
+      vimeoToken: stored.vimeoToken?.trim() || DEFAULT_VIMEO_TOKEN,
+      jamendoClientId: stored.jamendoClientId?.trim() || DEFAULT_JAMENDO_CLIENT_ID,
     };
   });
   const [watchlist, setWatchlist] = useState<VaultEntry[]>(() =>
@@ -152,7 +160,7 @@ export default function App() {
 
   // Auto-update catalog from TMDB whenever user has configured a key
   const loadTmdbCatalog = useCallback(
-    async (apiKey: string, signal?: AbortSignal) => {
+    async (apiKey: string, signal?: AbortSignal, forceRefresh = false) => {
       const cleaned = apiKey.trim();
       if (!cleaned) {
         setTmdbItems([]);
@@ -161,7 +169,7 @@ export default function App() {
       }
       setTmdbStatus('loading');
       try {
-        const items = await fetchAutoUpdatingTmdbCatalog(cleaned, signal);
+        const items = await fetchAutoUpdatingTmdbCatalog(cleaned, signal, forceRefresh);
         if (items.length > 0) {
           setTmdbItems(items);
           setTmdbStatus('live');
@@ -709,6 +717,13 @@ export default function App() {
                 onNotify={showToast}
               />
 
+              {/* Dedicated Full MP3 Songs & Music section via Jamendo Music API */}
+              <JamendoMusicSection
+                clientId={getEffectiveJamendoClientId(preferences.jamendoClientId)}
+                onNotify={showToast}
+                compactHome
+              />
+
               {/* Quick Songs & Quran Recitations preview row */}
               <section className="space-y-4 px-4 sm:px-6 lg:px-10">
                 <div className="flex items-end justify-between gap-4">
@@ -770,11 +785,13 @@ export default function App() {
 
         {activeTab === 'music' ? (
           <MusicView
+            jamendoClientId={getEffectiveJamendoClientId(preferences.jamendoClientId)}
             savedIds={savedIds}
             downloadedIds={downloadedIds}
             onPlayTrack={openTrackPlayer}
             onToggleSaveTrack={toggleSaveTrack}
             onDownloadTrack={(track) => enqueueDownload(trackToVault(track))}
+            onNotify={showToast}
           />
         ) : null}
 
@@ -808,7 +825,7 @@ export default function App() {
               setPlayerQuality(next.defaultQuality);
               setPlayerLanguage(next.defaultLanguage);
             }}
-            onRefreshCatalog={() => void loadTmdbCatalog(preferences.tmdbApiKey)}
+            onRefreshCatalog={() => void loadTmdbCatalog(preferences.tmdbApiKey, undefined, true)}
             onOpenCustomStream={openCustomStreamPlayer}
           />
         ) : null}
@@ -865,6 +882,8 @@ export default function App() {
           onClose={() => setPlayerSession(null)}
         />
       ) : null}
+
+      <OfflineIndicator />
 
       {/* Quiet toast confirmation */}
       {toast ? (

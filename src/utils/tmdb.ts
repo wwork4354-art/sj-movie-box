@@ -1,9 +1,14 @@
 import type { MediaCategory, MediaItem } from '../types';
+import { getCached, hashKeyPart, setCached } from './cache';
 import {
   filterMediaItems,
   isTextFamilySafe,
   isTmdbRecordFamilySafe,
 } from './safeFilter';
+
+const TMDB_CATALOG_TTL = 15 * 60 * 1000;
+const TMDB_SEARCH_TTL = 10 * 60 * 1000;
+const TMDB_DETAILS_TTL = 60 * 60 * 1000;
 
 const TMDB_BASE = 'https://api.themoviedb.org/3';
 const TMDB_IMG_POSTER = 'https://image.tmdb.org/t/p/w500';
@@ -127,9 +132,17 @@ export async function verifyTmdbKey(apiKey: string): Promise<{ ok: boolean; mess
 
 export async function fetchAutoUpdatingTmdbCatalog(
   apiKey: string,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  forceRefresh = false
 ): Promise<MediaItem[]> {
-  const key = encodeURIComponent(apiKey.trim());
+  const cleanedKey = apiKey.trim();
+  const cacheKey = `tmdb:catalog:${hashKeyPart(cleanedKey)}`;
+  if (!forceRefresh) {
+    const cached = getCached<MediaItem[]>(cacheKey);
+    if (cached && cached.length > 0) return cached;
+  }
+
+  const key = encodeURIComponent(cleanedKey);
   const params = `api_key=${key}&include_adult=false&language=en-US&page=1`;
 
   const [
@@ -239,7 +252,11 @@ export async function fetchAutoUpdatingTmdbCatalog(
   collect(turkRes, 'turkish_drama', 'tv');
   collect(cartoonRes, 'cartoon', 'movie');
 
-  return filterMediaItems(Array.from(byId.values()));
+  const filtered = filterMediaItems(Array.from(byId.values()));
+  if (filtered.length > 0) {
+    setCached(cacheKey, filtered, TMDB_CATALOG_TTL);
+  }
+  return filtered;
 }
 
 export async function searchTmdbSafe(
@@ -250,6 +267,10 @@ export async function searchTmdbSafe(
   if (!apiKey.trim() || !query.trim() || !isTextFamilySafe(query)) {
     return [];
   }
+  const cacheKey = `tmdb:search:${hashKeyPart(apiKey.trim())}:${query.trim().toLowerCase()}`;
+  const cached = getCached<MediaItem[]>(cacheKey);
+  if (cached) return cached;
+
   const url = `${TMDB_BASE}/search/multi?api_key=${encodeURIComponent(
     apiKey.trim()
   )}&include_adult=false&language=en-US&query=${encodeURIComponent(query.trim())}&page=1`;
@@ -281,7 +302,9 @@ export async function searchTmdbSafe(
       return mapTmdbRecord(r, cat, r.media_type === 'tv' ? 'tv' : 'movie');
     });
 
-  return filterMediaItems(results);
+  const filtered = filterMediaItems(results);
+  setCached(cacheKey, filtered, TMDB_SEARCH_TTL);
+  return filtered;
 }
 
 export async function fetchTmdbDetails(
@@ -290,6 +313,10 @@ export async function fetchTmdbDetails(
   mediaType: 'movie' | 'tv'
 ): Promise<{ cast: string[]; youtubeId?: string }> {
   if (!apiKey.trim()) return { cast: [] };
+  const detailsCacheKey = `tmdb:details:${mediaType}:${tmdbId}`;
+  const cachedDetails = getCached<{ cast: string[]; youtubeId?: string }>(detailsCacheKey);
+  if (cachedDetails) return cachedDetails;
+
   const key = encodeURIComponent(apiKey.trim());
   try {
     const [videosRes, creditsRes] = await Promise.allSettled([
@@ -319,7 +346,11 @@ export async function fetchTmdbDetails(
         ? creditsRes.value.cast.slice(0, 6).map((c) => c.name)
         : [];
 
-    return { cast, youtubeId };
+    const result = { cast, youtubeId };
+    if (cast.length > 0 || youtubeId) {
+      setCached(detailsCacheKey, result, TMDB_DETAILS_TTL);
+    }
+    return result;
   } catch {
     return { cast: [] };
   }

@@ -17,6 +17,7 @@ import { CURATED_ARCHIVE_ITEMS, resolveArchiveMp4Url } from '../utils/archive';
 import { sanitizeSearchQuery } from '../utils/safeFilter';
 import { searchTmdbSafe } from '../utils/tmdb';
 import { PosterArtwork } from './PosterArtwork';
+import { PWAInstallButton } from './PWAInstallButton';
 
 interface SpeechRecognitionResultLike {
   [index: number]: { transcript: string };
@@ -646,15 +647,18 @@ export function Header({
             })}
           </nav>
 
-          {/* Primary action */}
-          <button
-            type="button"
-            onClick={onOpenCustomStream}
-            className="inline-flex min-h-[38px] shrink-0 cursor-pointer items-center gap-2 whitespace-nowrap rounded-lg bg-[#e50914] px-3.5 py-2 text-xs font-semibold text-white transition-colors hover:bg-[#c80711] sm:px-4 sm:text-sm"
-          >
-            <Link2 className="h-4 w-4 shrink-0" aria-hidden="true" />
-            <span>Play Link</span>
-          </button>
+          {/* Primary actions: Install App (PWA) + Play Link */}
+          <div className="flex shrink-0 items-center gap-2">
+            <PWAInstallButton />
+            <button
+              type="button"
+              onClick={onOpenCustomStream}
+              className="inline-flex min-h-[38px] shrink-0 cursor-pointer items-center gap-2 whitespace-nowrap rounded-lg bg-[#e50914] px-3.5 py-2 text-xs font-semibold text-white transition-colors hover:bg-[#c80711] sm:px-4 sm:text-sm"
+            >
+              <Link2 className="h-4 w-4 shrink-0" aria-hidden="true" />
+              <span>Play Link</span>
+            </button>
+          </div>
         </div>
 
         {/* Always-visible live Search Bar on mobile inside compact header */}

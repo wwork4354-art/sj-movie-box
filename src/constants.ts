@@ -18,6 +18,12 @@ export const MUSIC_STAGE_IMG = '/src/assets/images/poster_music_stage_1798106770
 // Built-in default TMDB v3 API key so live regional and global catalogs auto-load on first visit
 export const DEFAULT_TMDB_API_KEY = '064bc2c009bc90cf30fd041176db2578';
 
+// Built-in default Vimeo API Bearer token (overridden by VITE_VIMEO_TOKEN or Settings)
+export const DEFAULT_VIMEO_TOKEN = 'b966cb819b99e7d29e8d5f48b204fb16';
+
+// Built-in default Jamendo Music API client_id (overridden by VITE_JAMENDO_CLIENT_ID or Settings)
+export const DEFAULT_JAMENDO_CLIENT_ID = 'be79fd78';
+
 /**
  * Verified official full-length (2+ hour) YouTube movies from Goldmines, Shemaroo, Rajshri & Blender Open Cinema.
  */

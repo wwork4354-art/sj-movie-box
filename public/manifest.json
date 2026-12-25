@@ -1,0 +1,33 @@
+{
+  "id": "/",
+  "name": "SJ Movie Box",
+  "short_name": "SJMovieBox",
+  "description": "Family-friendly streaming hub for full movies, Pakistani & Turkish dramas, cartoons, HD films, and full MP3 songs. Created & Developed by Salman Jatt.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#09090b",
+  "theme_color": "#09090b",
+  "categories": ["entertainment", "video", "music"],
+  "icons": [
+    {
+      "src": "/pwa-192x192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/pwa-512x512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/pwa-maskable-512x512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ]
+}

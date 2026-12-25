@@ -105,6 +105,20 @@ export interface VimeoVideo {
   watchUrl: string;
 }
 
+export interface JamendoTrack {
+  id: string;
+  title: string;
+  artist: string;
+  albumName: string;
+  durationSeconds: number;
+  durationLabel: string;
+  imageUrl: string;
+  audioUrl: string;
+  downloadUrl: string;
+  shareUrl: string;
+  releaseDate: string;
+}
+
 export interface MusicTrack {
   id: string;
   title: string;
@@ -167,6 +181,7 @@ export interface UserPreferences {
   tmdbApiKey: string;
   youtubeApiKey: string;
   vimeoToken: string;
+  jamendoClientId: string;
   defaultQuality: QualityOption;
   defaultLanguage: string;
   autoplayNext: boolean;

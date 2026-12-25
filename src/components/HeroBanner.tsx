@@ -26,6 +26,8 @@ export function HeroBanner({
         src={backdrop}
         alt={item.title}
         referrerPolicy="no-referrer"
+        loading="lazy"
+        decoding="async"
         className="absolute inset-0 h-full w-full object-cover object-center"
       />
       <div

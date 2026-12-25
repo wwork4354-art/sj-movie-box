@@ -1,5 +1,9 @@
 import type { ArchiveItem, MediaCategory } from '../types';
+import { getCached, setCached } from './cache';
 import { isTextFamilySafe } from './safeFilter';
+
+const ARCHIVE_MP4_TTL = 60 * 60 * 1000;
+const ARCHIVE_SEARCH_TTL = 20 * 60 * 1000;
 
 /**
  * Curated verified public-domain, strictly family-friendly full-length movies & cartoons
@@ -120,15 +124,13 @@ interface ArchiveFileEntry {
   source?: string;
 }
 
-const resolvedUrlCache = new Map<string, string>();
-
 /**
  * Resolves a real, direct playable & downloadable MP4 URL from Internet Archive metadata JSON.
  */
 export async function resolveArchiveMp4Url(identifier: string): Promise<string | null> {
-  if (resolvedUrlCache.has(identifier)) {
-    return resolvedUrlCache.get(identifier) ?? null;
-  }
+  const cacheKey = `arc:mp4:${identifier}`;
+  const cached = getCached<string>(cacheKey);
+  if (cached) return cached;
 
   try {
     const res = await fetch(`https://archive.org/metadata/${encodeURIComponent(identifier)}`);
@@ -164,7 +166,7 @@ export async function resolveArchiveMp4Url(identifier: string): Promise<string |
       .map((part) => encodeURIComponent(part))
       .join('/');
     const url = `https://archive.org/download/${encodeURIComponent(identifier)}/${encodedPath}`;
-    resolvedUrlCache.set(identifier, url);
+    setCached(cacheKey, url, ARCHIVE_MP4_TTL);
     return url;
   } catch {
     return null;
@@ -191,6 +193,10 @@ export async function searchArchiveOrgSafe(
   const cleaned = query.trim();
   if (cleaned && !isTextFamilySafe(cleaned)) return [];
 
+  const cacheKey = `arc:search:${kind}:${cleaned.toLowerCase()}`;
+  const cached = getCached<ArchiveItem[]>(cacheKey);
+  if (cached && cached.length > 0) return cached;
+
   const collectionClause =
     kind === 'cartoon'
       ? '(collection:animationandcartoons OR subject:cartoon OR subject:animation)'
@@ -213,7 +219,7 @@ export async function searchArchiveOrgSafe(
     const data = (await res.json()) as { response?: { docs?: ArchiveSearchDoc[] } };
     const docs = data.response?.docs ?? [];
 
-    return docs
+    const mapped = docs
       .filter((d) => {
         const desc = Array.isArray(d.description) ? d.description.join(' ') : d.description ?? '';
         return (
@@ -223,7 +229,7 @@ export async function searchArchiveOrgSafe(
           isTextFamilySafe(d.identifier)
         );
       })
-      .map((d) => {
+      .map((d): ArchiveItem => {
         const rawDesc = Array.isArray(d.description)
           ? d.description.join(' ')
           : d.description ?? 'Public-domain full-length video on Internet Archive.';
@@ -249,6 +255,10 @@ export async function searchArchiveOrgSafe(
           accentTone: isCartoon ? 'rose' : 'amber',
         };
       });
+    if (mapped.length > 0) {
+      setCached(cacheKey, mapped, ARCHIVE_SEARCH_TTL);
+    }
+    return mapped;
   } catch {
     return [];
   }
