@@ -53,10 +53,11 @@ export interface MediaItem {
   directVideoUrl?: string;
   archiveIdentifier?: string;
   dailymotionId?: string;
+  vimeoId?: string;
   playExactYoutube?: boolean;
   isFeatured?: boolean;
   isTrending?: boolean;
-  source: 'curated' | 'tmdb' | 'archive' | 'dailymotion';
+  source: 'curated' | 'tmdb' | 'archive' | 'dailymotion' | 'vimeo';
 }
 
 export interface YouTubeLongVideo {
@@ -84,6 +85,18 @@ export interface ArchiveItem {
 export interface DailymotionVideo {
   id: string;
   title: string;
+  thumbnailUrl: string;
+  durationSeconds: number;
+  durationLabel: string;
+  ownerName: string;
+  embedUrl: string;
+  watchUrl: string;
+}
+
+export interface VimeoVideo {
+  id: string;
+  title: string;
+  description: string;
   thumbnailUrl: string;
   durationSeconds: number;
   durationLabel: string;
@@ -128,6 +141,7 @@ export interface VaultEntry {
   youtubeId?: string;
   directVideoUrl?: string;
   dailymotionId?: string;
+  vimeoId?: string;
   mediaCategory?: MediaCategory;
   musicCategory?: Exclude<MusicCategory, 'All'>;
 }
@@ -140,8 +154,9 @@ export interface PlayerSession {
   directVideoUrl?: string;
   archiveIdentifier?: string;
   dailymotionId?: string;
+  vimeoId?: string;
   customSearchQuery?: string;
-  initialMode?: 'full' | 'trailer' | 'mp4' | 'dailymotion';
+  initialMode?: 'full' | 'trailer' | 'mp4' | 'dailymotion' | 'vimeo';
   isCustomStream?: boolean;
   mediaItem?: MediaItem;
   musicTrack?: MusicTrack;
@@ -151,6 +166,7 @@ export interface PlayerSession {
 export interface UserPreferences {
   tmdbApiKey: string;
   youtubeApiKey: string;
+  vimeoToken: string;
   defaultQuality: QualityOption;
   defaultLanguage: string;
   autoplayNext: boolean;

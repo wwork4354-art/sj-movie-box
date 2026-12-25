@@ -2,6 +2,7 @@ import { useState } from 'react';
 import {
   CheckCircle2,
   ExternalLink,
+  Film,
   KeyRound,
   Link2,
   RefreshCw,
@@ -11,6 +12,11 @@ import {
 import { DEFAULT_TMDB_API_KEY, LANGUAGES_13, QUALITY_OPTIONS } from '../constants';
 import type { QualityOption, UserPreferences } from '../types';
 import { verifyTmdbKey } from '../utils/tmdb';
+import {
+  getEffectiveVimeoToken,
+  hasEnvVimeoToken,
+  verifyVimeoToken,
+} from '../utils/vimeo';
 import {
   getEffectiveYoutubeApiKey,
   hasEnvYoutubeApiKey,
@@ -43,6 +49,14 @@ export function SettingsView({
   const [ytTestResult, setYtTestResult] = useState<{ ok: boolean; message: string } | null>(null);
   const envHasYtKey = hasEnvYoutubeApiKey();
   const effectiveYtKey = getEffectiveYoutubeApiKey(preferences.youtubeApiKey);
+
+  const [vimeoTokenDraft, setVimeoTokenDraft] = useState(preferences.vimeoToken);
+  const [vimeoTesting, setVimeoTesting] = useState(false);
+  const [vimeoTestResult, setVimeoTestResult] = useState<{ ok: boolean; message: string } | null>(
+    null
+  );
+  const envHasVimeoToken = hasEnvVimeoToken();
+  const effectiveVimeoToken = getEffectiveVimeoToken(preferences.vimeoToken);
 
   const handleSaveAndTest = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -84,6 +98,25 @@ export function SettingsView({
     const res = await verifyYouTubeApiKey(keyToVerify);
     setYtTestResult(res);
     setYtTesting(false);
+  };
+
+  const handleSaveAndTestVimeo = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleaned = vimeoTokenDraft.trim();
+    onUpdatePreferences({ ...preferences, vimeoToken: cleaned });
+    const tokenToVerify = getEffectiveVimeoToken(cleaned);
+    if (!tokenToVerify) {
+      setVimeoTestResult({
+        ok: true,
+        message:
+          'Vimeo token cleared. Add VITE_VIMEO_TOKEN or paste a Vimeo Bearer token to enable Vimeo HD Films & Docs.',
+      });
+      return;
+    }
+    setVimeoTesting(true);
+    const res = await verifyVimeoToken(tokenToVerify);
+    setVimeoTestResult(res);
+    setVimeoTesting(false);
   };
 
   return (
@@ -275,6 +308,82 @@ export function SettingsView({
         ) : null}
       </section>
 
+      {/* Optional Vimeo API Bearer Token Configuration */}
+      <section className="space-y-4 rounded-2xl border border-white/10 bg-[#121216] p-5 sm:p-6">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="space-y-1">
+            <h2 className="font-display flex items-center gap-2 text-lg font-semibold text-white">
+              <Film className="h-5 w-5 text-teal-400" aria-hidden="true" />
+              <span>Vimeo API (HD Films &amp; Docs)</span>
+            </h2>
+            <p className="max-w-xl text-sm text-zinc-400">
+              Optional Bearer access token for streaming safe HD independent films &amp; documentaries via <code className="font-mono text-zinc-200">filter_content_rating=safe</code>. Reads <code className="font-mono text-zinc-200">VITE_VIMEO_TOKEN</code> automatically, or paste a token below.
+            </p>
+          </div>
+          <a
+            href="https://developer.vimeo.com/apps"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="inline-flex min-h-[38px] shrink-0 items-center gap-1.5 rounded-lg border border-white/15 bg-zinc-900 px-3 text-xs font-medium text-zinc-200 transition-colors hover:bg-zinc-800"
+          >
+            <span>Get Vimeo token</span>
+            <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+          </a>
+        </div>
+
+        <form onSubmit={(e) => void handleSaveAndTestVimeo(e)} className="space-y-3">
+          <label htmlFor="vimeo-token" className="block text-xs font-medium text-zinc-300">
+            Vimeo API Access Token (optional override)
+          </label>
+          <div className="flex flex-col gap-2.5 sm:flex-row">
+            <input
+              id="vimeo-token"
+              type="password"
+              autoComplete="off"
+              value={vimeoTokenDraft}
+              onChange={(e) => setVimeoTokenDraft(e.target.value)}
+              placeholder={
+                envHasVimeoToken
+                  ? 'Loaded from VITE_VIMEO_TOKEN (leave blank to use env)'
+                  : 'Paste Vimeo personal access token (Bearer)...'
+              }
+              className="min-h-[44px] flex-1 rounded-lg border border-white/10 bg-zinc-950 px-3.5 font-mono text-sm text-white placeholder-zinc-500 focus:border-[#e50914] focus:outline-none"
+            />
+            <button
+              type="submit"
+              disabled={vimeoTesting}
+              className="inline-flex min-h-[44px] shrink-0 cursor-pointer items-center justify-center gap-2 rounded-lg bg-[#e50914] px-5 text-sm font-semibold text-white transition-colors hover:bg-[#c80711] disabled:opacity-60"
+            >
+              {vimeoTesting ? (
+                <RefreshCw className="h-4 w-4 animate-spin" aria-hidden="true" />
+              ) : null}
+              <span>{vimeoTesting ? 'Checking...' : 'Save & Verify'}</span>
+            </button>
+          </div>
+        </form>
+
+        <p className="border-t border-white/5 pt-3 text-xs text-zinc-400">
+          Status:{' '}
+          <span className="font-medium text-zinc-200">
+            {effectiveVimeoToken
+              ? envHasVimeoToken && !preferences.vimeoToken
+                ? 'Active via VITE_VIMEO_TOKEN (filter_content_rating=safe)'
+                : 'Active via custom token (filter_content_rating=safe)'
+              : 'Not configured (optional — YouTube, Dailymotion & Archive.org work without a token)'}
+          </span>
+        </p>
+
+        {vimeoTestResult ? (
+          <p
+            className={`text-xs ${
+              vimeoTestResult.ok ? 'text-emerald-400' : 'text-amber-300'
+            }`}
+          >
+            {vimeoTestResult.message}
+          </p>
+        ) : null}
+      </section>
+
       {/* Default Playback Quality & Language */}
       <section className="grid gap-6 rounded-2xl border border-white/10 bg-[#121216] p-5 sm:grid-cols-2 sm:p-6">
         <div className="space-y-3">
@@ -345,7 +454,7 @@ export function SettingsView({
             <span>100% Family-Friendly Safe Filter</span>
           </h2>
           <p className="max-w-xl text-xs leading-relaxed text-emerald-100/80 sm:text-sm">
-            Permanently locked ON. All TMDB requests enforce <code className="font-mono text-emerald-200">include_adult=false</code>, and explicit or 18+ keywords are blocked across searches, catalog rows, songs, and custom M3U playlists.
+            Permanently locked ON across all 5 sources: TMDB (<code className="font-mono text-emerald-200">include_adult=false</code>), YouTube (<code className="font-mono text-emerald-200">safeSearch=strict</code>), Internet Archive (adult subject exclusions), Dailymotion (<code className="font-mono text-emerald-200">family_filter=true</code>), and Vimeo (<code className="font-mono text-emerald-200">filter_content_rating=safe</code>).
           </p>
         </div>
         <span className="inline-flex shrink-0 items-center gap-1.5 text-xs font-semibold text-emerald-300">

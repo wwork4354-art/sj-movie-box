@@ -29,6 +29,7 @@ import type {
   M3UChannel,
   PlayerSession,
   QualityOption,
+  VimeoVideo,
   YouTubeLongVideo,
 } from '../types';
 import {
@@ -44,11 +45,17 @@ import {
   searchDailymotionLongVideos,
 } from '../utils/dailymotion';
 import { parseM3UPlaylist, validateStreamUrl } from '../utils/safeFilter';
+import {
+  buildVimeoEmbedUrl,
+  buildVimeoWatchUrl,
+  searchVimeoSafeVideos,
+} from '../utils/vimeo';
 import { searchYouTubeLongVideos } from '../utils/youtubeApi';
 
 interface VideoPlayerModalProps {
   session: PlayerSession;
   youtubeApiKey: string;
+  vimeoToken: string;
   quality: QualityOption;
   languageCode: string;
   isSaved: boolean;
@@ -63,6 +70,7 @@ interface VideoPlayerModalProps {
 export function VideoPlayerModal({
   session,
   youtubeApiKey,
+  vimeoToken,
   quality,
   languageCode,
   isSaved,
@@ -82,9 +90,10 @@ export function VideoPlayerModal({
   const hasDirectMp4 = Boolean(session.directVideoUrl);
   const isExactFullYoutube = Boolean(session.mediaItem?.playExactYoutube && session.youtubeId);
 
-  const [playMode, setPlayMode] = useState<'full' | 'trailer' | 'mp4' | 'dailymotion'>(() => {
+  const [playMode, setPlayMode] = useState<'full' | 'trailer' | 'mp4' | 'dailymotion' | 'vimeo'>(() => {
     if (session.customSearchQuery) return 'full';
     if (session.initialMode) return session.initialMode;
+    if (session.vimeoId) return 'vimeo';
     if (session.dailymotionId) return 'dailymotion';
     if (session.isCustomStream || hasDirectMp4) return 'mp4';
     if (isMusicSession || isExactFullYoutube) return 'trailer';
@@ -120,6 +129,12 @@ export function VideoPlayerModal({
   const [activeDmId, setActiveDmId] = useState<string | null>(session.dailymotionId ?? null);
   const [dmLoading, setDmLoading] = useState(false);
   const [dmNotice, setDmNotice] = useState<string | null>(null);
+
+  // Vimeo API (optional Bearer token, content_rating=safe) live lookup state
+  const [vimeoMatches, setVimeoMatches] = useState<VimeoVideo[]>([]);
+  const [activeVimeoId, setActiveVimeoId] = useState<string | null>(session.vimeoId ?? null);
+  const [vimeoLoading, setVimeoLoading] = useState(false);
+  const [vimeoNotice, setVimeoNotice] = useState<string | null>(null);
 
   const selectedLang = LANGUAGES_13.find((l) => l.code === languageCode) ?? LANGUAGES_13[0];
   const selectedQuality = QUALITY_OPTIONS.find((q) => q.id === quality) ?? QUALITY_OPTIONS[0];
@@ -346,21 +361,25 @@ export function VideoPlayerModal({
       );
 
   const iframeSrc =
-    playMode === 'dailymotion'
-      ? activeDmId
-        ? buildDailymotionEmbedUrl(activeDmId)
+    playMode === 'vimeo'
+      ? activeVimeoId
+        ? buildVimeoEmbedUrl(activeVimeoId)
         : null
-      : playMode === 'full' && !session.isCustomStream && !isMusicSession
-        ? selectedYtLongId
-          ? `https://www.youtube-nocookie.com/embed/${selectedYtLongId}?autoplay=1&rel=0&modestbranding=1&hl=${encodeURIComponent(
-              selectedLang.ytCode
-            )}&cc_lang_pref=${encodeURIComponent(selectedLang.ytCode)}`
-          : buildYouTubeSearchEmbedUrl(fullSearchQuery, selectedLang.ytCode)
-        : playMode === 'trailer' && activeYoutubeId
-          ? `https://www.youtube-nocookie.com/embed/${activeYoutubeId}?autoplay=1&rel=0&modestbranding=1&hl=${encodeURIComponent(
-              selectedLang.ytCode
-            )}&cc_lang_pref=${encodeURIComponent(selectedLang.ytCode)}`
-          : null;
+      : playMode === 'dailymotion'
+        ? activeDmId
+          ? buildDailymotionEmbedUrl(activeDmId)
+          : null
+        : playMode === 'full' && !session.isCustomStream && !isMusicSession
+          ? selectedYtLongId
+            ? `https://www.youtube-nocookie.com/embed/${selectedYtLongId}?autoplay=1&rel=0&modestbranding=1&hl=${encodeURIComponent(
+                selectedLang.ytCode
+              )}&cc_lang_pref=${encodeURIComponent(selectedLang.ytCode)}`
+            : buildYouTubeSearchEmbedUrl(fullSearchQuery, selectedLang.ytCode)
+          : playMode === 'trailer' && activeYoutubeId
+            ? `https://www.youtube-nocookie.com/embed/${activeYoutubeId}?autoplay=1&rel=0&modestbranding=1&hl=${encodeURIComponent(
+                selectedLang.ytCode
+              )}&cc_lang_pref=${encodeURIComponent(selectedLang.ytCode)}`
+            : null;
 
   // Automatically query YouTube Data API v3 (videoDuration=long, safeSearch=strict) when in Full mode
   useEffect(() => {
@@ -471,6 +490,44 @@ export function VideoPlayerModal({
     setActiveDmId(vid.id);
     setActiveTitle(vid.title);
     setActiveSubtitle(`${vid.durationLabel} · ${vid.ownerName} · Dailymotion`);
+  };
+
+  // Search Vimeo API (optional Bearer token, content_rating=safe) for safe HD matches
+  const handleWatchOnVimeo = async () => {
+    setPlayMode('vimeo');
+    if (activeVimeoId) {
+      return;
+    }
+    if (!vimeoToken.trim()) {
+      setVimeoNotice(
+        'Vimeo HD playback requires an optional VITE_VIMEO_TOKEN or access token in Settings. YouTube, Dailymotion, and Archive.org work immediately without a token.'
+      );
+      return;
+    }
+    setVimeoLoading(true);
+    setVimeoNotice(null);
+    const res = await searchVimeoSafeVideos(session.title, vimeoToken, undefined, 15);
+    setVimeoLoading(false);
+    if (res.error) {
+      setVimeoNotice(res.error);
+      return;
+    }
+    setVimeoMatches(res.videos);
+    if (res.videos.length === 0) {
+      setVimeoNotice(
+        `No safe HD Vimeo video matched "${session.title}". Try YouTube Full-Length, Dailymotion, or Archive.org MP4.`
+      );
+      return;
+    }
+    setActiveVimeoId(res.videos[0].id);
+    setActiveSubtitle(`${res.videos[0].durationLabel} · ${res.videos[0].ownerName} · Vimeo HD`);
+  };
+
+  const handleSelectVimeoMatch = (vid: VimeoVideo) => {
+    setVimeoNotice(null);
+    setActiveVimeoId(vid.id);
+    setActiveTitle(vid.title);
+    setActiveSubtitle(`${vid.durationLabel} · ${vid.ownerName} · Vimeo HD`);
   };
 
   const isDirectMp4Downloadable =
@@ -600,6 +657,19 @@ export function VideoPlayerModal({
 
               <button
                 type="button"
+                onClick={() => void handleWatchOnVimeo()}
+                className={`inline-flex min-h-[34px] cursor-pointer items-center gap-1.5 rounded-md px-3 text-xs font-semibold transition-colors ${
+                  playMode === 'vimeo'
+                    ? 'bg-[#e50914] text-white'
+                    : 'text-zinc-400 hover:text-white'
+                }`}
+              >
+                <Film className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>Vimeo HD</span>
+              </button>
+
+              <button
+                type="button"
                 onClick={() => setPlayMode('trailer')}
                 className={`inline-flex min-h-[34px] cursor-pointer items-center gap-1.5 rounded-md px-3 text-xs font-semibold transition-colors ${
                   playMode === 'trailer'
@@ -632,6 +702,16 @@ export function VideoPlayerModal({
                 className="inline-flex min-h-[34px] shrink-0 items-center gap-1.5 rounded-lg border border-white/10 bg-zinc-900 px-3 text-xs font-medium text-zinc-200 transition-colors hover:bg-zinc-800 hover:text-white"
               >
                 <span>Open on Dailymotion</span>
+                <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+              </a>
+            ) : playMode === 'vimeo' && activeVimeoId ? (
+              <a
+                href={buildVimeoWatchUrl(activeVimeoId)}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex min-h-[34px] shrink-0 items-center gap-1.5 rounded-lg border border-white/10 bg-zinc-900 px-3 text-xs font-medium text-zinc-200 transition-colors hover:bg-zinc-800 hover:text-white"
+              >
+                <span>Open on Vimeo</span>
                 <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
               </a>
             ) : null}
@@ -708,6 +788,33 @@ export function VideoPlayerModal({
                     key={vid.id}
                     type="button"
                     onClick={() => handleSelectDailymotionMatch(vid)}
+                    title={`${vid.title} — ${vid.durationLabel}`}
+                    className={`min-h-[28px] max-w-[230px] shrink-0 cursor-pointer truncate rounded-md border px-2.5 text-[11px] font-medium transition-colors ${
+                      isPicked
+                        ? 'border-[#e50914] bg-[#e50914]/20 text-white'
+                        : 'border-white/10 bg-zinc-900 text-zinc-300 hover:bg-zinc-800 hover:text-white'
+                    }`}
+                  >
+                    {vid.durationLabel} · {vid.title}
+                  </button>
+                );
+              })}
+            </div>
+          ) : null}
+
+          {/* Vimeo HD match switcher */}
+          {playMode === 'vimeo' && vimeoMatches.length > 1 ? (
+            <div className="cinema-scroll mt-2 flex items-center gap-1.5 overflow-x-auto pb-0.5">
+              <span className="mr-1 shrink-0 text-[11px] text-teal-400">
+                Vimeo HD:
+              </span>
+              {vimeoMatches.slice(0, 8).map((vid) => {
+                const isPicked = activeVimeoId === vid.id;
+                return (
+                  <button
+                    key={vid.id}
+                    type="button"
+                    onClick={() => handleSelectVimeoMatch(vid)}
                     title={`${vid.title} — ${vid.durationLabel}`}
                     className={`min-h-[28px] max-w-[230px] shrink-0 cursor-pointer truncate rounded-md border px-2.5 text-[11px] font-medium transition-colors ${
                       isPicked
@@ -810,7 +917,39 @@ export function VideoPlayerModal({
       {/* Main Landscape Stage */}
       <div className="relative flex min-h-0 flex-1 overflow-hidden">
         <div className="relative flex flex-1 items-center justify-center bg-black">
-          {playMode === 'dailymotion' && dmLoading ? (
+          {playMode === 'vimeo' && vimeoLoading ? (
+            <div className="flex flex-col items-center gap-3 px-6 text-center">
+              <Loader2 className="h-7 w-7 animate-spin text-[#e50914]" aria-hidden="true" />
+              <p className="text-sm text-zinc-300">
+                Searching Vimeo for safe HD films &amp; documentaries...
+              </p>
+            </div>
+          ) : playMode === 'vimeo' && vimeoNotice && !activeVimeoId ? (
+            <div className="max-w-md space-y-3 px-6 text-center">
+              <p className="font-display text-base font-semibold text-white">
+                Vimeo HD Films &amp; Docs
+              </p>
+              <p className="text-sm text-zinc-400">{vimeoNotice}</p>
+              <div className="flex flex-wrap justify-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setPlayMode('full')}
+                  className="inline-flex min-h-[40px] cursor-pointer items-center gap-2 rounded-lg bg-[#e50914] px-4 text-xs font-semibold text-white hover:bg-[#c80711]"
+                >
+                  <Tv className="h-4 w-4" aria-hidden="true" />
+                  <span>YouTube Full-Length</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void handleWatchOnDailymotion()}
+                  className="inline-flex min-h-[40px] cursor-pointer items-center gap-2 rounded-lg border border-white/10 bg-zinc-900 px-4 text-xs font-semibold text-white hover:bg-zinc-800"
+                >
+                  <Tv className="h-4 w-4" aria-hidden="true" />
+                  <span>Dailymotion</span>
+                </button>
+              </div>
+            </div>
+          ) : playMode === 'dailymotion' && dmLoading ? (
             <div className="flex flex-col items-center gap-3 px-6 text-center">
               <Loader2 className="h-7 w-7 animate-spin text-[#e50914]" aria-hidden="true" />
               <p className="text-sm text-zinc-300">
@@ -863,7 +1002,7 @@ export function VideoPlayerModal({
             </div>
           ) : iframeSrc ? (
             <iframe
-              key={`${playMode}-${channelPreset}-${activeDmId ?? 'nodm'}-${selectedYtLongId ?? activeYoutubeId ?? 'search'}-${selectedLang.ytCode}`}
+              key={`${playMode}-${channelPreset}-${activeVimeoId ?? 'novimeo'}-${activeDmId ?? 'nodm'}-${selectedYtLongId ?? activeYoutubeId ?? 'search'}-${selectedLang.ytCode}`}
               src={iframeSrc}
               title={activeTitle}
               allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; fullscreen; web-share"

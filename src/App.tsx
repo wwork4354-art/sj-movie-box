@@ -18,9 +18,11 @@ import type {
   QualityOption,
   UserPreferences,
   VaultEntry,
+  VimeoVideo,
 } from './types';
 import { filterMediaItems } from './utils/safeFilter';
 import { fetchAutoUpdatingTmdbCatalog, fetchTmdbDetails } from './utils/tmdb';
+import { getEffectiveVimeoToken } from './utils/vimeo';
 import { getEffectiveYoutubeApiKey } from './utils/youtubeApi';
 import { BottomNav } from './components/BottomNav';
 import { DailymotionSection } from './components/DailymotionSection';
@@ -35,6 +37,7 @@ import { MusicView } from './components/MusicView';
 import { SettingsView } from './components/SettingsView';
 import { VaultView } from './components/VaultView';
 import { VideoPlayerModal } from './components/VideoPlayerModal';
+import { VimeoSection } from './components/VimeoSection';
 import { Play } from 'lucide-react';
 
 const STORAGE_KEYS = {
@@ -46,6 +49,7 @@ const STORAGE_KEYS = {
 const DEFAULT_PREFS: UserPreferences = {
   tmdbApiKey: DEFAULT_TMDB_API_KEY,
   youtubeApiKey: '',
+  vimeoToken: '',
   defaultQuality: '1080p HD',
   defaultLanguage: 'ur',
   autoplayNext: true,
@@ -260,6 +264,7 @@ export default function App() {
     youtubeId: item.youtubeId,
     directVideoUrl: item.directVideoUrl,
     dailymotionId: item.dailymotionId,
+    vimeoId: item.vimeoId,
     mediaCategory: item.category,
   });
 
@@ -441,6 +446,37 @@ export default function App() {
     });
   };
 
+  const openVimeoPlayer = (video: VimeoVideo) => {
+    setPlayerQuality(preferences.defaultQuality);
+    setPlayerLanguage(preferences.defaultLanguage);
+    const mappedMedia: MediaItem = {
+      id: `vimeo-${video.id}`,
+      title: video.title,
+      category: 'movie',
+      year: new Date().getFullYear(),
+      rating: 8.5,
+      duration: video.durationLabel,
+      genre: 'Vimeo HD Film / Doc',
+      language: 'Multi Language',
+      ageRating: 'U / Family',
+      overview: video.description,
+      cast: [video.ownerName],
+      posterUrl: video.thumbnailUrl || undefined,
+      backdropUrl: video.thumbnailUrl || undefined,
+      accentTone: 'teal',
+      vimeoId: video.id,
+      source: 'vimeo',
+    };
+    setPlayerSession({
+      title: video.title,
+      subtitle: `${video.durationLabel} · ${video.ownerName} · Vimeo HD`,
+      overview: video.description,
+      vimeoId: video.id,
+      initialMode: 'vimeo',
+      mediaItem: mappedMedia,
+    });
+  };
+
   const openVaultPlayer = (entry: VaultEntry) => {
     setPlayerQuality(entry.quality);
     setPlayerLanguage(preferences.defaultLanguage);
@@ -450,11 +486,14 @@ export default function App() {
       youtubeId: entry.youtubeId || 'aqz-KE-bpKQ',
       directVideoUrl: entry.directVideoUrl,
       dailymotionId: entry.dailymotionId,
-      initialMode: entry.dailymotionId
-        ? 'dailymotion'
-        : entry.directVideoUrl
-          ? 'mp4'
-          : undefined,
+      vimeoId: entry.vimeoId,
+      initialMode: entry.vimeoId
+        ? 'vimeo'
+        : entry.dailymotionId
+          ? 'dailymotion'
+          : entry.directVideoUrl
+            ? 'mp4'
+            : undefined,
     });
   };
 
@@ -656,9 +695,17 @@ export default function App() {
                 onNotify={showToast}
               />
 
-              {/* Dedicated Free Full Movies & Cartoons (MP4) section via Internet Archive */}
+              {/* Dedicated Archive Full Movies & Cartoons (MP4) section via Internet Archive */}
               <FreeArchiveSection
                 onPlayArchiveItem={openArchivePlayer}
+                onNotify={showToast}
+              />
+
+              {/* Optional Vimeo HD Films & Docs section (Bearer token, safe content rating) */}
+              <VimeoSection
+                vimeoToken={getEffectiveVimeoToken(preferences.vimeoToken)}
+                onPlayVideo={openVimeoPlayer}
+                onOpenSettings={() => handleSelectTab('settings')}
                 onNotify={showToast}
               />
 
@@ -797,6 +844,7 @@ export default function App() {
         <VideoPlayerModal
           session={playerSession}
           youtubeApiKey={getEffectiveYoutubeApiKey(preferences.youtubeApiKey)}
+          vimeoToken={getEffectiveVimeoToken(preferences.vimeoToken)}
           quality={playerQuality}
           languageCode={playerLanguage}
           isSaved={Boolean(activePlayerEntryId && savedIds.has(activePlayerEntryId))}

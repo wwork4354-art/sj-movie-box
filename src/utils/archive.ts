@@ -205,7 +205,7 @@ export async function searchArchiveOrgSafe(
   const q = `mediatype:movies AND format:MPEG4 AND ${collectionClause} ${textClause} ${safetyExclusions}`;
   const url = `https://archive.org/advancedsearch.php?q=${encodeURIComponent(
     q
-  )}&fl[]=identifier&fl[]=title&fl[]=description&fl[]=year&fl[]=creator&fl[]=collection&sort[]=downloads+desc&rows=12&page=1&output=json`;
+  )}&fl[]=identifier&fl[]=title&fl[]=description&fl[]=year&fl[]=creator&fl[]=collection&sort[]=downloads+desc&rows=20&page=1&output=json`;
 
   try {
     const res = await fetch(url, { signal });

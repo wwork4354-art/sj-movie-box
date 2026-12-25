@@ -117,7 +117,7 @@ export function FreeArchiveSection({
             <span>Internet Archive Public Domain · Direct MP4 &amp; 1-Click Download</span>
           </p>
           <h2 className="font-display text-xl font-bold tracking-tight text-white sm:text-2xl">
-            Free Full Movies &amp; Cartoons (MP4)
+            Archive Full Movies &amp; Cartoons (MP4)
           </h2>
           <p className="max-w-2xl text-xs text-zinc-400 sm:text-sm">
             Watch complete public-domain full-length movies and classic cartoons directly in full-screen landscape or download the MP4 file in one click.
@@ -202,7 +202,7 @@ export function FreeArchiveSection({
       ) : null}
 
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-        {displayedItems.slice(0, 12).map((item) => {
+        {displayedItems.slice(0, 16).map((item) => {
           const isLoading = loadingId === item.id;
           const isDownloading = downloadingId === item.id;
           return (
