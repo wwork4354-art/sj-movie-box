@@ -133,6 +133,7 @@ export async function fetchAutoUpdatingTmdbCatalog(
   const params = `api_key=${key}&include_adult=false&language=en-US&page=1`;
 
   const [
+    trendingRes,
     hollywoodRes,
     bollywoodRes,
     punjabiRes,
@@ -142,6 +143,10 @@ export async function fetchAutoUpdatingTmdbCatalog(
     turkRes,
     cartoonRes,
   ] = await Promise.allSettled([
+    fetchTmdbJson<{ results: TmdbResult[] }>(
+      `${TMDB_BASE}/trending/all/week?${params}`,
+      signal
+    ),
     fetchTmdbJson<{ results: TmdbResult[] }>(
       `${TMDB_BASE}/discover/movie?${params}&with_original_language=en&sort_by=popularity.desc&certification_country=US&certification.lte=PG-13`,
       signal
@@ -176,21 +181,55 @@ export async function fetchAutoUpdatingTmdbCatalog(
     ),
   ]);
 
-  const combined: MediaItem[] = [];
+  const byId = new Map<string, MediaItem>();
   const collect = (
     settled: PromiseSettledResult<{ results: TmdbResult[] }>,
     category: MediaCategory,
-    fallbackType: 'movie' | 'tv'
+    fallbackType: 'movie' | 'tv',
+    markTrending = false
   ) => {
     if (settled.status !== 'fulfilled' || !Array.isArray(settled.value.results)) return;
     const safeRecords = settled.value.results
-      .filter((r) => isTmdbRecordFamilySafe(r) && Boolean(r.poster_path))
+      .filter(
+        (r) =>
+          (r.media_type === undefined || r.media_type === 'movie' || r.media_type === 'tv') &&
+          isTmdbRecordFamilySafe(r) &&
+          Boolean(r.poster_path)
+      )
       .slice(0, 14);
     for (const r of safeRecords) {
-      combined.push(mapTmdbRecord(r, category, fallbackType));
+      const resolvedCat: MediaCategory = markTrending
+        ? r.genre_ids?.includes(16)
+          ? 'cartoon'
+          : r.original_language === 'tr'
+            ? 'turkish_drama'
+            : r.original_language === 'ur'
+              ? 'pak_drama'
+              : r.original_language === 'pa'
+                ? 'punjabi'
+                : r.original_language === 'hi'
+                  ? 'bollywood'
+                  : r.media_type === 'tv'
+                    ? 'series'
+                    : 'movie'
+        : category;
+      const mapped = mapTmdbRecord(r, resolvedCat, r.media_type ?? fallbackType);
+      const existing = byId.get(mapped.id);
+      if (existing) {
+        // Keep a single unique item while preserving trending membership and preferring specific row category
+        byId.set(mapped.id, {
+          ...existing,
+          category: markTrending ? existing.category : category,
+          isTrending: Boolean(existing.isTrending || markTrending),
+        });
+      } else {
+        if (markTrending) mapped.isTrending = true;
+        byId.set(mapped.id, mapped);
+      }
     }
   };
 
+  collect(trendingRes, 'movie', 'movie', true);
   collect(hollywoodRes, 'movie', 'movie');
   collect(bollywoodRes, 'bollywood', 'movie');
   collect(punjabiRes, 'punjabi', 'movie');
@@ -200,7 +239,7 @@ export async function fetchAutoUpdatingTmdbCatalog(
   collect(turkRes, 'turkish_drama', 'tv');
   collect(cartoonRes, 'cartoon', 'movie');
 
-  return filterMediaItems(combined);
+  return filterMediaItems(Array.from(byId.values()));
 }
 
 export async function searchTmdbSafe(

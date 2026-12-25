@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Download, Loader2, Play, Search, ShieldCheck, X } from 'lucide-react';
 import type { ArchiveItem } from '../types';
 import {
@@ -25,6 +25,18 @@ export function FreeArchiveSection({
   const [blockedMsg, setBlockedMsg] = useState<string | null>(null);
   const [loadingId, setLoadingId] = useState<string | null>(null);
   const [downloadingId, setDownloadingId] = useState<string | null>(null);
+
+  // Auto-load live public-domain MP4 catalog from Internet Archive Advanced Search API (no key needed)
+  useEffect(() => {
+    if (query.trim()) return;
+    const controller = new AbortController();
+    void searchArchiveOrgSafe('', filter, controller.signal).then((hits) => {
+      if (hits.length > 0) {
+        setLiveItems(hits);
+      }
+    });
+    return () => controller.abort();
+  }, [filter, query]);
 
   const handleSearch = async (e: React.FormEvent) => {
     e.preventDefault();

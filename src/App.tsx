@@ -10,6 +10,7 @@ import {
 import type {
   AppTab,
   ArchiveItem,
+  DailymotionVideo,
   MediaCategory,
   MediaItem,
   MusicTrack,
@@ -20,7 +21,9 @@ import type {
 } from './types';
 import { filterMediaItems } from './utils/safeFilter';
 import { fetchAutoUpdatingTmdbCatalog, fetchTmdbDetails } from './utils/tmdb';
+import { getEffectiveYoutubeApiKey } from './utils/youtubeApi';
 import { BottomNav } from './components/BottomNav';
+import { DailymotionSection } from './components/DailymotionSection';
 import { ExploreView } from './components/ExploreView';
 import { Footer } from './components/Footer';
 import { FreeArchiveSection } from './components/FreeArchiveSection';
@@ -42,6 +45,7 @@ const STORAGE_KEYS = {
 
 const DEFAULT_PREFS: UserPreferences = {
   tmdbApiKey: DEFAULT_TMDB_API_KEY,
+  youtubeApiKey: '',
   defaultQuality: '1080p HD',
   defaultLanguage: 'ur',
   autoplayNext: true,
@@ -195,21 +199,34 @@ export default function App() {
     return () => window.clearInterval(timer);
   }, [downloads]);
 
-  // Strictly filtered merged catalog: verified full-length uploads + live TMDB titles + fallbacks
+  // Strictly filtered & deduplicated merged catalog: verified full-length uploads + live TMDB titles + fallbacks
   const catalog = useMemo(() => {
-    return filterMediaItems([
+    const unique = new Map<string, MediaItem>();
+    for (const item of [
       ...FULL_MOVIES_YOUTUBE,
       ...FULL_DRAMAS_YOUTUBE,
       ...tmdbItems,
       ...FALLBACK_CATALOG,
-    ]);
+    ]) {
+      if (!unique.has(item.id)) {
+        unique.set(item.id, item);
+      }
+    }
+    return filterMediaItems(Array.from(unique.values()));
   }, [tmdbItems]);
 
   const featuredItem =
     tmdbItems.find((i) => i.category === 'movie' && i.backdropUrl) ??
     catalog.find((i) => i.isFeatured) ??
     catalog[0];
-  const hollywoodRow = useMemo(() => catalog.filter((i) => i.category === 'movie'), [catalog]);
+  const trendingRow = useMemo(
+    () => catalog.filter((i) => i.isTrending),
+    [catalog]
+  );
+  const hollywoodRow = useMemo(
+    () => catalog.filter((i) => i.category === 'movie' && !i.isTrending),
+    [catalog]
+  );
   const bollywoodRow = useMemo(() => catalog.filter((i) => i.category === 'bollywood'), [catalog]);
   const punjabiRow = useMemo(() => catalog.filter((i) => i.category === 'punjabi'), [catalog]);
   const southIndianRow = useMemo(
@@ -242,6 +259,7 @@ export default function App() {
     addedAt: Date.now(),
     youtubeId: item.youtubeId,
     directVideoUrl: item.directVideoUrl,
+    dailymotionId: item.dailymotionId,
     mediaCategory: item.category,
   });
 
@@ -387,6 +405,42 @@ export default function App() {
     });
   };
 
+  const openDailymotionPlayer = (video: DailymotionVideo) => {
+    setPlayerQuality(preferences.defaultQuality);
+    setPlayerLanguage(preferences.defaultLanguage);
+    const mappedMedia: MediaItem = {
+      id: `dm-${video.id}`,
+      title: video.title,
+      category: /drama|episode/i.test(video.title)
+        ? /turkish|urdu dubbed|osman|ertugrul/i.test(video.title)
+          ? 'turkish_drama'
+          : 'pak_drama'
+        : /cartoon|kids|animation/i.test(video.title)
+          ? 'cartoon'
+          : 'movie',
+      year: new Date().getFullYear(),
+      rating: 8.4,
+      duration: video.durationLabel,
+      genre: 'Dailymotion Full-Length',
+      language: 'Multi Language',
+      ageRating: 'U / Family',
+      overview: `Full-length family-safe stream uploaded by ${video.ownerName} on Dailymotion (${video.durationLabel}).`,
+      cast: [video.ownerName],
+      posterUrl: video.thumbnailUrl || undefined,
+      backdropUrl: video.thumbnailUrl || undefined,
+      accentTone: 'indigo',
+      dailymotionId: video.id,
+      source: 'dailymotion',
+    };
+    setPlayerSession({
+      title: video.title,
+      subtitle: `${video.durationLabel} · ${video.ownerName} · Dailymotion`,
+      dailymotionId: video.id,
+      initialMode: 'dailymotion',
+      mediaItem: mappedMedia,
+    });
+  };
+
   const openVaultPlayer = (entry: VaultEntry) => {
     setPlayerQuality(entry.quality);
     setPlayerLanguage(preferences.defaultLanguage);
@@ -395,6 +449,12 @@ export default function App() {
       subtitle: entry.subtitle,
       youtubeId: entry.youtubeId || 'aqz-KE-bpKQ',
       directVideoUrl: entry.directVideoUrl,
+      dailymotionId: entry.dailymotionId,
+      initialMode: entry.dailymotionId
+        ? 'dailymotion'
+        : entry.directVideoUrl
+          ? 'mp4'
+          : undefined,
     });
   };
 
@@ -489,6 +549,19 @@ export default function App() {
                 onSeeAll={() => handleSeeAllCategory('pak_drama')}
               />
 
+              {trendingRow.length > 0 ? (
+                <MediaRow
+                  title="Trending Now"
+                  subtitle="Popular movies and shows worldwide via TMDB (family-safe filtered)"
+                  items={trendingRow}
+                  savedIds={savedIds}
+                  onSelect={setSelectedMedia}
+                  onPlay={(item) => openMediaPlayer(item)}
+                  onToggleSave={toggleSaveMedia}
+                  onSeeAll={() => handleSeeAllCategory('movie')}
+                />
+              ) : null}
+
               <MediaRow
                 title="Hollywood Movies"
                 subtitle="Latest family-safe blockbusters and global hits"
@@ -575,6 +648,12 @@ export default function App() {
                 onPlay={(item) => openMediaPlayer(item)}
                 onToggleSave={toggleSaveMedia}
                 onSeeAll={() => handleSeeAllCategory('cartoon')}
+              />
+
+              {/* Dedicated Dailymotion Full Dramas & Movies section (keyless public API, 20+ min) */}
+              <DailymotionSection
+                onPlayVideo={openDailymotionPlayer}
+                onNotify={showToast}
               />
 
               {/* Dedicated Free Full Movies & Cartoons (MP4) section via Internet Archive */}
@@ -717,6 +796,7 @@ export default function App() {
       {playerSession ? (
         <VideoPlayerModal
           session={playerSession}
+          youtubeApiKey={getEffectiveYoutubeApiKey(preferences.youtubeApiKey)}
           quality={playerQuality}
           languageCode={playerLanguage}
           isSaved={Boolean(activePlayerEntryId && savedIds.has(activePlayerEntryId))}

@@ -6,10 +6,16 @@ import {
   Link2,
   RefreshCw,
   ShieldCheck,
+  Tv,
 } from 'lucide-react';
 import { DEFAULT_TMDB_API_KEY, LANGUAGES_13, QUALITY_OPTIONS } from '../constants';
 import type { QualityOption, UserPreferences } from '../types';
 import { verifyTmdbKey } from '../utils/tmdb';
+import {
+  getEffectiveYoutubeApiKey,
+  hasEnvYoutubeApiKey,
+  verifyYouTubeApiKey,
+} from '../utils/youtubeApi';
 
 interface SettingsViewProps {
   preferences: UserPreferences;
@@ -32,6 +38,12 @@ export function SettingsView({
   const [testing, setTesting] = useState(false);
   const [testResult, setTestResult] = useState<{ ok: boolean; message: string } | null>(null);
 
+  const [ytKeyDraft, setYtKeyDraft] = useState(preferences.youtubeApiKey);
+  const [ytTesting, setYtTesting] = useState(false);
+  const [ytTestResult, setYtTestResult] = useState<{ ok: boolean; message: string } | null>(null);
+  const envHasYtKey = hasEnvYoutubeApiKey();
+  const effectiveYtKey = getEffectiveYoutubeApiKey(preferences.youtubeApiKey);
+
   const handleSaveAndTest = async (e: React.FormEvent) => {
     e.preventDefault();
     const cleaned = keyDraft.trim() || DEFAULT_TMDB_API_KEY;
@@ -53,6 +65,25 @@ export function SettingsView({
     if (res.ok) {
       onRefreshCatalog();
     }
+  };
+
+  const handleSaveAndTestYt = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleaned = ytKeyDraft.trim();
+    onUpdatePreferences({ ...preferences, youtubeApiKey: cleaned });
+    const keyToVerify = getEffectiveYoutubeApiKey(cleaned);
+    if (!keyToVerify) {
+      setYtTestResult({
+        ok: true,
+        message:
+          'Using backup YouTube safe search embeds. Add VITE_YOUTUBE_API_KEY in .env or paste a key above to enable direct >20 min YouTube Data API v3 lookup.',
+      });
+      return;
+    }
+    setYtTesting(true);
+    const res = await verifyYouTubeApiKey(keyToVerify);
+    setYtTestResult(res);
+    setYtTesting(false);
   };
 
   return (
@@ -164,6 +195,82 @@ export function SettingsView({
             }`}
           >
             {testResult.message}
+          </p>
+        ) : null}
+      </section>
+
+      {/* YouTube Data API v3 Full-Length (>20 min) Key Configuration */}
+      <section className="space-y-4 rounded-2xl border border-white/10 bg-[#121216] p-5 sm:p-6">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="space-y-1">
+            <h2 className="font-display flex items-center gap-2 text-lg font-semibold text-white">
+              <Tv className="h-5 w-5 text-[#e50914]" aria-hidden="true" />
+              <span>YouTube Data API v3 (Full 20+ Min Lookup)</span>
+            </h2>
+            <p className="max-w-xl text-sm text-zinc-400">
+              Automatically finds and plays full-length (&gt;20 minute) embeddable movies, drama episodes, and cartoons using <code className="font-mono text-zinc-200">videoDuration=long</code> &amp; <code className="font-mono text-zinc-200">safeSearch=strict</code>. Reads <code className="font-mono text-zinc-200">VITE_YOUTUBE_API_KEY</code> automatically, or paste a key below.
+            </p>
+          </div>
+          <a
+            href="https://console.cloud.google.com/apis/library/youtube.googleapis.com"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="inline-flex min-h-[38px] shrink-0 items-center gap-1.5 rounded-lg border border-white/15 bg-zinc-900 px-3 text-xs font-medium text-zinc-200 transition-colors hover:bg-zinc-800"
+          >
+            <span>Get API key</span>
+            <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+          </a>
+        </div>
+
+        <form onSubmit={(e) => void handleSaveAndTestYt(e)} className="space-y-3">
+          <label htmlFor="yt-key" className="block text-xs font-medium text-zinc-300">
+            YouTube Data API v3 Key (optional override)
+          </label>
+          <div className="flex flex-col gap-2.5 sm:flex-row">
+            <input
+              id="yt-key"
+              type="password"
+              autoComplete="off"
+              value={ytKeyDraft}
+              onChange={(e) => setYtKeyDraft(e.target.value)}
+              placeholder={
+                envHasYtKey
+                  ? 'Loaded from VITE_YOUTUBE_API_KEY (leave blank to use env)'
+                  : 'Paste YouTube Data API v3 key (AIza...)...'
+              }
+              className="min-h-[44px] flex-1 rounded-lg border border-white/10 bg-zinc-950 px-3.5 font-mono text-sm text-white placeholder-zinc-500 focus:border-[#e50914] focus:outline-none"
+            />
+            <button
+              type="submit"
+              disabled={ytTesting}
+              className="inline-flex min-h-[44px] shrink-0 cursor-pointer items-center justify-center gap-2 rounded-lg bg-[#e50914] px-5 text-sm font-semibold text-white transition-colors hover:bg-[#c80711] disabled:opacity-60"
+            >
+              {ytTesting ? (
+                <RefreshCw className="h-4 w-4 animate-spin" aria-hidden="true" />
+              ) : null}
+              <span>{ytTesting ? 'Checking...' : 'Save & Verify'}</span>
+            </button>
+          </div>
+        </form>
+
+        <p className="border-t border-white/5 pt-3 text-xs text-zinc-400">
+          Status:{' '}
+          <span className="font-medium text-zinc-200">
+            {effectiveYtKey
+              ? envHasYtKey && !preferences.youtubeApiKey
+                ? 'Active via VITE_YOUTUBE_API_KEY (videoDuration=long · safeSearch=strict)'
+                : 'Active via custom key (videoDuration=long · safeSearch=strict)'
+              : 'Backup safe embed active (add VITE_YOUTUBE_API_KEY to enable direct >20 min API results)'}
+          </span>
+        </p>
+
+        {ytTestResult ? (
+          <p
+            className={`text-xs ${
+              ytTestResult.ok ? 'text-emerald-400' : 'text-amber-300'
+            }`}
+          >
+            {ytTestResult.message}
           </p>
         ) : null}
       </section>
