@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   CURATED_MUSIC,
   DEFAULT_JAMENDO_CLIENT_ID,
+  DEFAULT_OMDB_API_KEY,
   DEFAULT_TMDB_API_KEY,
   DEFAULT_VIMEO_TOKEN,
   FALLBACK_CATALOG,
@@ -28,6 +29,7 @@ import type {
 import { getActiveSession, logoutUser } from './utils/auth';
 import { getRegisteredUsers, isOwnerEmail, recordUserActivity } from './utils/ownerRegistry';
 import { getEffectiveJamendoClientId } from './utils/jamendo';
+import { getEffectiveOmdbApiKey } from './utils/omdb';
 import { filterMediaItems } from './utils/safeFilter';
 import { fetchAutoUpdatingTmdbCatalog, fetchTmdbDetails } from './utils/tmdb';
 import { getEffectiveVimeoToken } from './utils/vimeo';
@@ -70,6 +72,7 @@ const DEFAULT_PREFS: UserPreferences = {
   youtubeApiKey: '',
   vimeoToken: DEFAULT_VIMEO_TOKEN,
   jamendoClientId: DEFAULT_JAMENDO_CLIENT_ID,
+  omdbApiKey: DEFAULT_OMDB_API_KEY,
   sjDownloaderUrl: '',
   defaultQuality: '1080p Full HD',
   defaultLanguage: 'ur',
@@ -98,6 +101,7 @@ export default function App() {
       tmdbApiKey: stored.tmdbApiKey?.trim() || DEFAULT_TMDB_API_KEY,
       vimeoToken: stored.vimeoToken?.trim() || DEFAULT_VIMEO_TOKEN,
       jamendoClientId: stored.jamendoClientId?.trim() || DEFAULT_JAMENDO_CLIENT_ID,
+      omdbApiKey: stored.omdbApiKey?.trim() || DEFAULT_OMDB_API_KEY,
       sjDownloaderUrl:
         stored.sjDownloaderUrl?.trim() &&
         !/^https?:\/\/(www\.)?workers\.dev\/?$/i.test(stored.sjDownloaderUrl.trim())
@@ -640,6 +644,7 @@ export default function App() {
         activeTab={activeTab}
         catalog={catalog}
         tmdbApiKey={preferences.tmdbApiKey}
+        omdbApiKey={getEffectiveOmdbApiKey(preferences.omdbApiKey)}
         user={currentUser}
         searchInputRef={searchInputRef}
         onSelectTab={handleSelectTab}
@@ -953,6 +958,7 @@ export default function App() {
         <MediaDetailModal
           item={selectedMedia}
           tmdbApiKey={preferences.tmdbApiKey}
+          omdbApiKey={getEffectiveOmdbApiKey(preferences.omdbApiKey)}
           isSaved={savedIds.has(selectedMedia.id)}
           isDownloaded={downloadedIds.has(selectedMedia.id)}
           onPlay={(item, ytId, mode) => openMediaPlayer(item, ytId, mode)}
@@ -990,6 +996,7 @@ export default function App() {
           youtubeApiKey={getEffectiveYoutubeApiKey(preferences.youtubeApiKey)}
           vimeoToken={getEffectiveVimeoToken(preferences.vimeoToken)}
           jamendoClientId={getEffectiveJamendoClientId(preferences.jamendoClientId)}
+          omdbApiKey={getEffectiveOmdbApiKey(preferences.omdbApiKey)}
           sjDownloaderUrl={preferences.sjDownloaderUrl}
           quality={playerQuality}
           languageCode={playerLanguage}

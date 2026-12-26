@@ -82,6 +82,7 @@ export const TRUSTED_MEDIA_DOMAINS: readonly string[] = [
   'themoviedb.org',
   'workers.dev',
   'ssyoutube.com',
+  'omdbapi.com',
 ];
 
 const BUILTIN_SAFE_DEMO_URLS = new Set<string>([

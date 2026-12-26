@@ -1,13 +1,15 @@
 import { useEffect, useState } from 'react';
-import { Bookmark, Check, Download, Globe, Loader2, Play, X } from 'lucide-react';
+import { Award, Bookmark, Check, Download, Globe, Loader2, Play, Star, X } from 'lucide-react';
 import { CATEGORY_LABELS, LANGUAGES_13 } from '../constants';
 import type { MediaItem } from '../types';
+import { fetchOmdbByTitle, type OmdbDetails } from '../utils/omdb';
 import { fetchTmdbDetails } from '../utils/tmdb';
 import { PosterArtwork } from './PosterArtwork';
 
 interface MediaDetailModalProps {
   item: MediaItem;
   tmdbApiKey: string;
+  omdbApiKey?: string;
   isSaved: boolean;
   isDownloaded: boolean;
   onPlay: (item: MediaItem, overrideYoutubeId?: string, initialMode?: 'full' | 'trailer') => void;
@@ -20,6 +22,7 @@ interface MediaDetailModalProps {
 export function MediaDetailModal({
   item,
   tmdbApiKey,
+  omdbApiKey,
   isSaved,
   isDownloaded,
   onPlay,
@@ -32,6 +35,7 @@ export function MediaDetailModal({
   const [trailerId, setTrailerId] = useState<string | undefined>(item.youtubeId);
   const [loadingDetails, setLoadingDetails] = useState(false);
   const [downloading, setDownloading] = useState(false);
+  const [omdb, setOmdb] = useState<OmdbDetails | null>(null);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -51,7 +55,16 @@ export function MediaDetailModal({
         })
         .finally(() => setLoadingDetails(false));
     }
-  }, [item, tmdbApiKey]);
+
+    const controller = new AbortController();
+    setOmdb(null);
+    void fetchOmdbByTitle(item.title, item.year, omdbApiKey, controller.signal).then((info) => {
+      if (!controller.signal.aborted && info) {
+        setOmdb(info);
+      }
+    });
+    return () => controller.abort();
+  }, [item, tmdbApiKey, omdbApiKey]);
 
   return (
     <div
@@ -91,13 +104,25 @@ export function MediaDetailModal({
             <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs font-medium text-zinc-300">
               <span>{CATEGORY_LABELS[item.category]}</span>
               <span aria-hidden="true">·</span>
-              <span className="tabular-nums">{item.year}</span>
+              <span className="tabular-nums">{omdb?.year || item.year}</span>
               <span aria-hidden="true">·</span>
-              <span>{item.duration}</span>
+              <span>{omdb?.runtime || item.duration}</span>
               <span aria-hidden="true">·</span>
-              <span className="tabular-nums">{item.rating.toFixed(1)} / 10</span>
+              {omdb?.imdbRating ? (
+                <span className="inline-flex items-center gap-1 rounded border border-amber-400/50 bg-amber-500/20 px-1.5 py-0.5 font-mono text-[11px] font-bold text-amber-300">
+                  <Star className="h-3 w-3 fill-amber-400 text-amber-400" aria-hidden="true" />
+                  <span>IMDb {omdb.imdbRating}/10</span>
+                </span>
+              ) : (
+                <span className="tabular-nums">{item.rating.toFixed(1)} / 10</span>
+              )}
+              {omdb?.rottenTomatoes ? (
+                <span className="rounded border border-red-400/40 bg-red-500/15 px-1.5 py-0.5 font-mono text-[11px] font-semibold text-red-200">
+                  RT {omdb.rottenTomatoes}
+                </span>
+              ) : null}
               <span aria-hidden="true">·</span>
-              <span>{item.ageRating}</span>
+              <span>{omdb?.rated || item.ageRating}</span>
             </p>
             <h2 className="font-display mt-1.5 text-2xl font-bold tracking-tight text-white sm:text-3xl">
               {item.title}
@@ -181,17 +206,45 @@ export function MediaDetailModal({
             </button>
           </div>
 
-          <p className="text-sm leading-relaxed text-zinc-300">{item.overview}</p>
+          <p className="text-sm leading-relaxed text-zinc-300">{omdb?.plot || item.overview}</p>
+
+          {(omdb?.awards || omdb?.boxOffice || omdb?.director) ? (
+            <div className="grid gap-3 rounded-xl border border-amber-400/15 bg-amber-950/15 p-3.5 text-xs sm:grid-cols-3">
+              {omdb.director ? (
+                <div>
+                  <span className="text-zinc-400">Director</span>
+                  <p className="mt-0.5 font-medium text-zinc-100">{omdb.director}</p>
+                </div>
+              ) : null}
+              {omdb.boxOffice ? (
+                <div>
+                  <span className="text-zinc-400">Box Office</span>
+                  <p className="mt-0.5 font-mono font-medium text-emerald-300">{omdb.boxOffice}</p>
+                </div>
+              ) : null}
+              {omdb.awards ? (
+                <div className={omdb.director && omdb.boxOffice ? '' : 'sm:col-span-2'}>
+                  <span className="flex items-center gap-1 text-amber-300">
+                    <Award className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>Awards</span>
+                  </span>
+                  <p className="mt-0.5 font-medium text-zinc-100">{omdb.awards}</p>
+                </div>
+              ) : null}
+            </div>
+          ) : null}
 
           <div className="grid gap-5 border-t border-white/10 pt-5 sm:grid-cols-2">
             <div>
               <h3 className="text-xs font-semibold text-zinc-400">Cast</h3>
               <p className="mt-1.5 text-sm leading-relaxed text-zinc-200">
-                {loadingDetails
-                  ? 'Loading cast from TMDB...'
-                  : cast.length > 0
-                    ? cast.join(' · ')
-                    : 'Cast details appear automatically when a TMDB key is configured.'}
+                {omdb?.actors
+                  ? omdb.actors
+                  : loadingDetails
+                    ? 'Loading cast from TMDB...'
+                    : cast.length > 0
+                      ? cast.join(' · ')
+                      : 'Cast details appear automatically when a TMDB or OMDb key is configured.'}
               </p>
             </div>
             <div>

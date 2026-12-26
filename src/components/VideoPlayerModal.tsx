@@ -17,6 +17,7 @@ import {
   Play,
   Ratio,
   Settings2,
+  Star,
   Tv,
   Upload,
   Volume2,
@@ -67,6 +68,7 @@ import {
   buildVimeoWatchUrl,
   searchVimeoSafeVideos,
 } from '../utils/vimeo';
+import { fetchOmdbByTitle, type OmdbDetails } from '../utils/omdb';
 import { cleanRequestedTitle } from '../utils/titleMatch';
 import { isMusicSearchQuery, searchYouTubeLongVideos } from '../utils/youtubeApi';
 import { DownloadModal, type DownloadModalTarget } from './DownloadModal';
@@ -77,6 +79,7 @@ interface VideoPlayerModalProps {
   youtubeApiKey: string;
   vimeoToken: string;
   jamendoClientId?: string;
+  omdbApiKey?: string;
   sjDownloaderUrl?: string;
   quality: QualityOption;
   languageCode: string;
@@ -95,6 +98,7 @@ export function VideoPlayerModal({
   youtubeApiKey,
   vimeoToken,
   jamendoClientId,
+  omdbApiKey,
   sjDownloaderUrl,
   quality,
   languageCode,
@@ -178,6 +182,7 @@ export function VideoPlayerModal({
   // Audio Quality / EQ & Aspect Ratio controls
   const [audioMode, setAudioMode] = useState<AudioQualityMode>('original');
   const [aspectMode, setAspectMode] = useState<AspectRatioMode>('16:9');
+  const [omdbDetails, setOmdbDetails] = useState<OmdbDetails | null>(null);
   const [downloadingDirect, setDownloadingDirect] = useState(false);
   const [downloadToast, setDownloadToast] = useState<string | null>(null);
   const [downloadModalTarget, setDownloadModalTarget] = useState<DownloadModalTarget | null>(null);
@@ -699,6 +704,25 @@ export function VideoPlayerModal({
   const requestedExactTitle = cleanRequestedTitle(
     session.customSearchQuery || session.title || activeTitle
   );
+
+  // Enrich player header with official OMDb IMDb rating, RT score, runtime, box office, director, actors & awards
+  useEffect(() => {
+    if (session.isCustomStream || isMusicSession || isMusicSearch) {
+      setOmdbDetails(null);
+      return;
+    }
+    const target = requestedExactTitle || session.title;
+    if (!target.trim()) return;
+    const controller = new AbortController();
+    void fetchOmdbByTitle(target, session.mediaItem?.year, omdbApiKey, controller.signal).then(
+      (info) => {
+        if (!controller.signal.aborted) {
+          setOmdbDetails(info);
+        }
+      }
+    );
+    return () => controller.abort();
+  }, [requestedExactTitle, session.title, session.mediaItem?.year, session.isCustomStream, isMusicSession, isMusicSearch, omdbApiKey]);
 
   const buildDmQueryForTitle = () => {
     const base = requestedExactTitle || cleanRequestedTitle(session.title);
@@ -1245,6 +1269,26 @@ export function VideoPlayerModal({
             <h2 className="font-display truncate text-sm font-semibold text-white sm:text-base">
               {activeTitle}
             </h2>
+            {omdbDetails?.imdbRating ? (
+              <span
+                title={[
+                  omdbDetails.rottenTomatoes ? `Rotten Tomatoes: ${omdbDetails.rottenTomatoes}` : null,
+                  omdbDetails.boxOffice ? `Box Office: ${omdbDetails.boxOffice}` : null,
+                  omdbDetails.awards ? `Awards: ${omdbDetails.awards}` : null,
+                ]
+                  .filter(Boolean)
+                  .join(' • ') || 'Official IMDb rating via OMDb'}
+                className="inline-flex shrink-0 items-center gap-1 rounded border border-amber-400/60 bg-amber-500/20 px-1.5 py-0.5 font-mono text-[10px] font-bold tracking-wide text-amber-300"
+              >
+                <Star className="h-3 w-3 shrink-0 fill-amber-400 text-amber-400" aria-hidden="true" />
+                <span>IMDb ★ {omdbDetails.imdbRating}/10</span>
+              </span>
+            ) : null}
+            {omdbDetails?.rottenTomatoes ? (
+              <span className="hidden shrink-0 items-center rounded border border-red-400/40 bg-red-500/15 px-1.5 py-0.5 font-mono text-[10px] font-bold text-red-200 sm:inline-flex">
+                RT {omdbDetails.rottenTomatoes}
+              </span>
+            ) : null}
             {isOfficialVerifiedActive ? (
               <span
                 title={officialStudioName ? `Verified official channel: ${officialStudioName}` : 'Verified official studio HD upload'}
@@ -1262,11 +1306,46 @@ export function VideoPlayerModal({
           </div>
           <p className="flex items-center gap-1.5 truncate text-xs text-zinc-400">
             <span className="truncate">{activeSubtitle}</span>
+            {omdbDetails?.runtime ? (
+              <>
+                <span aria-hidden="true">·</span>
+                <span className="shrink-0 font-mono text-zinc-300">{omdbDetails.runtime}</span>
+              </>
+            ) : null}
+            {omdbDetails?.boxOffice ? (
+              <>
+                <span aria-hidden="true" className="hidden md:inline">·</span>
+                <span className="hidden shrink-0 font-mono text-emerald-300 md:inline">
+                  {omdbDetails.boxOffice}
+                </span>
+              </>
+            ) : null}
             <span aria-hidden="true">·</span>
             <span className="font-mono tabular-nums">{selectedQuality.res}</span>
             <span aria-hidden="true">·</span>
             <span>{selectedLang.name}</span>
           </p>
+          {(omdbDetails?.director || omdbDetails?.actors || omdbDetails?.awards) ? (
+            <p className="hidden truncate text-[11px] text-zinc-400 sm:block">
+              {omdbDetails.director ? (
+                <span>
+                  <span className="text-zinc-500">Dir:</span> {omdbDetails.director}
+                </span>
+              ) : null}
+              {omdbDetails.director && omdbDetails.actors ? <span className="mx-1.5">·</span> : null}
+              {omdbDetails.actors ? (
+                <span>
+                  <span className="text-zinc-500">Cast:</span> {omdbDetails.actors}
+                </span>
+              ) : null}
+              {omdbDetails.awards ? (
+                <>
+                  <span className="mx-1.5">·</span>
+                  <span className="text-amber-300/90">{omdbDetails.awards}</span>
+                </>
+              ) : null}
+            </p>
+          ) : null}
         </div>
 
         <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">

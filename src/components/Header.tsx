@@ -15,6 +15,7 @@ import {
 import { CATEGORY_LABELS, CURATED_MUSIC } from '../constants';
 import type { AppTab, ArchiveItem, AuthUser, MediaItem, MusicTrack } from '../types';
 import { CURATED_ARCHIVE_ITEMS, resolveArchiveMp4Url } from '../utils/archive';
+import { searchOmdbFallback } from '../utils/omdb';
 import { sanitizeSearchQuery } from '../utils/safeFilter';
 import { searchTmdbSafe } from '../utils/tmdb';
 import { isMusicSearchQuery } from '../utils/youtubeApi';
@@ -47,6 +48,7 @@ interface HeaderProps {
   activeTab: AppTab;
   catalog: MediaItem[];
   tmdbApiKey: string;
+  omdbApiKey?: string;
   user: AuthUser;
   searchInputRef?: React.RefObject<HTMLInputElement | null>;
   onSelectTab: (tab: AppTab) => void;
@@ -74,6 +76,7 @@ export function Header({
   activeTab,
   catalog,
   tmdbApiKey,
+  omdbApiKey,
   user,
   searchInputRef,
   onSelectTab,
@@ -177,9 +180,9 @@ export function Header({
     return () => window.clearTimeout(t);
   }, [voiceNote]);
 
-  // Debounced live TMDB search (strict include_adult=false)
+  // Debounced live TMDB search (strict include_adult=false) with OMDb fallback if TMDB misses a title
   useEffect(() => {
-    if (!safetyCheck.safe || !safetyCheck.cleaned || !tmdbApiKey.trim()) {
+    if (!safetyCheck.safe || !safetyCheck.cleaned) {
       setTmdbHits([]);
       setSearching(false);
       return;
@@ -188,17 +191,38 @@ export function Header({
     const controller = new AbortController();
     const timer = window.setTimeout(() => {
       setSearching(true);
-      void searchTmdbSafe(tmdbApiKey, safetyCheck.cleaned, controller.signal)
-        .then((res) => setTmdbHits(res))
+      const tmdbPromise = tmdbApiKey.trim()
+        ? searchTmdbSafe(tmdbApiKey, safetyCheck.cleaned, controller.signal).catch(() => [])
+        : Promise.resolve<MediaItem[]>([]);
+
+      void tmdbPromise
+        .then(async (res) => {
+          if (controller.signal.aborted) return;
+          if (res.length > 0) {
+            setTmdbHits(res);
+            return;
+          }
+          // Fallback to OMDb search when TMDB misses a title
+          const omdbRes = await searchOmdbFallback(
+            safetyCheck.cleaned,
+            omdbApiKey,
+            controller.signal
+          );
+          if (!controller.signal.aborted) {
+            setTmdbHits(omdbRes);
+          }
+        })
         .catch(() => setTmdbHits([]))
-        .finally(() => setSearching(false));
+        .finally(() => {
+          if (!controller.signal.aborted) setSearching(false);
+        });
     }, 280);
 
     return () => {
       window.clearTimeout(timer);
       controller.abort();
     };
-  }, [safetyCheck, tmdbApiKey]);
+  }, [safetyCheck, tmdbApiKey, omdbApiKey]);
 
   const { mediaResults, archiveResults, musicResults } = useMemo(() => {
     if (!safetyCheck.safe || !safetyCheck.cleaned) {

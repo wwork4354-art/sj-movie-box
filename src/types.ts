@@ -212,6 +212,7 @@ export interface UserPreferences {
   youtubeApiKey: string;
   vimeoToken: string;
   jamendoClientId: string;
+  omdbApiKey?: string;
   sjDownloaderUrl?: string;
   defaultQuality: QualityOption;
   defaultLanguage: string;

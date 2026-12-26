@@ -8,10 +8,12 @@ import {
   Music2,
   RefreshCw,
   ShieldCheck,
+  Star,
   Tv,
 } from 'lucide-react';
 import {
   DEFAULT_JAMENDO_CLIENT_ID,
+  DEFAULT_OMDB_API_KEY,
   DEFAULT_TMDB_API_KEY,
   DEFAULT_VIMEO_TOKEN,
   LANGUAGES_13,
@@ -23,6 +25,11 @@ import {
   hasEnvJamendoClientId,
   verifyJamendoClientId,
 } from '../utils/jamendo';
+import {
+  getEffectiveOmdbApiKey,
+  hasEnvOmdbApiKey,
+  verifyOmdbApiKey,
+} from '../utils/omdb';
 import { verifyTmdbKey } from '../utils/tmdb';
 import {
   getEffectiveVimeoToken,
@@ -83,6 +90,17 @@ export function SettingsView({
   } | null>(null);
   const envHasJamendoId = hasEnvJamendoClientId();
   const effectiveJamendoId = getEffectiveJamendoClientId(preferences.jamendoClientId);
+
+  const [omdbKeyDraft, setOmdbKeyDraft] = useState(
+    preferences.omdbApiKey ?? DEFAULT_OMDB_API_KEY
+  );
+  const [omdbTesting, setOmdbTesting] = useState(false);
+  const [omdbTestResult, setOmdbTestResult] = useState<{
+    ok: boolean;
+    message: string;
+  } | null>(null);
+  const envHasOmdbKey = hasEnvOmdbApiKey();
+  const effectiveOmdbKey = getEffectiveOmdbApiKey(preferences.omdbApiKey);
 
   const [downloaderUrlDraft, setDownloaderUrlDraft] = useState(
     preferences.sjDownloaderUrl ?? ''
@@ -202,6 +220,27 @@ export function SettingsView({
           }
     );
     setJamendoTesting(false);
+  };
+
+  const handleSaveAndTestOmdb = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleaned = omdbKeyDraft.trim() || DEFAULT_OMDB_API_KEY;
+    setOmdbKeyDraft(cleaned);
+    onUpdatePreferences({ ...preferences, omdbApiKey: cleaned });
+    const keyToVerify = getEffectiveOmdbApiKey(cleaned);
+    setOmdbTesting(true);
+    const res = await verifyOmdbApiKey(keyToVerify);
+    setOmdbTestResult(
+      omdbKeyDraft.trim()
+        ? res
+        : {
+            ok: res.ok,
+            message: res.ok
+              ? 'Restored built-in default OMDb API key. IMDb ratings & awards are active.'
+              : res.message,
+          }
+    );
+    setOmdbTesting(false);
   };
 
   return (
@@ -561,6 +600,87 @@ export function SettingsView({
             }`}
           >
             {jamendoTestResult.message}
+          </p>
+        ) : null}
+      </section>
+
+      {/* OMDb API (Official IMDb Ratings, Rotten Tomatoes & Awards) Configuration */}
+      <section className="space-y-4 rounded-2xl border border-amber-400/20 bg-[#121216] p-5 sm:p-6">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="space-y-1">
+            <h2 className="font-display flex items-center gap-2 text-lg font-semibold text-white">
+              <Star className="h-5 w-5 fill-amber-400 text-amber-400" aria-hidden="true" />
+              <span>OMDb API (IMDb Ratings &amp; Awards)</span>
+            </h2>
+            <p className="max-w-xl text-sm text-zinc-400">
+              Enriches movies and TV shows with official IMDb ratings, Rotten Tomatoes scores, runtime, box office, director, full cast, and awards. Reads <code className="font-mono text-zinc-200">VITE_OMDB_API_KEY</code> automatically, with a built-in default key pre-configured.
+            </p>
+          </div>
+          <a
+            href="https://www.omdbapi.com/apikey.aspx"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="inline-flex min-h-[38px] shrink-0 items-center gap-1.5 rounded-lg border border-white/15 bg-zinc-900 px-3 text-xs font-medium text-zinc-200 transition-colors hover:bg-zinc-800"
+          >
+            <span>Get OMDb Key</span>
+            <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+          </a>
+        </div>
+
+        <form onSubmit={(e) => void handleSaveAndTestOmdb(e)} className="space-y-3">
+          <label htmlFor="omdb-key" className="block text-xs font-medium text-zinc-300">
+            OMDb API Key
+          </label>
+          <div className="flex flex-col gap-2.5 sm:flex-row">
+            <input
+              id="omdb-key"
+              type="password"
+              autoComplete="off"
+              value={omdbKeyDraft}
+              onChange={(e) => setOmdbKeyDraft(e.target.value)}
+              placeholder={
+                envHasOmdbKey
+                  ? 'Loaded from VITE_OMDB_API_KEY'
+                  : 'Enter OMDb API key...'
+              }
+              className="min-h-[44px] flex-1 rounded-lg border border-white/10 bg-zinc-950 px-3.5 font-mono text-sm text-white placeholder-zinc-500 focus:border-amber-400 focus:outline-none"
+            />
+            <button
+              type="submit"
+              disabled={omdbTesting}
+              className="inline-flex min-h-[44px] shrink-0 cursor-pointer items-center justify-center gap-2 rounded-lg bg-[#e50914] px-5 text-sm font-semibold text-white transition-colors hover:bg-[#c80711] disabled:opacity-60"
+            >
+              {omdbTesting ? (
+                <RefreshCw className="h-4 w-4 animate-spin" aria-hidden="true" />
+              ) : null}
+              <span>{omdbTesting ? 'Checking...' : 'Save & Verify'}</span>
+            </button>
+          </div>
+        </form>
+
+        <p className="border-t border-white/5 pt-3 text-xs text-zinc-400">
+          Status:{' '}
+          <span className="font-medium text-zinc-200">
+            {envHasOmdbKey && !preferences.omdbApiKey
+              ? 'Active via VITE_OMDB_API_KEY'
+              : effectiveOmdbKey === DEFAULT_OMDB_API_KEY
+                ? 'Active via built-in default key (IMDb, RT & Awards)'
+                : 'Active via custom OMDb API key'}
+          </span>
+          {effectiveOmdbKey ? (
+            <span className="ml-2 font-mono text-[11px] text-zinc-500">
+              ({maskApiKey(effectiveOmdbKey)})
+            </span>
+          ) : null}
+        </p>
+
+        {omdbTestResult ? (
+          <p
+            className={`text-xs ${
+              omdbTestResult.ok ? 'text-emerald-400' : 'text-amber-300'
+            }`}
+          >
+            {omdbTestResult.message}
           </p>
         ) : null}
       </section>

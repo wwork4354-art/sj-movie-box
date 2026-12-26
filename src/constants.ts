@@ -24,6 +24,9 @@ export const DEFAULT_VIMEO_TOKEN = 'b966cb819b99e7d29e8d5f48b204fb16';
 // Built-in default Jamendo Music API client_id (overridden by VITE_JAMENDO_CLIENT_ID or Settings)
 export const DEFAULT_JAMENDO_CLIENT_ID = 'be79fd78';
 
+// Built-in default OMDb API key for IMDb ratings, awards & metadata (overridden by VITE_OMDB_API_KEY or Settings)
+export const DEFAULT_OMDB_API_KEY = '98bcda9a';
+
 /**
  * Verified official full-length (2+ hour) YouTube movies from Goldmines, Shemaroo, Rajshri & Blender Open Cinema.
  */
