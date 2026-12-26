@@ -6,6 +6,10 @@ import {
   resolveArchiveMp4Url,
   searchArchiveOrgSafe,
 } from '../utils/archive';
+import {
+  sanitizeDownloadFilename,
+  triggerNativeBrowserDownload,
+} from '../utils/directDownload';
 import { sanitizeSearchQuery } from '../utils/safeFilter';
 import { PosterArtwork } from './PosterArtwork';
 
@@ -90,19 +94,15 @@ export function FreeArchiveSection({
     const mp4 = item.directMp4Url || (await resolveArchiveMp4Url(item.identifier));
     setDownloadingId(null);
     if (!mp4) {
-      onNotify('Direct MP4 link unavailable. Try opening the item on Archive.org.');
+      onNotify('Direct MP4 link unavailable for this Archive.org item.');
       return;
     }
 
-    const a = document.createElement('a');
-    a.href = mp4;
-    a.target = '_blank';
-    a.rel = 'noopener noreferrer';
-    a.download = `${item.title.replace(/[^a-z0-9]+/gi, '_')}.mp4`;
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    onNotify(`Starting 1-click MP4 download for "${item.title}"`);
+    await triggerNativeBrowserDownload(
+      mp4,
+      sanitizeDownloadFilename(item.title, 'mp4'),
+      onNotify
+    );
   };
 
   return (

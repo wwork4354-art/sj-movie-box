@@ -1,6 +1,7 @@
 import type { ArchiveItem, MediaCategory } from '../types';
 import { getCached, setCached } from './cache';
 import { isTextFamilySafe } from './safeFilter';
+import { scoreTitleMatch } from './titleMatch';
 
 const ARCHIVE_MP4_TTL = 60 * 60 * 1000;
 const ARCHIVE_SEARCH_TTL = 20 * 60 * 1000;
@@ -251,7 +252,7 @@ export async function searchArchiveOrgSafe(
   const cleaned = query.trim();
   if (cleaned && !isTextFamilySafe(cleaned)) return [];
 
-  const cacheKey = `arc:search:${kind}:${cleaned.toLowerCase()}`;
+  const cacheKey = `arc:search:v2:${kind}:${cleaned.toLowerCase()}`;
   const cached = getCached<ArchiveItem[]>(cacheKey);
   if (cached && cached.length > 0) return cached;
 
@@ -277,33 +278,44 @@ export async function searchArchiveOrgSafe(
     const data = (await res.json()) as { response?: { docs?: ArchiveSearchDoc[] } };
     const docs = data.response?.docs ?? [];
 
-    const mapped = docs
-      .filter((d) => {
-        const desc = Array.isArray(d.description) ? d.description.join(' ') : d.description ?? '';
-        return (
-          Boolean(d.identifier) &&
-          isTextFamilySafe(d.title) &&
-          isTextFamilySafe(desc) &&
-          isTextFamilySafe(d.identifier)
-        );
-      })
-      .map((d): ArchiveItem => {
-        const rawDesc = Array.isArray(d.description)
-          ? d.description.join(' ')
-          : d.description ?? 'Public-domain full-length video on Internet Archive.';
-        const cleanDesc = rawDesc.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
-        const creatorStr = Array.isArray(d.creator) ? d.creator[0] : d.creator;
-        const coll = Array.isArray(d.collection) ? d.collection.join(' ') : d.collection ?? '';
-        const isCartoon =
-          kind === 'cartoon' ||
-          coll.toLowerCase().includes('animation') ||
-          coll.toLowerCase().includes('cartoon') ||
-          (d.title ?? '').toLowerCase().includes('cartoon');
+    const scored: { item: ArchiveItem; score: number }[] = [];
+    for (const d of docs) {
+      const desc = Array.isArray(d.description) ? d.description.join(' ') : d.description ?? '';
+      if (
+        !d.identifier ||
+        !isTextFamilySafe(d.title) ||
+        !isTextFamilySafe(desc) ||
+        !isTextFamilySafe(d.identifier)
+      ) {
+        continue;
+      }
 
-        return {
+      const candidateTitle = d.title || d.identifier;
+      let matchScore = 100;
+      if (cleaned) {
+        const match = scoreTitleMatch(cleaned, candidateTitle);
+        if (!match.matched) continue;
+        matchScore = match.score;
+      }
+
+      const rawDesc = Array.isArray(d.description)
+        ? d.description.join(' ')
+        : d.description ?? 'Public-domain full-length video on Internet Archive.';
+      const cleanDesc = rawDesc.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
+      const creatorStr = Array.isArray(d.creator) ? d.creator[0] : d.creator;
+      const coll = Array.isArray(d.collection) ? d.collection.join(' ') : d.collection ?? '';
+      const isCartoon =
+        kind === 'cartoon' ||
+        coll.toLowerCase().includes('animation') ||
+        coll.toLowerCase().includes('cartoon') ||
+        candidateTitle.toLowerCase().includes('cartoon');
+
+      scored.push({
+        score: matchScore,
+        item: {
           id: `arc-${d.identifier}`,
           identifier: d.identifier,
-          title: (d.title || d.identifier).slice(0, 72),
+          title: candidateTitle.slice(0, 72),
           kind: isCartoon ? 'cartoon' : 'movie',
           year: Number(String(d.year || '1945').slice(0, 4)) || 1945,
           duration: isCartoon ? 'Full Cartoon · MP4' : 'Full Movie · MP4',
@@ -311,8 +323,11 @@ export async function searchArchiveOrgSafe(
           creator: creatorStr || 'Internet Archive · Public Domain',
           thumbnailUrl: `https://archive.org/services/img/${encodeURIComponent(d.identifier)}`,
           accentTone: isCartoon ? 'rose' : 'amber',
-        };
+        },
       });
+    }
+
+    const mapped = scored.sort((a, b) => b.score - a.score).map((s) => s.item);
     if (mapped.length > 0) {
       setCached(cacheKey, mapped, ARCHIVE_SEARCH_TTL);
     }
@@ -354,9 +369,9 @@ export function buildFullYouTubeSearchQuery(
 
   switch (category) {
     case 'bollywood':
-      return `${safeTitle} full movie official Goldmines OR Shemaroo`;
+      return `${safeTitle} full movie hindi`;
     case 'south_indian':
-      return `${safeTitle} full movie hindi dubbed official Goldmines`;
+      return `${safeTitle} full movie hindi dubbed`;
     case 'punjabi':
       return `${safeTitle} full punjabi movie official`;
     case 'pak_drama':

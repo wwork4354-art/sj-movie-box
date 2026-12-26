@@ -1,0 +1,308 @@
+const NOISE_WORDS = new Set<string>([
+  'the',
+  'a',
+  'an',
+  'of',
+  'in',
+  'on',
+  'at',
+  'to',
+  'for',
+  'with',
+  'by',
+  'and',
+  'or',
+  'vs',
+  'is',
+  'full',
+  'movie',
+  'movies',
+  'film',
+  'films',
+  'cinema',
+  'episode',
+  'episodes',
+  'ep',
+  'official',
+  'video',
+  'videos',
+  'audio',
+  'hd',
+  'fhd',
+  'uhd',
+  '4k',
+  '8k',
+  '2160p',
+  '1080p',
+  '720p',
+  '480p',
+  '360p',
+  '60fps',
+  'hindi',
+  'urdu',
+  'punjabi',
+  'tamil',
+  'telugu',
+  'malayalam',
+  'kannada',
+  'english',
+  'turkish',
+  'dubbed',
+  'dub',
+  'sub',
+  'subs',
+  'subtitle',
+  'subtitles',
+  'cartoon',
+  'cartoons',
+  'drama',
+  'dramas',
+  'series',
+  'show',
+  'song',
+  'songs',
+  'music',
+  'lyric',
+  'lyrics',
+  'lyrical',
+  'ost',
+  'naat',
+  'qawwali',
+  'nasheed',
+  'new',
+  'latest',
+  'free',
+  'watch',
+  'online',
+  'ultra',
+  'goldmines',
+  'shemaroo',
+  'rajshri',
+  'tseries',
+  'yrf',
+  'hum',
+  'tv',
+  'ary',
+  'digital',
+  'geo',
+  'har',
+  'pal',
+  'part',
+  'chapter',
+  'vol',
+  'volume',
+  'season',
+]);
+
+const ROMAN_TO_DIGIT: Record<string, string> = {
+  ii: '2',
+  iii: '3',
+  iv: '4',
+  v: '5',
+  vi: '6',
+  vii: '7',
+  viii: '8',
+  ix: '9',
+  x: '10',
+};
+
+const DIGIT_WORDS = new Set<string>(['2', '3', '4', '5', '6', '7', '8', '9', '10']);
+
+function normalizeRawText(input: string): string {
+  return input
+    .toLowerCase()
+    .replace(/t[\s-]+series/g, 'tseries')
+    .replace(/[^a-z0-9\s]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function normalizeToken(token: string): string {
+  return ROMAN_TO_DIGIT[token] ?? token;
+}
+
+/**
+ * Strips search enrichment phrases (like "full movie OR full episode official",
+ * "intitle:", negative keywords "-cam -trailer", "4K Ultra HD") to recover the
+ * real requested movie, drama, cartoon, or song title.
+ */
+export function cleanRequestedTitle(rawQuery: string): string {
+  let cleaned = rawQuery.trim();
+  cleaned = cleaned.replace(/intitle\s*:\s*"([^"]+)"/gi, '$1');
+  cleaned = cleaned.replace(/intitle\s*:\s*(\S+)/gi, '$1');
+  // Strip negative exclusion flags like "-cam -hdcam"
+  cleaned = cleaned.replace(/\s+-[a-z0-9_]+/gi, ' ');
+  cleaned = cleaned.replace(
+    /\b(full\s+movie\s+or\s+full\s+episode\s+official|full\s+movie\s+hindi\s+dubbed\s+official\s+goldmines|full\s+movie\s+official\s+goldmines\s+or\s+shemaroo|full\s+movie\s+official|full\s+episode\s+official|goldmines\s+full\s+movie|shemaroo\s+full\s+movie|hum\s+tv\s+full\s+episode|ary\s+digital\s+full\s+episode|t-?series\s+full\s+video|official\s+full\s+episode\s+cartoon|4k\s+ultra\s+hd|4k\s+uhd|full\s+movie|full\s+episode|urdu\s+dubbed|hindi\s+dubbed|official)\b/gi,
+    ' '
+  );
+  return cleaned.replace(/[|"]/g, ' ').replace(/\s+/g, ' ').trim();
+}
+
+export interface ParsedCoreTitle {
+  normalizedFull: string;
+  coreWords: string[];
+  sequelNumbers: string[];
+  phrase: string;
+}
+
+export function parseCoreTitle(rawTitle: string): ParsedCoreTitle {
+  const cleaned = cleanRequestedTitle(rawTitle);
+  const normalizedFull = normalizeRawText(cleaned);
+  const rawTokens = normalizedFull ? normalizedFull.split(' ') : [];
+
+  const sequelNumbers: string[] = [];
+  const coreWords: string[] = [];
+
+  for (const rawTok of rawTokens) {
+    if (!rawTok) continue;
+    // Skip resolution tags or 4-digit release years when checking sequel numbers
+    if (/^(19|20)\d{2}$/.test(rawTok)) continue;
+    if (/^\d{3,4}p$/.test(rawTok)) continue;
+
+    const tok = normalizeToken(rawTok);
+    if (DIGIT_WORDS.has(tok)) {
+      if (!sequelNumbers.includes(tok)) sequelNumbers.push(tok);
+      if (!coreWords.includes(tok)) coreWords.push(tok);
+      continue;
+    }
+    if (NOISE_WORDS.has(rawTok)) continue;
+    if (!coreWords.includes(tok)) {
+      coreWords.push(tok);
+    }
+  }
+
+  // Fallback: if everything was considered noise (e.g. a title like "The Show"), keep raw tokens
+  const finalCore =
+    coreWords.length > 0 ? coreWords : rawTokens.filter((t) => t.length > 0).slice(0, 4);
+
+  return {
+    normalizedFull,
+    coreWords: finalCore,
+    sequelNumbers,
+    phrase: finalCore.join(' '),
+  };
+}
+
+export interface TitleMatchResult {
+  matched: boolean;
+  score: number;
+  exactPhrase: boolean;
+  coverage: number;
+}
+
+/**
+ * Strictly checks whether a returned video title matches the user's requested title.
+ * - Sequel numbers (e.g. "2", "II", "3", "III") are mandatory when present in the request.
+ * - Never accepts a different movie by the same actor (e.g. "DJ" for "Pushpa 2").
+ * - Scores exact phrase matches highest so official channel boost is only a tie-breaker.
+ */
+export function scoreTitleMatch(
+  requestedTitle: string,
+  candidateTitle: string
+): TitleMatchResult {
+  const req = parseCoreTitle(requestedTitle);
+  if (req.coreWords.length === 0) {
+    return { matched: true, score: 100, exactPhrase: false, coverage: 1 };
+  }
+
+  const candNorm = normalizeRawText(candidateTitle);
+  if (!candNorm) {
+    return { matched: false, score: 0, exactPhrase: false, coverage: 0 };
+  }
+
+  const candTokens = candNorm.split(' ').map(normalizeToken);
+  const candTokenSet = new Set(candTokens);
+
+  // Extract sequel numbers present in the candidate title (ignoring years & resolutions)
+  const candSequels = new Set<string>();
+  for (const tok of candTokens) {
+    if (DIGIT_WORDS.has(tok)) {
+      candSequels.add(tok);
+    }
+  }
+
+  // 1. STRICT sequel number verification (e.g., "Pushpa 2" MUST contain "2" or "II")
+  for (const reqNum of req.sequelNumbers) {
+    if (!candSequels.has(reqNum)) {
+      return { matched: false, score: 0, exactPhrase: false, coverage: 0 };
+    }
+  }
+
+  // 2. Match core words
+  const nonNumberWords = req.coreWords.filter((w) => !DIGIT_WORDS.has(w));
+  let matchedCount = 0;
+  for (const word of req.coreWords) {
+    const found =
+      candTokenSet.has(word) ||
+      (word.length >= 4 && candTokens.some((ct) => ct.startsWith(word)));
+    if (found) matchedCount += 1;
+  }
+
+  const coverage = matchedCount / req.coreWords.length;
+
+  // Primary non-number word (e.g. "pushpa" in "Pushpa 2", "maula" in "Maula Jatt") must match
+  if (nonNumberWords.length > 0) {
+    const primary = nonNumberWords[0];
+    const primaryFound =
+      candTokenSet.has(primary) ||
+      (primary.length >= 4 && candTokens.some((ct) => ct.startsWith(primary)));
+    if (!primaryFound) {
+      return { matched: false, score: 0, exactPhrase: false, coverage };
+    }
+  }
+
+  // 3. Enforce minimum word coverage
+  const requiredMatches =
+    req.coreWords.length <= 2
+      ? req.coreWords.length
+      : Math.ceil(req.coreWords.length * 0.75);
+
+  if (matchedCount < requiredMatches) {
+    return { matched: false, score: 0, exactPhrase: false, coverage };
+  }
+
+  // 4. Score exact phrase match, coverage, sequel alignment, and extra sequel penalty
+  const exactPhrase =
+    req.phrase.length >= 2 &&
+    (` ${candNorm} `.includes(` ${req.phrase} `) ||
+      candNorm.includes(req.normalizedFull));
+
+  const candNormalizedTokens = candTokens.join(' ');
+  const exactNormalizedPhrase =
+    req.phrase.length >= 2 && ` ${candNormalizedTokens} `.includes(` ${req.phrase} `);
+
+  // Penalize unwanted sequel numbers when user searched base movie without a sequel number
+  let extraSequelPenalty = 0;
+  if (req.sequelNumbers.length === 0 && candSequels.size > 0) {
+    extraSequelPenalty = 180;
+  }
+
+  // Slight preference for titles that start with the requested movie title
+  const startsWithTitle =
+    req.phrase.length >= 2 && candNormalizedTokens.startsWith(req.phrase) ? 140 : 0;
+
+  // Penalize bloated unrelated titles lightly
+  const lengthPenalty = Math.min(40, Math.max(0, (candTokens.length - 10) * 4));
+
+  const score = Math.max(
+    1,
+    (exactPhrase || exactNormalizedPhrase ? 1000 : 0) +
+      Math.round(coverage * 500) +
+      (req.sequelNumbers.length > 0 ? 250 : 0) +
+      startsWithTitle -
+      extraSequelPenalty -
+      lengthPenalty
+  );
+
+  return {
+    matched: true,
+    score,
+    exactPhrase: exactPhrase || exactNormalizedPhrase,
+    coverage,
+  };
+}
+
+export function matchesExactTitle(requestedTitle: string, candidateTitle: string): boolean {
+  return scoreTitleMatch(requestedTitle, candidateTitle).matched;
+}

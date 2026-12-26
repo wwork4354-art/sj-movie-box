@@ -18,6 +18,10 @@ import {
   type JamendoPresetId,
   searchJamendoTracks,
 } from '../utils/jamendo';
+import {
+  sanitizeDownloadFilename,
+  triggerNativeBrowserDownload,
+} from '../utils/directDownload';
 import { sanitizeSearchQuery } from '../utils/safeFilter';
 import { PosterArtwork } from './PosterArtwork';
 
@@ -396,19 +400,22 @@ export function JamendoMusicSection({
                     <span>{isActive && isPlaying ? 'Pause' : 'Play MP3'}</span>
                   </button>
 
-                  <a
-                    href={track.downloadUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    download={`${track.title.replace(/[^a-z0-9]+/gi, '_')}.mp3`}
-                    onClick={() => onNotify(`Starting 1-click MP3 download for "${track.title}"`)}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      void triggerNativeBrowserDownload(
+                        track.downloadUrl,
+                        sanitizeDownloadFilename(track.title, 'mp3'),
+                        onNotify
+                      );
+                    }}
                     aria-label={`Download ${track.title} MP3`}
                     title="1-Click MP3 Download"
-                    className="inline-flex min-h-[36px] items-center justify-center gap-1 rounded-lg border border-emerald-500/30 bg-emerald-950/40 px-3 text-xs font-semibold text-emerald-200 transition-colors hover:bg-emerald-900/60"
+                    className="inline-flex min-h-[36px] cursor-pointer items-center justify-center gap-1 rounded-lg border border-emerald-500/30 bg-emerald-950/40 px-3 text-xs font-semibold text-emerald-200 transition-colors hover:bg-emerald-900/60"
                   >
                     <Download className="h-3.5 w-3.5" aria-hidden="true" />
                     <span>MP3</span>
-                  </a>
+                  </button>
 
                   <a
                     href={track.shareUrl}

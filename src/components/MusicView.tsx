@@ -1,8 +1,23 @@
 import { useState } from 'react';
-import { Bookmark, Check, Download, ExternalLink, Play, Search, ShieldCheck, X } from 'lucide-react';
+import {
+  Bookmark,
+  Check,
+  Download,
+  ExternalLink,
+  Loader2,
+  Play,
+  Search,
+  ShieldCheck,
+  X,
+} from 'lucide-react';
 import { CURATED_MUSIC, MUSIC_CATEGORIES, MUSIC_STAGE_IMG } from '../constants';
 import type { MusicCategory, MusicTrack } from '../types';
+import {
+  findJamendoDirectMp3ForTitle,
+  triggerNativeBrowserDownload,
+} from '../utils/directDownload';
 import { sanitizeSearchQuery } from '../utils/safeFilter';
+import type { DownloadModalTarget } from './DownloadModal';
 import { JamendoMusicSection } from './JamendoMusicSection';
 import { PosterArtwork } from './PosterArtwork';
 
@@ -14,6 +29,7 @@ interface MusicViewProps {
   onPlayYouTubeSearch: (query: string) => void;
   onToggleSaveTrack: (track: MusicTrack) => void;
   onDownloadTrack: (track: MusicTrack) => void;
+  onRequestFallbackDownload?: (target: DownloadModalTarget) => void;
   onNotify: (msg: string) => void;
 }
 
@@ -25,11 +41,36 @@ export function MusicView({
   onPlayYouTubeSearch,
   onToggleSaveTrack,
   onDownloadTrack,
+  onRequestFallbackDownload,
   onNotify,
 }: MusicViewProps) {
   const [category, setCategory] = useState<MusicCategory>('All');
   const [query, setQuery] = useState('');
   const [blockedMsg, setBlockedMsg] = useState<string | null>(null);
+  const [downloadingId, setDownloadingId] = useState<string | null>(null);
+
+  const handleDirectMp3Download = async (track: MusicTrack) => {
+    setDownloadingId(track.id);
+    onNotify('Searching Jamendo for direct MP3 download...');
+    const match = await findJamendoDirectMp3ForTitle(track.title, jamendoClientId);
+    setDownloadingId(null);
+    onDownloadTrack(track);
+
+    if (match) {
+      await triggerNativeBrowserDownload(match.url, match.filename, onNotify);
+      return;
+    }
+
+    if (onRequestFallbackDownload) {
+      onRequestFallbackDownload({
+        title: track.title,
+        youtubeId: track.youtubeId,
+        isAudio: true,
+      });
+    } else {
+      onNotify(`Saved "${track.title}" to Offline Vault.`);
+    }
+  };
 
   const check = sanitizeSearchQuery(query);
 
@@ -229,11 +270,15 @@ export function MusicView({
                       </button>
                       <button
                         type="button"
-                        onClick={() => onDownloadTrack(track)}
-                        aria-label={isDown ? 'Saved in Offline Vault' : 'Save to Offline Vault'}
-                        className="inline-flex min-h-[38px] min-w-[38px] cursor-pointer items-center justify-center rounded-lg border border-white/10 bg-zinc-900 text-zinc-200 transition-colors hover:bg-zinc-800"
+                        disabled={downloadingId === track.id}
+                        onClick={() => void handleDirectMp3Download(track)}
+                        aria-label={`Download ${track.title} MP3`}
+                        title="1-Click MP3 Download"
+                        className="inline-flex min-h-[38px] min-w-[38px] cursor-pointer items-center justify-center rounded-lg border border-emerald-500/30 bg-emerald-950/40 text-emerald-200 transition-colors hover:bg-emerald-900/60 disabled:opacity-60"
                       >
-                        {isDown ? (
+                        {downloadingId === track.id ? (
+                          <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+                        ) : isDown ? (
                           <Check className="h-4 w-4 text-emerald-400" aria-hidden="true" />
                         ) : (
                           <Download className="h-4 w-4" aria-hidden="true" />

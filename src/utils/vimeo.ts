@@ -3,6 +3,7 @@ import type { VimeoVideo } from '../types';
 import { getCached, hashKeyPart, setCached } from './cache';
 import { formatDurationSeconds } from './dailymotion';
 import { isTextFamilySafe } from './safeFilter';
+import { cleanRequestedTitle, scoreTitleMatch } from './titleMatch';
 
 const VIMEO_API_BASE = 'https://api.vimeo.com/videos';
 const VIMEO_CACHE_TTL = 15 * 60 * 1000;
@@ -100,7 +101,8 @@ export async function searchVimeoSafeVideos(
   token: string,
   signal?: AbortSignal,
   perPage = 15,
-  prefer4K = false
+  prefer4K = false,
+  expectedTitle?: string
 ): Promise<{ videos: VimeoVideo[]; error?: string }> {
   const cleanedToken = token.trim();
   const baseQuery = query.trim();
@@ -115,12 +117,13 @@ export async function searchVimeoSafeVideos(
     };
   }
 
+  const targetTitle = expectedTitle ? cleanRequestedTitle(expectedTitle) : '';
   const effectiveQuery =
     prefer4K && !/\b(4k|uhd|2160p|ultra\s*hd)\b/i.test(baseQuery)
       ? `${baseQuery} 4K UHD`
       : baseQuery;
 
-  const cacheKey = `vimeo:${hashKeyPart(cleanedToken)}:${perPage}:${prefer4K ? '4k' : 'hd'}:${effectiveQuery.toLowerCase()}`;
+  const cacheKey = `vimeo:v2:${hashKeyPart(cleanedToken)}:${perPage}:${prefer4K ? '4k' : 'hd'}:${targetTitle.toLowerCase() || 'preset'}:${effectiveQuery.toLowerCase()}`;
   const cached = getCached<VimeoVideo[]>(cacheKey);
   if (cached && cached.length > 0) {
     return { videos: cached };
@@ -155,7 +158,7 @@ export async function searchVimeoSafeVideos(
     }
 
     const items = Array.isArray(data.data) ? data.data : [];
-    const byId = new Map<string, VimeoVideo>();
+    const scored = new Map<string, { video: VimeoVideo; score: number }>();
 
     for (const item of items) {
       const id = extractVimeoId(item.uri);
@@ -178,40 +181,53 @@ export async function searchVimeoSafeVideos(
         continue;
       }
 
+      let matchScore = 100;
+      if (targetTitle) {
+        const match = scoreTitleMatch(targetTitle, title);
+        if (!match.matched) continue;
+        matchScore = match.score;
+      }
+
       const sizes = item.pictures?.sizes ?? [];
       const preferredPic =
         sizes.find((s) => (s.width ?? 0) >= 640)?.link ||
         sizes[sizes.length - 1]?.link ||
         '';
 
-      if (!byId.has(id)) {
-        byId.set(id, {
-          id,
-          title,
-          description: description || `Safe HD stream on Vimeo by ${ownerName}.`,
-          thumbnailUrl: preferredPic,
-          durationSeconds,
-          durationLabel: formatDurationSeconds(durationSeconds),
-          ownerName,
-          embedUrl: buildVimeoEmbedUrl(id),
-          watchUrl: item.link || buildVimeoWatchUrl(id),
-          width,
-          height,
-          qualityLabel: getVimeoQualityLabel(width, height, title),
+      if (!scored.has(id)) {
+        scored.set(id, {
+          score: matchScore,
+          video: {
+            id,
+            title,
+            description: description || `Safe HD stream on Vimeo by ${ownerName}.`,
+            thumbnailUrl: preferredPic,
+            durationSeconds,
+            durationLabel: formatDurationSeconds(durationSeconds),
+            ownerName,
+            embedUrl: buildVimeoEmbedUrl(id),
+            watchUrl: item.link || buildVimeoWatchUrl(id),
+            width,
+            height,
+            qualityLabel: getVimeoQualityLabel(width, height, title),
+          },
         });
       }
     }
 
-    const videos = Array.from(byId.values());
-    if (prefer4K) {
-      const rank = (v: VimeoVideo) => {
-        if (v.qualityLabel === '4K UHD') return 3;
-        if (v.qualityLabel === '1080p FHD') return 2;
-        if (v.qualityLabel === '720p HD') return 1;
+    const rank = (v: VimeoVideo) => {
+      if (v.qualityLabel === '4K UHD') return 3;
+      if (v.qualityLabel === '1080p FHD') return 2;
+      if (v.qualityLabel === '720p HD') return 1;
+      return 0;
+    };
+    const videos = Array.from(scored.values())
+      .sort((a, b) => {
+        if (b.score !== a.score) return b.score - a.score;
+        if (prefer4K) return rank(b.video) - rank(a.video) || (b.video.width ?? 0) - (a.video.width ?? 0);
         return 0;
-      };
-      videos.sort((a, b) => rank(b) - rank(a) || (b.width ?? 0) - (a.width ?? 0));
-    }
+      })
+      .map((entry) => entry.video);
 
     if (videos.length > 0) {
       setCached(cacheKey, videos, VIMEO_CACHE_TTL);

@@ -53,7 +53,12 @@ import {
   searchDailymotionLongVideos,
 } from '../utils/dailymotion';
 import {
-  buildSjDownloaderHref,
+  findArchiveDirectMp4ForTitle,
+  findJamendoDirectMp3ForTitle,
+  sanitizeDownloadFilename,
+  triggerNativeBrowserDownload,
+} from '../utils/directDownload';
+import {
   parseM3UPlaylist,
   validateStreamUrl,
 } from '../utils/safeFilter';
@@ -62,13 +67,16 @@ import {
   buildVimeoWatchUrl,
   searchVimeoSafeVideos,
 } from '../utils/vimeo';
+import { cleanRequestedTitle } from '../utils/titleMatch';
 import { isMusicSearchQuery, searchYouTubeLongVideos } from '../utils/youtubeApi';
+import { DownloadModal, type DownloadModalTarget } from './DownloadModal';
 import { YouTubeEmbedStage } from './YouTubeEmbedStage';
 
 interface VideoPlayerModalProps {
   session: PlayerSession;
   youtubeApiKey: string;
   vimeoToken: string;
+  jamendoClientId?: string;
   sjDownloaderUrl?: string;
   quality: QualityOption;
   languageCode: string;
@@ -78,6 +86,7 @@ interface VideoPlayerModalProps {
   onChangeLanguage: (code: string) => void;
   onToggleSave: () => void;
   onSaveOffline: () => void;
+  onNotify?: (msg: string) => void;
   onClose: () => void;
 }
 
@@ -85,6 +94,7 @@ export function VideoPlayerModal({
   session,
   youtubeApiKey,
   vimeoToken,
+  jamendoClientId,
   sjDownloaderUrl,
   quality,
   languageCode,
@@ -94,6 +104,7 @@ export function VideoPlayerModal({
   onChangeLanguage,
   onToggleSave,
   onSaveOffline,
+  onNotify,
   onClose,
 }: VideoPlayerModalProps) {
   const containerRef = useRef<HTMLDivElement>(null);
@@ -167,6 +178,29 @@ export function VideoPlayerModal({
   // Audio Quality / EQ & Aspect Ratio controls
   const [audioMode, setAudioMode] = useState<AudioQualityMode>('original');
   const [aspectMode, setAspectMode] = useState<AspectRatioMode>('16:9');
+  const [downloadingDirect, setDownloadingDirect] = useState(false);
+  const [downloadToast, setDownloadToast] = useState<string | null>(null);
+  const [downloadModalTarget, setDownloadModalTarget] = useState<DownloadModalTarget | null>(null);
+  const downloadToastTimerRef = useRef<number | null>(null);
+
+  const showDownloadToast = (msg: string) => {
+    setDownloadToast(msg);
+    onNotify?.(msg);
+    if (downloadToastTimerRef.current) {
+      window.clearTimeout(downloadToastTimerRef.current);
+    }
+    downloadToastTimerRef.current = window.setTimeout(() => {
+      setDownloadToast(null);
+    }, 3600);
+  };
+
+  useEffect(() => {
+    return () => {
+      if (downloadToastTimerRef.current) {
+        window.clearTimeout(downloadToastTimerRef.current);
+      }
+    };
+  }, []);
   const audioCtxRef = useRef<AudioContext | null>(null);
   const audioSourceRef = useRef<MediaElementAudioSourceNode | null>(null);
   const audioNodesRef = useRef<{
@@ -662,26 +696,35 @@ export function VideoPlayerModal({
     };
   }, []);
 
-  const buildDmQueryForTitle = () =>
-    isMusicSearch
-      ? session.title
-      : session.mediaItem?.category === 'pak_drama'
-        ? `${session.title} full episode`
-        : session.mediaItem?.category === 'turkish_drama'
-          ? `${session.title} urdu dubbed full episode`
-          : session.mediaItem?.category === 'cartoon'
-            ? `${session.title} cartoon full episode`
-            : `${session.title} full movie`;
+  const requestedExactTitle = cleanRequestedTitle(
+    session.customSearchQuery || session.title || activeTitle
+  );
+
+  const buildDmQueryForTitle = () => {
+    const base = requestedExactTitle || cleanRequestedTitle(session.title);
+    if (isMusicSearch) return base;
+    if (session.mediaItem?.category === 'pak_drama') return `${base} full episode`;
+    if (session.mediaItem?.category === 'turkish_drama') return `${base} urdu dubbed full episode`;
+    if (session.mediaItem?.category === 'cartoon') return `${base} cartoon full episode`;
+    return `${base} full movie`;
+  };
 
   const triggerSmartFallbackToDailymotionOrArchive = async (reason: string) => {
+    const EXACT_MISSING_MSG =
+      'Exact full movie not yet available on free stream — switching to Official Trailer / Dailymotion';
     setDmLoading(true);
     setDmNotice(null);
     setYtFallbackNotice(null);
 
-    const dmRes = await searchDailymotionLongVideos(buildDmQueryForTitle(), undefined, 15);
-    setDmLoading(false);
-
+    // 1) Try Dailymotion with strict exact-title matching
+    const dmRes = await searchDailymotionLongVideos(
+      buildDmQueryForTitle(),
+      undefined,
+      15,
+      { expectedTitle: requestedExactTitle }
+    );
     if (!dmRes.error && dmRes.videos.length > 0) {
+      setDmLoading(false);
       setDmMatches(dmRes.videos);
       setActiveDmId(dmRes.videos[0].id);
       setActiveSubtitle(
@@ -689,14 +732,50 @@ export function VideoPlayerModal({
       );
       setYtEmbedError(null);
       setPlayMode('dailymotion');
-      setYtFallbackNotice(`${reason} Auto-switched to Dailymotion (20+ min full-length).`);
+      setYtFallbackNotice(
+        'Exact full movie not yet available on YouTube — switching to Dailymotion exact match.'
+      );
       return;
     }
 
-    // No Dailymotion match: show crisp error/recovery screen with 1-click Dailymotion / Archive.org MP4 buttons
+    // 2) Try Internet Archive public-domain MP4 with strict exact-title matching
+    const kind = session.mediaItem?.category === 'cartoon' ? 'cartoon' : 'all';
+    const arcMatches = await searchArchiveOrgSafe(requestedExactTitle, kind);
+    if (arcMatches.length > 0) {
+      const mp4 = await resolveArchiveMp4Url(arcMatches[0].identifier, selectedQuality.tier);
+      if (mp4) {
+        setDmLoading(false);
+        setArchiveMatches(arcMatches);
+        setActiveArchiveId(arcMatches[0].identifier);
+        setActiveDirectUrl(mp4);
+        setActiveSubtitle(
+          `${arcMatches[0].year} · Internet Archive MP4 (${selectedQuality.badge})`
+        );
+        setYtEmbedError(null);
+        setPlayMode('mp4');
+        setYtFallbackNotice(
+          'Exact full movie not yet available on YouTube — switched to exact Archive.org MP4.'
+        );
+        return;
+      }
+    }
+
+    setDmLoading(false);
+
+    // 3) If an official trailer exists and hasn't failed embed, switch transparently to it
+    const trailerId = activeYoutubeId || session.youtubeId;
+    if (trailerId && !failedYtIdsRef.current.has(trailerId)) {
+      setActiveYoutubeId(trailerId);
+      setYtEmbedError(null);
+      setPlayMode('trailer');
+      setYtFallbackNotice(EXACT_MISSING_MSG);
+      return;
+    }
+
+    // 4) Never play a wrong movie: show clear fallback status with manual recovery buttons
     setYtEmbedError({
       videoId: activeYtVideoId || 'unavailable',
-      reason: `${reason} We couldn't find a 20+ minute Dailymotion copy yet — try Archive.org MP4 below.`,
+      reason: `${EXACT_MISSING_MSG} (${reason})`,
     });
   };
 
@@ -747,6 +826,8 @@ export function VideoPlayerModal({
       isMusic: isMusicSearch,
       videoDuration: isMusicSearch ? 'any' : 'long',
       videoCategoryId: isMusicSearch ? '10' : undefined,
+      expectedTitle: requestedExactTitle,
+      strictExactTitle: true,
     })
       .then((res) => {
         if (controller.signal.aborted) return;
@@ -784,6 +865,7 @@ export function VideoPlayerModal({
   }, [
     playMode,
     fullSearchQuery,
+    requestedExactTitle,
     youtubeApiKey,
     session.isCustomStream,
     isMusicSession,
@@ -821,7 +903,12 @@ export function VideoPlayerModal({
       return;
     }
 
-    const dmRes = await searchDailymotionLongVideos(buildDmQueryForTitle(), undefined, 15);
+    const dmRes = await searchDailymotionLongVideos(
+      buildDmQueryForTitle(),
+      undefined,
+      15,
+      { expectedTitle: requestedExactTitle }
+    );
     setDmLoading(false);
     if (!dmRes.error && dmRes.videos.length > 0) {
       setDmMatches(dmRes.videos);
@@ -832,7 +919,7 @@ export function VideoPlayerModal({
       return;
     }
 
-    // Automatically chain to Archive.org MP4 when Dailymotion has no 20+ min match
+    // Automatically chain to Archive.org MP4 when Dailymotion has no exact match
     await handleFindArchiveMp4();
   };
 
@@ -845,7 +932,7 @@ export function VideoPlayerModal({
     setArchiveLoading(true);
     setArchiveNotice(null);
     const kind = session.mediaItem?.category === 'cartoon' ? 'cartoon' : 'all';
-    const matches = await searchArchiveOrgSafe(activeTitle, kind);
+    const matches = await searchArchiveOrgSafe(requestedExactTitle, kind);
     setArchiveMatches(matches);
     if (matches.length === 0) {
       setArchiveNotice(
@@ -903,14 +990,10 @@ export function VideoPlayerModal({
     }
     setDmLoading(true);
     setDmNotice(null);
-    const dmQuery = session.mediaItem?.category === 'pak_drama'
-      ? `${session.title} full episode`
-      : session.mediaItem?.category === 'turkish_drama'
-        ? `${session.title} urdu dubbed full episode`
-        : session.mediaItem?.category === 'cartoon'
-          ? `${session.title} cartoon full episode`
-          : `${session.title} full movie`;
-    const res = await searchDailymotionLongVideos(dmQuery, undefined, 15);
+    const dmQuery = buildDmQueryForTitle();
+    const res = await searchDailymotionLongVideos(dmQuery, undefined, 15, {
+      expectedTitle: requestedExactTitle,
+    });
     setDmLoading(false);
     if (res.error) {
       setDmNotice(res.error);
@@ -919,13 +1002,29 @@ export function VideoPlayerModal({
     setDmMatches(res.videos);
     if (res.videos.length === 0) {
       setDmNotice(
-        `No 20+ minute family-safe copy of "${session.title}" was found on Dailymotion. Try switching back to YouTube Full-Length or Archive.org MP4.`
+        `No exact family-safe copy of "${requestedExactTitle}" was found on Dailymotion. Try YouTube Full-Length or Archive.org MP4.`
       );
       return;
     }
     setActiveDmId(res.videos[0].id);
     setActiveSubtitle(`${res.videos[0].durationLabel} · ${res.videos[0].ownerName} · Dailymotion`);
   };
+
+  // Automatically trigger strict Dailymotion search when player opens directly in Dailymotion mode
+  useEffect(() => {
+    if (
+      playMode !== 'dailymotion' ||
+      session.isCustomStream ||
+      isMusicSession ||
+      activeDmId ||
+      dmLoading ||
+      dmMatches.length > 0 ||
+      dmNotice
+    ) {
+      return;
+    }
+    void handleWatchOnDailymotion();
+  }, [playMode, session.isCustomStream, isMusicSession, activeDmId, dmLoading, dmMatches.length, dmNotice]);
 
   const handleSelectDailymotionMatch = (vid: DailymotionVideo) => {
     setDmNotice(null);
@@ -949,11 +1048,12 @@ export function VideoPlayerModal({
     setVimeoLoading(true);
     setVimeoNotice(null);
     const res = await searchVimeoSafeVideos(
-      session.title,
+      requestedExactTitle,
       vimeoToken,
       undefined,
       15,
-      is4KSelected
+      is4KSelected,
+      requestedExactTitle
     );
     setVimeoLoading(false);
     if (res.error) {
@@ -963,7 +1063,7 @@ export function VideoPlayerModal({
     setVimeoMatches(res.videos);
     if (res.videos.length === 0) {
       setVimeoNotice(
-        `No safe ${is4KSelected ? '4K/UHD' : 'HD'} Vimeo video matched "${session.title}". Try YouTube Full-Length, Dailymotion, or Archive.org MP4.`
+        `No exact safe ${is4KSelected ? '4K/UHD' : 'HD'} Vimeo video matched "${requestedExactTitle}". Try YouTube Full-Length, Dailymotion, or Archive.org MP4.`
       );
       return;
     }
@@ -986,7 +1086,14 @@ export function VideoPlayerModal({
   useEffect(() => {
     if (playMode !== 'vimeo' || !vimeoToken.trim() || vimeoMatches.length === 0) return;
     let cancelled = false;
-    void searchVimeoSafeVideos(session.title, vimeoToken, undefined, 15, is4KSelected).then(
+    void searchVimeoSafeVideos(
+      requestedExactTitle,
+      vimeoToken,
+      undefined,
+      15,
+      is4KSelected,
+      requestedExactTitle
+    ).then(
       (res) => {
         if (cancelled || res.error || res.videos.length === 0) return;
         setVimeoMatches(res.videos);
@@ -1006,6 +1113,69 @@ export function VideoPlayerModal({
   const isDirectMp4Downloadable =
     Boolean(activeDirectUrl) &&
     activeDirectUrl!.toLowerCase().includes('.mp4');
+
+  const handleDirectActiveMp4Download = async () => {
+    if (!activeDirectUrl || downloadingDirect) return;
+    setDownloadingDirect(true);
+    await triggerNativeBrowserDownload(
+      activeDirectUrl,
+      sanitizeDownloadFilename(activeTitle, 'mp4'),
+      showDownloadToast
+    );
+    setDownloadingDirect(false);
+  };
+
+  const handleSmartDownload = async () => {
+    if (downloadingDirect) return;
+
+    // 1) If already playing a direct .mp4 file, download it straight to Downloads folder
+    if (isDirectMp4Downloadable && activeDirectUrl) {
+      await handleDirectActiveMp4Download();
+      return;
+    }
+
+    setDownloadingDirect(true);
+    const searchTitle = requestedExactTitle || activeTitle;
+    const isAudioDownload = isMusicSearch || isMusicSession;
+
+    try {
+      if (isAudioDownload) {
+        showDownloadToast('Searching Jamendo for direct MP3 download...');
+        const mp3Match = await findJamendoDirectMp3ForTitle(searchTitle, jamendoClientId);
+        if (mp3Match) {
+          await triggerNativeBrowserDownload(mp3Match.url, mp3Match.filename, showDownloadToast);
+          return;
+        }
+      } else {
+        showDownloadToast('Searching Archive.org for direct MP4 download...');
+        const mp4Match = await findArchiveDirectMp4ForTitle(searchTitle);
+        if (mp4Match) {
+          await triggerNativeBrowserDownload(mp4Match.url, mp4Match.filename, showDownloadToast);
+          return;
+        }
+      }
+
+      // 2) Fallback: open sleek in-app Download Popup with pre-loaded SSYouTube button for YouTube-only videos
+      const ytId = activeYtVideoId || session.youtubeId || undefined;
+      const fallbackUrl =
+        playMode === 'dailymotion' && activeDmId
+          ? buildDailymotionWatchUrl(activeDmId)
+          : playMode === 'vimeo' && activeVimeoId
+            ? buildVimeoWatchUrl(activeVimeoId)
+            : ytId
+              ? `https://www.youtube.com/watch?v=${encodeURIComponent(ytId)}`
+              : undefined;
+
+      setDownloadModalTarget({
+        title: activeTitle,
+        youtubeId: ytId,
+        fallbackVideoUrl: fallbackUrl,
+        isAudio: isAudioDownload,
+      });
+    } finally {
+      setDownloadingDirect(false);
+    }
+  };
 
   const showModeSwitcher = !session.isCustomStream && !isMusicSession;
 
@@ -1930,39 +2100,40 @@ export function VideoPlayerModal({
 
           <div className="flex flex-wrap items-center gap-2">
             {isDirectMp4Downloadable ? (
-              <a
-                href={activeDirectUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                download={`${activeTitle.replace(/[^a-z0-9]+/gi, '_')}.mp4`}
-                className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg border border-emerald-500/30 bg-emerald-950/50 px-3 text-xs font-semibold text-emerald-200 transition-colors hover:bg-emerald-900/60"
+              <button
+                type="button"
+                disabled={downloadingDirect}
+                onClick={() => void handleDirectActiveMp4Download()}
+                className="inline-flex min-h-[40px] cursor-pointer items-center gap-1.5 rounded-lg bg-emerald-600 px-3.5 text-xs font-semibold text-white transition-colors hover:bg-emerald-500 disabled:opacity-60"
               >
-                <Download className="h-4 w-4" aria-hidden="true" />
-                <span>Download MP4</span>
-              </a>
-            ) : null}
-
-            <a
-              href={buildSjDownloaderHref(
-                sjDownloaderUrl,
-                playMode === 'mp4' && activeDirectUrl
-                  ? activeDirectUrl
-                  : playMode === 'dailymotion' && activeDmId
-                    ? buildDailymotionWatchUrl(activeDmId)
-                    : playMode === 'vimeo' && activeVimeoId
-                      ? buildVimeoWatchUrl(activeVimeoId)
-                      : activeYtVideoId
-                        ? `https://www.youtube.com/watch?v=${encodeURIComponent(activeYtVideoId)}`
-                        : null
-              )}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg bg-[#e50914] px-3.5 text-xs font-semibold text-white transition-colors hover:bg-[#c80711]"
-            >
-              <Download className="h-4 w-4" aria-hidden="true" />
-              <span>Download via SJ Downloader</span>
-              <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
-            </a>
+                {downloadingDirect ? (
+                  <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+                ) : (
+                  <Download className="h-4 w-4" aria-hidden="true" />
+                )}
+                <span>{downloadingDirect ? 'Downloading...' : 'Download MP4'}</span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                disabled={downloadingDirect}
+                onClick={() => void handleSmartDownload()}
+                className="inline-flex min-h-[40px] cursor-pointer items-center gap-1.5 rounded-lg bg-[#e50914] px-3.5 text-xs font-semibold text-white transition-colors hover:bg-[#c80711] disabled:opacity-60"
+              >
+                {downloadingDirect ? (
+                  <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+                ) : (
+                  <Download className="h-4 w-4" aria-hidden="true" />
+                )}
+                <span>
+                  {downloadingDirect
+                    ? 'Finding file...'
+                    : isMusicSearch || isMusicSession
+                      ? 'Download MP3'
+                      : 'Download'}
+                </span>
+              </button>
+            )}
 
             {!session.isCustomStream ? (
               <>
@@ -1995,6 +2166,25 @@ export function VideoPlayerModal({
           </div>
         </div>
       </div>
+
+      {downloadToast ? (
+        <div
+          role="status"
+          aria-live="polite"
+          className="fixed bottom-20 left-1/2 z-[65] flex -translate-x-1/2 items-center gap-2 rounded-full border border-emerald-400/35 bg-[#121216]/95 px-4 py-2 text-xs font-medium text-emerald-200 shadow-2xl backdrop-blur-md"
+        >
+          <Download className="h-3.5 w-3.5 shrink-0 text-emerald-400" aria-hidden="true" />
+          <span>{downloadToast}</span>
+        </div>
+      ) : null}
+
+      {downloadModalTarget ? (
+        <DownloadModal
+          target={downloadModalTarget}
+          sjDownloaderUrl={sjDownloaderUrl}
+          onClose={() => setDownloadModalTarget(null)}
+        />
+      ) : null}
     </div>
   );
 }

@@ -31,10 +31,16 @@ import { getEffectiveJamendoClientId } from './utils/jamendo';
 import { filterMediaItems } from './utils/safeFilter';
 import { fetchAutoUpdatingTmdbCatalog, fetchTmdbDetails } from './utils/tmdb';
 import { getEffectiveVimeoToken } from './utils/vimeo';
+import {
+  findArchiveDirectMp4ForTitle,
+  sanitizeDownloadFilename,
+  triggerNativeBrowserDownload,
+} from './utils/directDownload';
 import { getEffectiveYoutubeApiKey, isMusicSearchQuery } from './utils/youtubeApi';
 import { AuthGate } from './components/AuthGate';
 import { BottomNav } from './components/BottomNav';
 import { DailymotionSection } from './components/DailymotionSection';
+import { DownloadModal, type DownloadModalTarget } from './components/DownloadModal';
 import { ExploreView } from './components/ExploreView';
 import { Footer } from './components/Footer';
 import { FreeArchiveSection } from './components/FreeArchiveSection';
@@ -123,6 +129,7 @@ export default function App() {
   const [profileOpen, setProfileOpen] = useState(false);
   const [ownerPinOpen, setOwnerPinOpen] = useState(false);
   const [ownerDashboardOpen, setOwnerDashboardOpen] = useState(false);
+  const [downloadModalTarget, setDownloadModalTarget] = useState<DownloadModalTarget | null>(null);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
 
   // Backfill an already-active pre-upgrade session into the local user registry once
@@ -539,19 +546,30 @@ export default function App() {
     setPlayerQuality(preferences.defaultQuality);
     setPlayerLanguage(preferences.defaultLanguage);
     const musicIntent = Boolean(options?.isMusic) || isMusicSearchQuery(cleaned);
-    const enrichedQuery = musicIntent
-      ? cleaned
-      : /\b(full|episode|trailer|cartoon)\b/i.test(cleaned)
-        ? `${cleaned} official`
-        : `${cleaned} full movie OR full episode official`;
     setPlayerSession({
       title: cleaned,
       subtitle: musicIntent
-        ? 'Auto-playing official music video / audio (3–6 min) · Family-Safe'
-        : 'Auto-playing official full-length YouTube upload · Family-Safe',
-      customSearchQuery: enrichedQuery,
+        ? 'Exact title match · Official music video / audio (3–6 min) · Family-Safe'
+        : 'Exact title match · Official full-length YouTube upload · Family-Safe',
+      customSearchQuery: cleaned,
       isMusicSearch: musicIntent,
       initialMode: 'full',
+    });
+  };
+
+  const openDailymotionSearchPlayer = (searchQuery: string) => {
+    const cleaned = searchQuery.trim();
+    if (!cleaned) return;
+    setSelectedMedia(null);
+    setPlayerQuality(preferences.defaultQuality);
+    setPlayerLanguage(preferences.defaultLanguage);
+    const musicIntent = isMusicSearchQuery(cleaned);
+    setPlayerSession({
+      title: cleaned,
+      subtitle: 'Exact title match · Dailymotion family-safe stream',
+      customSearchQuery: cleaned,
+      isMusicSearch: musicIntent,
+      initialMode: 'dailymotion',
     });
   };
 
@@ -631,6 +649,7 @@ export default function App() {
         onPlayTrack={openTrackPlayer}
         onPlayArchive={openArchivePlayer}
         onPlayYouTubeSearch={openYouTubeSearchPlayer}
+        onPlayDailymotionSearch={openDailymotionSearchPlayer}
         onOpenProfile={() => setProfileOpen(true)}
         onSecretOwnerTrigger={handleSecretOwnerTrigger}
         onLogout={handleLogout}
@@ -877,6 +896,7 @@ export default function App() {
             onPlayYouTubeSearch={(q) => openYouTubeSearchPlayer(q, { isMusic: true })}
             onToggleSaveTrack={toggleSaveTrack}
             onDownloadTrack={(track) => enqueueDownload(trackToVault(track))}
+            onRequestFallbackDownload={(target) => setDownloadModalTarget(target)}
             onNotify={showToast}
           />
         ) : null}
@@ -938,6 +958,27 @@ export default function App() {
           onPlay={(item, ytId, mode) => openMediaPlayer(item, ytId, mode)}
           onToggleSave={toggleSaveMedia}
           onSaveOffline={(item) => enqueueDownload(mediaToVault(item))}
+          onDirectDownload={async (item, overrideYoutubeId) => {
+            if (item.directVideoUrl && item.directVideoUrl.toLowerCase().includes('.mp4')) {
+              await triggerNativeBrowserDownload(
+                item.directVideoUrl,
+                sanitizeDownloadFilename(item.title, 'mp4'),
+                showToast
+              );
+              return;
+            }
+            showToast('Searching Archive.org for direct MP4 download...');
+            const match = await findArchiveDirectMp4ForTitle(item.title);
+            if (match) {
+              enqueueDownload(mediaToVault(item));
+              await triggerNativeBrowserDownload(match.url, match.filename, showToast);
+              return;
+            }
+            setDownloadModalTarget({
+              title: item.title,
+              youtubeId: overrideYoutubeId || item.youtubeId,
+            });
+          }}
           onClose={() => setSelectedMedia(null)}
         />
       ) : null}
@@ -948,6 +989,7 @@ export default function App() {
           session={playerSession}
           youtubeApiKey={getEffectiveYoutubeApiKey(preferences.youtubeApiKey)}
           vimeoToken={getEffectiveVimeoToken(preferences.vimeoToken)}
+          jamendoClientId={getEffectiveJamendoClientId(preferences.jamendoClientId)}
           sjDownloaderUrl={preferences.sjDownloaderUrl}
           quality={playerQuality}
           languageCode={playerLanguage}
@@ -966,6 +1008,7 @@ export default function App() {
             else if (playerSession.musicTrack)
               enqueueDownload(trackToVault(playerSession.musicTrack));
           }}
+          onNotify={showToast}
           onClose={() => setPlayerSession(null)}
         />
       ) : null}
@@ -996,6 +1039,14 @@ export default function App() {
         <OwnerAdminDashboardModal
           onClose={() => setOwnerDashboardOpen(false)}
           onNotify={showToast}
+        />
+      ) : null}
+
+      {downloadModalTarget ? (
+        <DownloadModal
+          target={downloadModalTarget}
+          sjDownloaderUrl={preferences.sjDownloaderUrl}
+          onClose={() => setDownloadModalTarget(null)}
         />
       ) : null}
 

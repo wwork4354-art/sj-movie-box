@@ -1,6 +1,7 @@
 import type { DailymotionVideo } from '../types';
 import { getCached, setCached } from './cache';
 import { isTextFamilySafe } from './safeFilter';
+import { cleanRequestedTitle, scoreTitleMatch } from './titleMatch';
 
 const DM_API_BASE = 'https://api.dailymotion.com/videos';
 const DM_CACHE_TTL = 15 * 60 * 1000;
@@ -65,7 +66,8 @@ export function buildDailymotionWatchUrl(videoId: string): string {
 export async function searchDailymotionLongVideos(
   query: string,
   signal?: AbortSignal,
-  limit = 15
+  limit = 15,
+  options?: { expectedTitle?: string }
 ): Promise<{ videos: DailymotionVideo[]; error?: string }> {
   const cleaned = query.trim();
   if (!cleaned) {
@@ -78,7 +80,10 @@ export async function searchDailymotionLongVideos(
     };
   }
 
-  const cacheKey = `dm:${limit}:${cleaned.toLowerCase()}`;
+  const expectedTitle = options?.expectedTitle
+    ? cleanRequestedTitle(options.expectedTitle)
+    : '';
+  const cacheKey = `dm:v2:${limit}:${expectedTitle.toLowerCase() || 'preset'}:${cleaned.toLowerCase()}`;
   const cached = getCached<DailymotionVideo[]>(cacheKey);
   if (cached && cached.length > 0) {
     return { videos: cached };
@@ -110,7 +115,7 @@ export async function searchDailymotionLongVideos(
     }
 
     const rawList = Array.isArray(data.list) ? data.list : [];
-    const byId = new Map<string, DailymotionVideo>();
+    const scored = new Map<string, { video: DailymotionVideo; score: number }>();
 
     for (const item of rawList) {
       const id = item.id?.trim();
@@ -130,21 +135,33 @@ export async function searchDailymotionLongVideos(
         continue;
       }
 
-      if (!byId.has(id)) {
-        byId.set(id, {
-          id,
-          title,
-          thumbnailUrl: item.thumbnail_720_url || '',
-          durationSeconds,
-          durationLabel: formatDurationSeconds(durationSeconds),
-          ownerName: owner,
-          embedUrl: buildDailymotionEmbedUrl(id),
-          watchUrl: buildDailymotionWatchUrl(id),
+      let matchScore = 100;
+      if (expectedTitle) {
+        const match = scoreTitleMatch(expectedTitle, title);
+        if (!match.matched) continue;
+        matchScore = match.score;
+      }
+
+      if (!scored.has(id)) {
+        scored.set(id, {
+          score: matchScore,
+          video: {
+            id,
+            title,
+            thumbnailUrl: item.thumbnail_720_url || '',
+            durationSeconds,
+            durationLabel: formatDurationSeconds(durationSeconds),
+            ownerName: owner,
+            embedUrl: buildDailymotionEmbedUrl(id),
+            watchUrl: buildDailymotionWatchUrl(id),
+          },
         });
       }
     }
 
-    const videos = Array.from(byId.values());
+    const videos = Array.from(scored.values())
+      .sort((a, b) => b.score - a.score)
+      .map((entry) => entry.video);
     if (videos.length > 0) {
       setCached(cacheKey, videos, DM_CACHE_TTL);
     }

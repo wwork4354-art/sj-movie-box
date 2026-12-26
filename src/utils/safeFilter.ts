@@ -81,6 +81,7 @@ export const TRUSTED_MEDIA_DOMAINS: readonly string[] = [
   'jamendo.com',
   'themoviedb.org',
   'workers.dev',
+  'ssyoutube.com',
 ];
 
 const BUILTIN_SAFE_DEMO_URLS = new Set<string>([

@@ -1,6 +1,7 @@
 import type { YouTubeLongVideo } from '../types';
 import { getCached, hashKeyPart, setCached } from './cache';
 import { isTextFamilySafe } from './safeFilter';
+import { cleanRequestedTitle, scoreTitleMatch } from './titleMatch';
 
 const YT_API_BASE = 'https://www.googleapis.com/youtube/v3';
 const YT_CACHE_TTL = 20 * 60 * 1000;
@@ -51,6 +52,8 @@ export interface YouTubeSearchOptions {
   videoDuration?: 'any' | 'long' | 'medium' | 'short';
   videoCategoryId?: string;
   isMusic?: boolean;
+  expectedTitle?: string;
+  strictExactTitle?: boolean;
 }
 
 const MUSIC_QUERY_REGEX =
@@ -98,11 +101,97 @@ function detectYouTubeDefinitionLabel(title: string, videoDefinition: string): s
   return undefined;
 }
 
+interface ScoredYouTubeVideo extends YouTubeLongVideo {
+  _titleScore: number;
+}
+
+async function executeYouTubeSearch(
+  effectiveQuery: string,
+  targetTitle: string,
+  cleanedKey: string,
+  paramsBase: {
+    videoDuration: 'any' | 'long' | 'medium' | 'short';
+    videoDefinition: 'high';
+    videoCategoryId?: string;
+    maxResults: number;
+    strictExactTitle: boolean;
+  },
+  signal?: AbortSignal
+): Promise<{ videos: ScoredYouTubeVideo[]; error?: string }> {
+  const params = new URLSearchParams({
+    part: 'snippet',
+    type: 'video',
+    videoDuration: paramsBase.videoDuration,
+    videoDefinition: paramsBase.videoDefinition,
+    videoEmbeddable: 'true',
+    videoSyndicated: 'true',
+    safeSearch: 'strict',
+    maxResults: String(Math.max(paramsBase.maxResults, 12)),
+    q: effectiveQuery,
+    key: cleanedKey,
+  });
+  if (paramsBase.videoCategoryId) {
+    params.set('videoCategoryId', paramsBase.videoCategoryId);
+  }
+
+  const res = await fetch(`${YT_API_BASE}/search?${params.toString()}`, { signal });
+  const data = (await res.json()) as YouTubeSearchResponse;
+
+  if (!res.ok || data.error) {
+    return {
+      videos: [],
+      error: data.error?.message || `YouTube API returned status ${res.status}`,
+    };
+  }
+
+  const items = Array.isArray(data.items) ? data.items : [];
+  const scored: ScoredYouTubeVideo[] = [];
+
+  for (const item of items) {
+    const videoId = item.id?.videoId;
+    const title = decodeHtmlEntities(item.snippet?.title ?? '');
+    const desc = decodeHtmlEntities(item.snippet?.description ?? '');
+    const channel = decodeHtmlEntities(item.snippet?.channelTitle ?? '');
+    if (!videoId || !/^[a-zA-Z0-9_-]{11}$/.test(videoId)) continue;
+    if (LOW_QUALITY_OR_FAKE_REGEX.test(title)) continue;
+    if (!isTextFamilySafe(title) || !isTextFamilySafe(desc) || !isTextFamilySafe(channel)) {
+      continue;
+    }
+
+    const match = scoreTitleMatch(targetTitle, title);
+    if (paramsBase.strictExactTitle && !match.matched) {
+      continue;
+    }
+
+    const officialStudio = matchOfficialStudio(channel);
+    const thumbnailUrl =
+      item.snippet?.thumbnails?.high?.url ||
+      item.snippet?.thumbnails?.medium?.url ||
+      item.snippet?.thumbnails?.default?.url ||
+      `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`;
+
+    scored.push({
+      videoId,
+      title,
+      channelTitle: channel,
+      thumbnailUrl,
+      publishedAt: item.snippet?.publishedAt ?? '',
+      definitionLabel: detectYouTubeDefinitionLabel(title, paramsBase.videoDefinition),
+      isOfficialVerified: Boolean(officialStudio),
+      officialStudio: officialStudio ?? undefined,
+      _titleScore: match.score,
+    });
+  }
+
+  return { videos: scored };
+}
+
 /**
- * Searches YouTube Data API v3 strictly for genuine, official HD, embeddable, family-safe, LONG (>20 min) videos.
- * Always enforces: part=snippet, type=video, videoDefinition=high, videoEmbeddable=true, videoSyndicated=true, safeSearch=strict.
- * Excludes cam-rips, fan-made uploads, trailers, teasers, reviews, explained clips, status clips, and Shorts.
- * Boosts verified official studio channels first and tags them for the "Official Verified HD" badge.
+ * Searches YouTube Data API v3 strictly for genuine, official HD, embeddable, family-safe videos
+ * that ACTUALLY match the requested title words and sequel number.
+ * - Uses `intitle:"{title}"` first (retrying cleanly without quotes if 0 results) while ALWAYS enforcing
+ *   strict title verification so wrong movies by the same actor are NEVER played.
+ * - Ranks by exact title match score FIRST; official studio channel boost is ONLY a tie-breaker.
  */
 export async function searchYouTubeLongVideos(
   query: string,
@@ -129,85 +218,75 @@ export async function searchYouTubeLongVideos(
   const videoDuration: 'any' | 'long' | 'medium' | 'short' =
     options?.videoDuration ?? (isMusic ? 'any' : 'long');
   const videoCategoryId = options?.videoCategoryId ?? (isMusic ? '10' : undefined);
+  const strictExactTitle = options?.strictExactTitle !== false;
+  const targetTitle = cleanRequestedTitle(options?.expectedTitle || baseQuery);
 
   // Strictly enforce videoDefinition=high to block low-quality cam-rips and blurry uploads
-  const videoDefinition = 'high';
-  const withQuality =
-    prefer4K && !/\b(4k|2160p|uhd|ultra\s*hd)\b/i.test(baseQuery)
-      ? `${baseQuery} 4K Ultra HD`
-      : baseQuery;
-  const effectiveQuery = `${withQuality} ${ANTI_FAKE_QUERY_EXCLUSIONS}`;
+  const videoDefinition: 'high' = 'high';
+  const qualitySuffix =
+    prefer4K && !/\b(4k|2160p|uhd|ultra\s*hd)\b/i.test(baseQuery) ? ' 4K Ultra HD' : '';
+  const quotedPhrase =
+    targetTitle.length >= 2 && targetTitle.length <= 64
+      ? `intitle:"${targetTitle.replace(/"/g, '')}"`
+      : targetTitle;
+  const hasFormatWord = /\b(full\s*movie|full\s*episode|episode|drama|cartoon|series|season|trailer)\b/i.test(
+    baseQuery
+  );
+  const contextSuffix = isMusic || hasFormatWord ? '' : ' full movie';
+  const primaryQuery = `${quotedPhrase}${contextSuffix}${qualitySuffix} ${ANTI_FAKE_QUERY_EXCLUSIONS}`.trim();
+  const fallbackQuery = `${baseQuery}${qualitySuffix} ${ANTI_FAKE_QUERY_EXCLUSIONS}`.trim();
 
-  const cacheKey = `yt:v3:${hashKeyPart(cleanedKey)}:${maxResults}:${videoDuration}:${videoCategoryId ?? 'all'}:${videoDefinition}:${prefer4K ? '4k' : 'hd'}:${withQuality.toLowerCase()}`;
+  const cacheKey = `yt:v4:${hashKeyPart(cleanedKey)}:${maxResults}:${videoDuration}:${videoCategoryId ?? 'all'}:${videoDefinition}:${prefer4K ? '4k' : 'hd'}:${strictExactTitle ? 'strict' : 'loose'}:${targetTitle.toLowerCase()}`;
   const cached = getCached<YouTubeLongVideo[]>(cacheKey);
   if (cached && cached.length > 0) {
     return { videos: cached };
   }
 
-  const params = new URLSearchParams({
-    part: 'snippet',
-    type: 'video',
-    videoDuration,
-    videoDefinition,
-    videoEmbeddable: 'true',
-    videoSyndicated: 'true',
-    safeSearch: 'strict',
-    maxResults: String(maxResults),
-    q: effectiveQuery,
-    key: cleanedKey,
-  });
-  if (videoCategoryId) {
-    params.set('videoCategoryId', videoCategoryId);
-  }
-
   try {
-    const res = await fetch(`${YT_API_BASE}/search?${params.toString()}`, { signal });
-    const data = (await res.json()) as YouTubeSearchResponse;
+    const paramsBase = {
+      videoDuration,
+      videoDefinition,
+      videoCategoryId,
+      maxResults,
+      strictExactTitle,
+    };
 
-    if (!res.ok || data.error) {
-      return {
-        videos: [],
-        error: data.error?.message || `YouTube API returned status ${res.status}`,
-      };
+    let attempt = await executeYouTubeSearch(
+      primaryQuery,
+      targetTitle,
+      cleanedKey,
+      paramsBase,
+      signal
+    );
+
+    if (attempt.error) {
+      return { videos: [], error: attempt.error };
     }
 
-    const items = Array.isArray(data.items) ? data.items : [];
-    const safeVideos: YouTubeLongVideo[] = items
-      .filter((item) => {
-        const videoId = item.id?.videoId;
-        const title = decodeHtmlEntities(item.snippet?.title ?? '');
-        const desc = decodeHtmlEntities(item.snippet?.description ?? '');
-        const channel = decodeHtmlEntities(item.snippet?.channelTitle ?? '');
-        if (!videoId || !/^[a-zA-Z0-9_-]{11}$/.test(videoId)) return false;
-        if (LOW_QUALITY_OR_FAKE_REGEX.test(title)) return false;
-        return (
-          isTextFamilySafe(title) &&
-          isTextFamilySafe(desc) &&
-          isTextFamilySafe(channel)
-        );
-      })
-      .map((item) => {
-        const videoId = item.id!.videoId!;
-        const title = decodeHtmlEntities(item.snippet?.title ?? 'Full-Length Video');
-        const channelTitle = decodeHtmlEntities(item.snippet?.channelTitle ?? 'YouTube');
-        const officialStudio = matchOfficialStudio(channelTitle);
-        const thumbnailUrl =
-          item.snippet?.thumbnails?.high?.url ||
-          item.snippet?.thumbnails?.medium?.url ||
-          item.snippet?.thumbnails?.default?.url ||
-          `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`;
+    // If strict intitle:"..." returned 0 verified matches, retry once with unquoted query
+    // while STILL enforcing strict titleMatch verification on every returned video.
+    if (attempt.videos.length === 0 && primaryQuery !== fallbackQuery) {
+      attempt = await executeYouTubeSearch(
+        fallbackQuery,
+        targetTitle,
+        cleanedKey,
+        paramsBase,
+        signal
+      );
+      if (attempt.error) {
+        return { videos: [], error: attempt.error };
+      }
+    }
 
-        return {
-          videoId,
-          title,
-          channelTitle,
-          thumbnailUrl,
-          publishedAt: item.snippet?.publishedAt ?? '',
-          definitionLabel: detectYouTubeDefinitionLabel(title, videoDefinition),
-          isOfficialVerified: Boolean(officialStudio),
-          officialStudio: officialStudio ?? undefined,
-        };
-      });
+    // Deduplicate by videoId
+    const byId = new Map<string, ScoredYouTubeVideo>();
+    for (const v of attempt.videos) {
+      const prev = byId.get(v.videoId);
+      if (!prev || v._titleScore > prev._titleScore) {
+        byId.set(v.videoId, v);
+      }
+    }
+    const safeVideos = Array.from(byId.values());
 
     // Double-check embeddability via videos?part=status so stale search results with disabled embeds are dropped
     let embeddableVideos = safeVideos;
@@ -222,7 +301,10 @@ export async function searchYouTubeLongVideos(
       }
     }
 
-    // Always rank verified official studio uploads first, then 4K / 1080p FHD resolution signals
+    // Sort priority:
+    // 1. Exact title match score (HIGHEST priority — NEVER overridden by channel boost!)
+    // 2. Verified official studio channel (tie-breaker among exact title matches)
+    // 3. Resolution signal (4K UHD > 1080p FHD > HD)
     const defRank = (v: YouTubeLongVideo) => {
       if (v.definitionLabel === '4K UHD') return 3;
       if (v.definitionLabel === '1080p FHD') return 2;
@@ -230,17 +312,21 @@ export async function searchYouTubeLongVideos(
       return 0;
     };
     embeddableVideos.sort((a, b) => {
+      if (b._titleScore !== a._titleScore) return b._titleScore - a._titleScore;
       const aOfficial = a.isOfficialVerified ? 1 : 0;
       const bOfficial = b.isOfficialVerified ? 1 : 0;
       if (aOfficial !== bOfficial) return bOfficial - aOfficial;
-      if (prefer4K) return defRank(b) - defRank(a);
       return defRank(b) - defRank(a);
     });
 
-    if (embeddableVideos.length > 0) {
-      setCached(cacheKey, embeddableVideos, YT_CACHE_TTL);
+    const finalVideos: YouTubeLongVideo[] = embeddableVideos
+      .slice(0, maxResults)
+      .map(({ _titleScore: _ignored, ...rest }) => rest);
+
+    if (finalVideos.length > 0) {
+      setCached(cacheKey, finalVideos, YT_CACHE_TTL);
     }
-    return { videos: embeddableVideos };
+    return { videos: finalVideos };
   } catch (err) {
     if ((err as Error)?.name === 'AbortError') {
       return { videos: [] };
@@ -314,12 +400,14 @@ export async function verifyYouTubeApiKey(
   if (!key) {
     return { ok: false, message: 'Enter a YouTube Data API v3 key to verify.' };
   }
-  const result = await searchYouTubeLongVideos('Big Buck Bunny full movie', key, undefined, 2);
+  const result = await searchYouTubeLongVideos('Big Buck Bunny full movie', key, undefined, 2, {
+    expectedTitle: 'Big Buck Bunny',
+  });
   if (result.error) {
     return { ok: false, message: result.error };
   }
   return {
     ok: true,
-    message: `Connected to YouTube Data API v3 (videoEmbeddable=true, videoDuration=long & safeSearch=strict active). Found ${result.videos.length} embeddable full-length matches.`,
+    message: `Connected to YouTube Data API v3 (exact title match, videoEmbeddable=true & safeSearch=strict active). Found ${result.videos.length} embeddable matches.`,
   };
 }

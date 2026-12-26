@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Bookmark, Check, Download, Globe, Play, X } from 'lucide-react';
+import { Bookmark, Check, Download, Globe, Loader2, Play, X } from 'lucide-react';
 import { CATEGORY_LABELS, LANGUAGES_13 } from '../constants';
 import type { MediaItem } from '../types';
 import { fetchTmdbDetails } from '../utils/tmdb';
@@ -13,6 +13,7 @@ interface MediaDetailModalProps {
   onPlay: (item: MediaItem, overrideYoutubeId?: string, initialMode?: 'full' | 'trailer') => void;
   onToggleSave: (item: MediaItem) => void;
   onSaveOffline: (item: MediaItem) => void;
+  onDirectDownload?: (item: MediaItem, overrideYoutubeId?: string) => Promise<void> | void;
   onClose: () => void;
 }
 
@@ -24,11 +25,13 @@ export function MediaDetailModal({
   onPlay,
   onToggleSave,
   onSaveOffline,
+  onDirectDownload,
   onClose,
 }: MediaDetailModalProps) {
   const [cast, setCast] = useState<string[]>(item.cast);
   const [trailerId, setTrailerId] = useState<string | undefined>(item.youtubeId);
   const [loadingDetails, setLoadingDetails] = useState(false);
+  const [downloading, setDownloading] = useState(false);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -142,6 +145,27 @@ export function MediaDetailModal({
               )}
               <span>{isSaved ? 'In Watchlist' : 'Watchlist'}</span>
             </button>
+
+            {onDirectDownload ? (
+              <button
+                type="button"
+                disabled={downloading}
+                onClick={() => {
+                  setDownloading(true);
+                  void Promise.resolve(onDirectDownload(item, trailerId)).finally(() => {
+                    setDownloading(false);
+                  });
+                }}
+                className="inline-flex min-h-[44px] cursor-pointer items-center gap-2 rounded-lg border border-emerald-500/35 bg-emerald-950/50 px-4 py-2.5 text-sm font-semibold text-emerald-200 transition-colors hover:bg-emerald-900/60 disabled:opacity-60"
+              >
+                {downloading ? (
+                  <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+                ) : (
+                  <Download className="h-4 w-4" aria-hidden="true" />
+                )}
+                <span>{downloading ? 'Finding File...' : 'Download'}</span>
+              </button>
+            ) : null}
 
             <button
               type="button"
