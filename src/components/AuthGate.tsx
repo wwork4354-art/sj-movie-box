@@ -549,10 +549,14 @@ export function AuthGate({ onAuthenticated }: AuthGateProps) {
             <span>Continue as Guest / Demo</span>
           </button>
 
-          <p className="mt-5 flex items-center justify-center gap-1.5 text-center text-[11px] text-zinc-400">
-            <ShieldCheck className="h-3.5 w-3.5 shrink-0 text-emerald-400" aria-hidden="true" />
-            <span>Strict family-friendly filter active · Passwords hashed locally</span>
-          </p>
+          <div className="mt-5 rounded-xl border border-emerald-500/25 bg-emerald-950/25 px-3.5 py-2.5 text-center">
+            <p className="flex items-start justify-center gap-1.5 text-[11px] leading-relaxed text-emerald-100">
+              <ShieldCheck className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-400" aria-hidden="true" />
+              <span>
+                <strong className="font-semibold text-emerald-200">Verified Official App</strong> • 100% Free Access — Never share your password or OTP with anyone.
+              </span>
+            </p>
+          </div>
         </div>
       </main>
 

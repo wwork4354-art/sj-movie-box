@@ -7,11 +7,169 @@ import type {
 
 export const REGISTERED_USERS_KEY = 'sj_registered_users';
 const OWNER_SYNC_CONFIG_KEY = 'sj_owner_sync_v1';
+const OWNER_LOCKOUT_KEY = 'sj_owner_pin_lock_v1';
+const OWNER_SEC_LOG_KEY = 'sj_owner_sec_log_v1';
+const MAX_PIN_ATTEMPTS = 5;
+const LOCKOUT_DURATION_MS = 24 * 60 * 60 * 1000;
+const MAX_SEC_LOG_ITEMS = 50;
+
 const OWNER_EMAIL = 'wwork4354@gmail.com';
 const OWNER_PIN_SALT = 'sj-owner-salt-2026';
 const OWNER_PIN_SHA256 =
   '926bdeba5c87f6985f1b978c2c177710b1e3371449f684f16ee8da029f1eaaa5';
 const OWNER_PIN_FALLBACK = 'ae5c4fa6fc8e5993';
+
+export interface PinLockoutState {
+  failedAttempts: number;
+  lockedUntil: number;
+  lastFailedAt?: number;
+}
+
+export interface PinSecurityEvent {
+  id: string;
+  timestamp: number;
+  attemptNumber: number;
+  triggeredLockout: boolean;
+  note: string;
+}
+
+function readPinLockoutState(): PinLockoutState {
+  try {
+    const raw = window.localStorage.getItem(OWNER_LOCKOUT_KEY);
+    if (!raw) return { failedAttempts: 0, lockedUntil: 0 };
+    const parsed = JSON.parse(raw) as Partial<PinLockoutState>;
+    const now = Date.now();
+    const lockedUntil = typeof parsed.lockedUntil === 'number' ? parsed.lockedUntil : 0;
+    // Automatically clear expired lockout window
+    if (lockedUntil > 0 && lockedUntil <= now) {
+      window.localStorage.removeItem(OWNER_LOCKOUT_KEY);
+      return { failedAttempts: 0, lockedUntil: 0 };
+    }
+    return {
+      failedAttempts: typeof parsed.failedAttempts === 'number' ? Math.max(0, parsed.failedAttempts) : 0,
+      lockedUntil,
+      lastFailedAt: typeof parsed.lastFailedAt === 'number' ? parsed.lastFailedAt : undefined,
+    };
+  } catch {
+    return { failedAttempts: 0, lockedUntil: 0 };
+  }
+}
+
+export function getPinLockoutStatus(): {
+  isLocked: boolean;
+  lockedUntil: number;
+  remainingMs: number;
+  failedAttempts: number;
+  attemptsLeft: number;
+} {
+  const state = readPinLockoutState();
+  const now = Date.now();
+  const isLocked = state.lockedUntil > now;
+  return {
+    isLocked,
+    lockedUntil: isLocked ? state.lockedUntil : 0,
+    remainingMs: isLocked ? state.lockedUntil - now : 0,
+    failedAttempts: state.failedAttempts,
+    attemptsLeft: Math.max(0, MAX_PIN_ATTEMPTS - state.failedAttempts),
+  };
+}
+
+export function getPinSecurityLog(): PinSecurityEvent[] {
+  try {
+    const raw = window.localStorage.getItem(OWNER_SEC_LOG_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .filter(
+        (e): e is PinSecurityEvent =>
+          Boolean(e) && typeof e.id === 'string' && typeof e.timestamp === 'number'
+      )
+      .slice(0, MAX_SEC_LOG_ITEMS);
+  } catch {
+    return [];
+  }
+}
+
+export function clearPinSecurityLog(): void {
+  try {
+    window.localStorage.removeItem(OWNER_SEC_LOG_KEY);
+  } catch {
+    // ignore errors
+  }
+}
+
+export function recordFailedPinAttempt(): {
+  isLocked: boolean;
+  lockedUntil: number;
+  remainingMs: number;
+  failedAttempts: number;
+  attemptsLeft: number;
+} {
+  const now = Date.now();
+  const current = readPinLockoutState();
+  const nextAttempts = current.failedAttempts + 1;
+  const triggeredLockout = nextAttempts >= MAX_PIN_ATTEMPTS;
+  const lockedUntil = triggeredLockout ? now + LOCKOUT_DURATION_MS : 0;
+
+  try {
+    window.localStorage.setItem(
+      OWNER_LOCKOUT_KEY,
+      JSON.stringify({
+        failedAttempts: nextAttempts,
+        lockedUntil,
+        lastFailedAt: now,
+      } satisfies PinLockoutState)
+    );
+
+    const log = getPinSecurityLog();
+    const entry: PinSecurityEvent = {
+      id: `sec-${now.toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
+      timestamp: now,
+      attemptNumber: nextAttempts,
+      triggeredLockout,
+      note: triggeredLockout
+        ? '5 wrong PIN attempts — admin access locked for 24 hours'
+        : `Failed owner PIN attempt (${nextAttempts}/${MAX_PIN_ATTEMPTS})`,
+    };
+    window.localStorage.setItem(
+      OWNER_SEC_LOG_KEY,
+      JSON.stringify([entry, ...log].slice(0, MAX_SEC_LOG_ITEMS))
+    );
+  } catch {
+    // ignore quota errors
+  }
+
+  return {
+    isLocked: triggeredLockout,
+    lockedUntil,
+    remainingMs: triggeredLockout ? LOCKOUT_DURATION_MS : 0,
+    failedAttempts: nextAttempts,
+    attemptsLeft: Math.max(0, MAX_PIN_ATTEMPTS - nextAttempts),
+  };
+}
+
+export function resetPinAttempts(): void {
+  try {
+    window.localStorage.removeItem(OWNER_LOCKOUT_KEY);
+  } catch {
+    // ignore errors
+  }
+}
+
+export function formatRemainingDuration(ms: number): string {
+  const totalSeconds = Math.max(0, Math.ceil(ms / 1000));
+  const hours = Math.floor(totalSeconds / 3600);
+  const minutes = Math.floor((totalSeconds % 3600) / 60);
+  const seconds = totalSeconds % 60;
+  if (hours > 0) {
+    return `${hours}h ${minutes}m ${seconds}s`;
+  }
+  if (minutes > 0) {
+    return `${minutes}m ${seconds}s`;
+  }
+  return `${seconds}s`;
+}
 
 export function isOwnerEmail(contact?: string | null): boolean {
   if (!contact) return false;
@@ -58,6 +216,9 @@ async function computePinHash(pin: string): Promise<{ sha256?: string; fallback:
 }
 
 export async function verifyOwnerPin(pin: string): Promise<boolean> {
+  if (getPinLockoutStatus().isLocked) {
+    return false;
+  }
   const trimmed = pin.trim();
   if (!trimmed) return false;
   const { sha256, fallback } = await computePinHash(trimmed);

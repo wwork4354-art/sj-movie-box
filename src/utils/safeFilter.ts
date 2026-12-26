@@ -71,12 +71,79 @@ export function isTextFamilySafe(text: string | undefined | null): boolean {
   return !BLOCKED_REGEX.test(normalized);
 }
 
+export const TRUSTED_MEDIA_DOMAINS: readonly string[] = [
+  'youtube.com',
+  'youtube-nocookie.com',
+  'youtu.be',
+  'dailymotion.com',
+  'archive.org',
+  'vimeo.com',
+  'jamendo.com',
+  'themoviedb.org',
+  'workers.dev',
+];
+
+const BUILTIN_SAFE_DEMO_URLS = new Set<string>([
+  'https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8',
+  'https://demo.unified-streaming.com/k8s/features/stable/video/tears-of-steel/tears-of-steel.ism/.m3u8',
+]);
+
+const XSS_PATTERN =
+  /<script[\s\S]*?>[\s\S]*?<\/script>|<\/?[a-z][^>]*>|javascript:|vbscript:|data\s*:\s*text\/html|\bon[a-z]+\s*=/i;
+
+export function sanitizePlainText(input: string): string {
+  return input
+    .replace(/[\u0000-\u001f\u007f]/g, '')
+    .replace(/<script[\s\S]*?>[\s\S]*?<\/script>/gi, '')
+    .replace(/<\/?[^>]+(>|$)/g, '')
+    .replace(/(javascript|vbscript|data)\s*:/gi, '')
+    .replace(/\bon[a-z]+\s*=/gi, '')
+    .trim();
+}
+
+export function isTrustedDomain(hostname: string): boolean {
+  const host = hostname.trim().toLowerCase().replace(/\.$/, '');
+  if (!host) return false;
+  return TRUSTED_MEDIA_DOMAINS.some(
+    (domain) => host === domain || host.endsWith(`.${domain}`)
+  );
+}
+
+export function isTrustedExternalUrl(rawUrl: string): boolean {
+  try {
+    const parsed = new URL(rawUrl.trim());
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return false;
+    if (BUILTIN_SAFE_DEMO_URLS.has(parsed.toString())) return true;
+    return isTrustedDomain(parsed.hostname);
+  } catch {
+    return false;
+  }
+}
+
+export function maskApiKey(key?: string | null): string {
+  const cleaned = key?.trim() ?? '';
+  if (!cleaned) return 'Not set';
+  if (cleaned.length <= 6) return '••••••';
+  return `••••••••${cleaned.slice(-4)}`;
+}
+
 export function sanitizeSearchQuery(query: string): {
   safe: boolean;
   cleaned: string;
   reason?: string;
 } {
-  const cleaned = query.trim();
+  const trimmed = query.trim();
+  if (!trimmed) {
+    return { safe: true, cleaned: '' };
+  }
+  if (XSS_PATTERN.test(trimmed)) {
+    return {
+      safe: false,
+      cleaned: '',
+      reason: 'Unsafe script or link characters were blocked by the Security Shield.',
+    };
+  }
+  const cleaned = sanitizePlainText(trimmed);
   if (!cleaned) {
     return { safe: true, cleaned: '' };
   }
@@ -155,7 +222,34 @@ export function validateStreamUrl(rawUrl: string): {
     };
   }
 
-  if (!isTextFamilySafe(decodeURIComponent(trimmed))) {
+  let decodedUrl = trimmed;
+  try {
+    decodedUrl = decodeURIComponent(trimmed);
+  } catch {
+    decodedUrl = trimmed;
+  }
+
+  if (XSS_PATTERN.test(decodedUrl)) {
+    return {
+      valid: false,
+      url: '',
+      isHls: false,
+      error: 'Unsafe URL content was blocked by the Anti-Hacker Security Shield.',
+    };
+  }
+
+  const normalizedUrl = parsed.toString();
+  if (!BUILTIN_SAFE_DEMO_URLS.has(normalizedUrl) && !isTrustedDomain(parsed.hostname)) {
+    return {
+      valid: false,
+      url: '',
+      isHls: false,
+      error:
+        'Untrusted domain blocked for your safety. Allowed sources: youtube.com, dailymotion.com, archive.org, vimeo.com, jamendo.com, themoviedb.org, and workers.dev.',
+    };
+  }
+
+  if (!isTextFamilySafe(decodedUrl)) {
     return {
       valid: false,
       url: '',

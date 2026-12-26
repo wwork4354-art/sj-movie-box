@@ -1,9 +1,11 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
+  AlertTriangle,
   Cloud,
   Download,
   FileJson,
   KeyRound,
+  Lock,
   RefreshCw,
   Search,
   Shield,
@@ -15,16 +17,23 @@ import {
 import type { LoginMethod, RegisteredUserRecord, SupabaseSyncConfig } from '../types';
 import {
   REGISTERED_USERS_KEY,
+  clearPinSecurityLog,
   clearRegisteredUsers,
   exportUsersToCsv,
   exportUsersToJson,
+  formatRemainingDuration,
+  getPinLockoutStatus,
+  getPinSecurityLog,
   getRegisteredUsers,
   getSupabaseSyncConfig,
   isTimestampToday,
   pullUsersFromSupabase,
   pushUsersToSupabase,
+  recordFailedPinAttempt,
+  resetPinAttempts,
   saveSupabaseSyncConfig,
   verifyOwnerPin,
+  type PinSecurityEvent,
 } from '../utils/ownerRegistry';
 
 interface OwnerPinModalProps {
@@ -36,18 +45,44 @@ export function OwnerPinModal({ onUnlocked, onClose }: OwnerPinModalProps) {
   const [pin, setPin] = useState('');
   const [checking, setChecking] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [lockStatus, setLockStatus] = useState(() => getPinLockoutStatus());
+
+  useEffect(() => {
+    if (!lockStatus.isLocked) return;
+    const timer = window.setInterval(() => {
+      setLockStatus(getPinLockoutStatus());
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [lockStatus.isLocked]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    const freshStatus = getPinLockoutStatus();
+    if (freshStatus.isLocked) {
+      setLockStatus(freshStatus);
+      setError(`Admin access locked for ${formatRemainingDuration(freshStatus.remainingMs)}.`);
+      return;
+    }
     setError(null);
     setChecking(true);
     const ok = await verifyOwnerPin(pin);
     setChecking(false);
     if (!ok) {
-      setError('Invalid verification PIN.');
+      const updated = recordFailedPinAttempt();
+      setLockStatus(updated);
       setPin('');
+      if (updated.isLocked) {
+        setError(
+          `Too many wrong PIN attempts. Admin access is locked for 24 hours (${formatRemainingDuration(updated.remainingMs)} remaining).`
+        );
+      } else {
+        setError(
+          `Invalid verification PIN. ${updated.attemptsLeft} attempt${updated.attemptsLeft === 1 ? '' : 's'} left before 24-hour lockout.`
+        );
+      }
       return;
     }
+    resetPinAttempts();
     onUnlocked();
   };
 
@@ -65,14 +100,28 @@ export function OwnerPinModal({ onUnlocked, onClose }: OwnerPinModalProps) {
       >
         <div className="flex items-start justify-between gap-3">
           <div className="flex items-center gap-2.5">
-            <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-amber-500/15 text-amber-300">
-              <KeyRound className="h-5 w-5" aria-hidden="true" />
+            <span
+              className={`flex h-10 w-10 items-center justify-center rounded-xl ${
+                lockStatus.isLocked
+                  ? 'bg-red-500/20 text-red-300'
+                  : 'bg-amber-500/15 text-amber-300'
+              }`}
+            >
+              {lockStatus.isLocked ? (
+                <Lock className="h-5 w-5" aria-hidden="true" />
+              ) : (
+                <KeyRound className="h-5 w-5" aria-hidden="true" />
+              )}
             </span>
             <div>
               <h2 id="owner-pin-title" className="text-base font-semibold text-white">
-                Owner Verification
+                {lockStatus.isLocked ? 'Admin Access Locked' : 'Owner Verification'}
               </h2>
-              <p className="text-xs text-zinc-400">Enter owner PIN to continue</p>
+              <p className="text-xs text-zinc-400">
+                {lockStatus.isLocked
+                  ? 'Anti-hack 24-hour brute-force lockout active'
+                  : 'Enter owner PIN to continue'}
+              </p>
             </div>
           </div>
           <button
@@ -85,36 +134,47 @@ export function OwnerPinModal({ onUnlocked, onClose }: OwnerPinModalProps) {
           </button>
         </div>
 
-        <form onSubmit={handleSubmit} className="mt-5 space-y-3.5" noValidate>
-          <input
-            type="password"
-            autoFocus
-            value={pin}
-            onChange={(e) => setPin(e.target.value)}
-            placeholder="Owner PIN"
-            aria-label="Owner PIN"
-            autoComplete="off"
-            className="min-h-[44px] w-full rounded-xl border border-white/15 bg-zinc-950 px-3.5 text-sm text-white placeholder-zinc-500 focus:border-amber-400/70 focus:outline-none"
-          />
-
-          {error ? (
-            <p
-              role="alert"
-              className="rounded-lg border border-red-500/35 bg-red-950/40 px-3 py-2 text-xs text-red-200"
-            >
-              {error}
+        {lockStatus.isLocked ? (
+          <div className="mt-5 space-y-3 rounded-xl border border-red-500/35 bg-red-950/35 p-4 text-center">
+            <p className="text-xs leading-relaxed text-red-200">
+              5 wrong PIN attempts were detected and logged. Try again after the security cooldown expires.
             </p>
-          ) : null}
+            <p className="font-mono text-lg font-bold text-red-300 tabular-nums">
+              {formatRemainingDuration(lockStatus.remainingMs)}
+            </p>
+          </div>
+        ) : (
+          <form onSubmit={handleSubmit} className="mt-5 space-y-3.5" noValidate>
+            <input
+              type="password"
+              autoFocus
+              value={pin}
+              onChange={(e) => setPin(e.target.value)}
+              placeholder="Owner PIN"
+              aria-label="Owner PIN"
+              autoComplete="off"
+              className="min-h-[44px] w-full rounded-xl border border-white/15 bg-zinc-950 px-3.5 text-sm text-white placeholder-zinc-500 focus:border-amber-400/70 focus:outline-none"
+            />
 
-          <button
-            type="submit"
-            disabled={checking || !pin.trim()}
-            className="inline-flex min-h-[44px] w-full cursor-pointer items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-amber-500 to-yellow-500 px-4 text-sm font-semibold text-zinc-950 transition-all hover:brightness-105 disabled:cursor-not-allowed disabled:opacity-50"
-          >
-            <Shield className="h-4 w-4" aria-hidden="true" />
-            <span>{checking ? 'Verifying...' : 'Unlock Dashboard'}</span>
-          </button>
-        </form>
+            {error ? (
+              <p
+                role="alert"
+                className="rounded-lg border border-red-500/35 bg-red-950/40 px-3 py-2 text-xs text-red-200"
+              >
+                {error}
+              </p>
+            ) : null}
+
+            <button
+              type="submit"
+              disabled={checking || !pin.trim()}
+              className="inline-flex min-h-[44px] w-full cursor-pointer items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-amber-500 to-yellow-500 px-4 text-sm font-semibold text-zinc-950 transition-all hover:brightness-105 disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              <Shield className="h-4 w-4" aria-hidden="true" />
+              <span>{checking ? 'Verifying...' : 'Unlock Dashboard'}</span>
+            </button>
+          </form>
+        )}
       </div>
     </div>
   );
@@ -137,6 +197,7 @@ export function OwnerAdminDashboardModal({
   onNotify,
 }: OwnerAdminDashboardModalProps) {
   const [users, setUsers] = useState<RegisteredUserRecord[]>(() => getRegisteredUsers());
+  const [securityLog, setSecurityLog] = useState<PinSecurityEvent[]>(() => getPinSecurityLog());
   const [search, setSearch] = useState('');
   const [methodFilter, setMethodFilter] = useState<'all' | LoginMethod>('all');
   const [confirmClear, setConfirmClear] = useState(false);
@@ -192,6 +253,7 @@ export function OwnerAdminDashboardModal({
 
   const handleRefresh = () => {
     setUsers(getRegisteredUsers());
+    setSecurityLog(getPinSecurityLog());
     onNotify?.('Owner user registry refreshed');
   };
 
@@ -592,6 +654,50 @@ export function OwnerAdminDashboardModal({
               </table>
             )}
           </div>
+
+          {/* Failed PIN Attempt / Anti-Hack Security Log */}
+          {securityLog.length > 0 ? (
+            <div className="space-y-3 rounded-xl border border-red-500/25 bg-red-950/15 p-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <AlertTriangle className="h-4 w-4 text-red-400" aria-hidden="true" />
+                  <h3 className="text-sm font-semibold text-red-200">
+                    Security Log — Failed PIN Attempts ({securityLog.length})
+                  </h3>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    clearPinSecurityLog();
+                    setSecurityLog([]);
+                    onNotify?.('Security log cleared');
+                  }}
+                  className="cursor-pointer rounded-lg border border-red-500/30 bg-red-950/40 px-2.5 py-1 text-[11px] font-medium text-red-200 hover:bg-red-900/50"
+                >
+                  Clear Log
+                </button>
+              </div>
+              <ul className="space-y-1.5 text-xs">
+                {securityLog.slice(0, 10).map((evt) => (
+                  <li
+                    key={evt.id}
+                    className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-white/5 bg-black/30 px-3 py-2"
+                  >
+                    <span
+                      className={
+                        evt.triggeredLockout ? 'font-semibold text-red-300' : 'text-zinc-300'
+                      }
+                    >
+                      {evt.note}
+                    </span>
+                    <span className="font-mono text-[11px] text-zinc-500 tabular-nums">
+                      {new Date(evt.timestamp).toLocaleString()}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ) : null}
         </div>
       </div>
     </div>

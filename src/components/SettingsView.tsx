@@ -29,6 +29,7 @@ import {
   hasEnvVimeoToken,
   verifyVimeoToken,
 } from '../utils/vimeo';
+import { maskApiKey } from '../utils/safeFilter';
 import {
   getEffectiveYoutubeApiKey,
   hasEnvYoutubeApiKey,
@@ -252,6 +253,11 @@ export function SettingsView({
                   ? 'Syncing TMDB catalog...'
                   : 'Built-in Curated SJ Movie Box Catalog'}
             </span>
+            {preferences.tmdbApiKey ? (
+              <span className="ml-2 font-mono text-[11px] text-zinc-500">
+                ({maskApiKey(preferences.tmdbApiKey)})
+              </span>
+            ) : null}
           </span>
           {preferences.tmdbApiKey ? (
             <button
@@ -335,10 +341,15 @@ export function SettingsView({
           <span className="font-medium text-zinc-200">
             {effectiveYtKey
               ? envHasYtKey && !preferences.youtubeApiKey
-                ? 'Active via VITE_YOUTUBE_API_KEY (videoDuration=long · safeSearch=strict)'
-                : 'Active via custom key (videoDuration=long · safeSearch=strict)'
-              : 'Backup safe embed active (add VITE_YOUTUBE_API_KEY to enable direct >20 min API results)'}
+                ? 'Active via VITE_YOUTUBE_API_KEY (safeSearch=strict)'
+                : 'Active via custom key (safeSearch=strict)'
+              : 'Backup safe embed active (add VITE_YOUTUBE_API_KEY to enable direct API results)'}
           </span>
+          {effectiveYtKey ? (
+            <span className="ml-2 font-mono text-[11px] text-zinc-500">
+              ({maskApiKey(effectiveYtKey)})
+            </span>
+          ) : null}
         </p>
 
         {ytTestResult ? (
@@ -415,6 +426,11 @@ export function SettingsView({
                 ? 'Active via built-in default token (filter_content_rating=safe)'
                 : 'Active via custom token (filter_content_rating=safe)'}
           </span>
+          {effectiveVimeoToken ? (
+            <span className="ml-2 font-mono text-[11px] text-zinc-500">
+              ({maskApiKey(effectiveVimeoToken)})
+            </span>
+          ) : null}
         </p>
 
         {vimeoTestResult ? (
@@ -458,7 +474,7 @@ export function SettingsView({
           <div className="flex flex-col gap-2.5 sm:flex-row">
             <input
               id="jamendo-id"
-              type="text"
+              type="password"
               autoComplete="off"
               value={jamendoIdDraft}
               onChange={(e) => setJamendoIdDraft(e.target.value)}
@@ -491,6 +507,11 @@ export function SettingsView({
                 ? 'Active via built-in default client_id (Full MP3 + download)'
                 : 'Active via custom client_id (Full MP3 + download)'}
           </span>
+          {effectiveJamendoId ? (
+            <span className="ml-2 font-mono text-[11px] text-zinc-500">
+              ({maskApiKey(effectiveJamendoId)})
+            </span>
+          ) : null}
         </p>
 
         {jamendoTestResult ? (

@@ -15,3 +15,16 @@ if ('serviceWorker' in navigator) {
     });
   });
 }
+
+// Console Self-XSS & Anti-Scam Shield
+if (typeof window !== 'undefined' && typeof console !== 'undefined') {
+  console.log(
+    '%cSTOP! SJ Movie Box Security Shield',
+    'color:#ef4444;font-size:22px;font-weight:bold;'
+  );
+  console.log(
+    '%cVerified Official App • 100% Free Access. Never paste unknown code here or share your password, OTP, or API keys with anyone.',
+    'color:#a1a1aa;font-size:13px;'
+  );
+}
+
