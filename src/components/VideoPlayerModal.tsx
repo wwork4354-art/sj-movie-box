@@ -871,20 +871,63 @@ export function VideoPlayerModal({
     is4KSelected,
   ]);
 
-  const handleYouTubeEmbedError = (failedId: string, reason: string) => {
+  const handleYouTubeEmbedError = (failedId: string, reason: string, errorCode = 0) => {
     failedYtIdsRef.current.add(failedId);
 
-    // If we have another untested embeddable YouTube match in full mode, automatically try it first
+    // 1) Automatically try the next exact-matching YouTube full movie result first
     if (playMode === 'full') {
       const nextMatch = ytLongMatches.find((v) => !failedYtIdsRef.current.has(v.videoId));
       if (nextMatch) {
         setSelectedYtLongId(nextMatch.videoId);
-        setYtFallbackNotice('Skipped an embed-restricted upload and switched to the next YouTube match.');
+        setYtEmbedError(null);
+        setYtFallbackNotice(
+          `Skipped unavailable YouTube stream${errorCode > 0 ? ` (error ${errorCode})` : ''} — switched to next matching YouTube result.`
+        );
         return;
       }
     }
 
+    // 2) Automatically switch to exact Dailymotion embed when YouTube fails with 100/101/150/5 or timeout
+    if (!isMusicSession && (errorCode === 100 || errorCode === 101 || errorCode === 150 || errorCode === 5 || errorCode === -1)) {
+      void triggerSmartFallbackToDailymotionOrArchive(reason);
+      return;
+    }
+
     setYtEmbedError({ videoId: failedId, reason });
+  };
+
+  const handleManualSwitchServer = async () => {
+    setYtEmbedError(null);
+    if (playMode === 'full') {
+      if (selectedYtLongId) failedYtIdsRef.current.add(selectedYtLongId);
+      const nextMatch = ytLongMatches.find((v) => !failedYtIdsRef.current.has(v.videoId));
+      if (nextMatch) {
+        setSelectedYtLongId(nextMatch.videoId);
+        setYtFallbackNotice('Switched to the next matching YouTube full movie server.');
+        return;
+      }
+      await handleSwitchToDailymotionOrArchive();
+      return;
+    }
+    if (playMode === 'trailer') {
+      await handleSwitchToDailymotionOrArchive();
+      return;
+    }
+    if (playMode === 'dailymotion') {
+      if (dmMatches.length > 1 && activeDmId) {
+        const idx = dmMatches.findIndex((d) => d.id === activeDmId);
+        const nextDm = dmMatches[(idx + 1) % dmMatches.length];
+        setActiveDmId(nextDm.id);
+        setActiveSubtitle(`${nextDm.durationLabel} · ${nextDm.ownerName} · Dailymotion`);
+        setYtFallbackNotice('Switched to the next Dailymotion server.');
+        return;
+      }
+      failedYtIdsRef.current.clear();
+      setPlayMode('full');
+      setYtFallbackNotice('Switched back to YouTube server.');
+      return;
+    }
+    setPlayMode('full');
   };
 
   // 1-click "Switch to Dailymotion / Official Trailer" recovery action (never auto-plays Archive.org)
@@ -1612,6 +1655,45 @@ export function VideoPlayerModal({
         </div>
       ) : null}
 
+      {/* One-click Video Not Showing? Switch Server bar directly above player */}
+      {!session.isCustomStream ? (
+        <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-white/10 bg-[#0d0d11] px-3 py-1.5 sm:px-5">
+          <div className="flex min-w-0 items-center gap-2 text-[11px] text-zinc-300">
+            <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-amber-400" aria-hidden="true" />
+            <span className="truncate font-medium">
+              Video Not Showing? Switch server for instant picture
+            </span>
+          </div>
+          <div className="flex shrink-0 items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => void handleManualSwitchServer()}
+              className="inline-flex min-h-[28px] cursor-pointer items-center gap-1.5 rounded-md border border-amber-400/40 bg-amber-500/15 px-2.5 text-[11px] font-semibold text-amber-200 transition-colors hover:bg-amber-500/25 hover:text-white"
+            >
+              <Tv className="h-3 w-3" aria-hidden="true" />
+              <span>Switch Server</span>
+            </button>
+            <a
+              href={
+                activeYtVideoId
+                  ? `https://www.youtube.com/watch?v=${encodeURIComponent(activeYtVideoId)}`
+                  : session.youtubeId
+                    ? `https://www.youtube.com/watch?v=${encodeURIComponent(session.youtubeId)}`
+                    : `https://www.youtube.com/results?search_query=${encodeURIComponent(
+                        requestedExactTitle || activeTitle
+                      )}`
+              }
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex min-h-[28px] items-center gap-1 rounded-md border border-white/15 bg-zinc-900 px-2.5 text-[11px] font-semibold text-zinc-100 transition-colors hover:bg-zinc-800 hover:text-white"
+            >
+              <span>Open in YouTube App</span>
+              <ExternalLink className="h-3 w-3" aria-hidden="true" />
+            </a>
+          </div>
+        </div>
+      ) : null}
+
       {/* Main Landscape Stage */}
       <div className="relative flex min-h-0 flex-1 overflow-hidden">
         <div className="relative flex flex-1 items-center justify-center bg-black">
@@ -1792,9 +1874,10 @@ export function VideoPlayerModal({
                   key={`${playMode}-${channelPreset}-${selectedQuality.tier}-${activeVimeoId ?? 'novimeo'}-${activeDmId ?? 'nodm'}-${selectedLang.ytCode}`}
                   src={iframeSrc}
                   title={activeTitle}
-                  allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; fullscreen; web-share"
+                  allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
+                  referrerPolicy="strict-origin-when-cross-origin"
                   allowFullScreen
-                  className="h-full w-full border-0"
+                  className="block h-full w-full min-h-[200px] border-0 bg-black"
                 />
               </div>
             </div>

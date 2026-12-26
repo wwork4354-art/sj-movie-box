@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useId, useMemo, useRef } from 'react';
 
 interface YouTubePlayerInstance {
   destroy?: () => void;
@@ -8,16 +8,17 @@ interface YouTubeErrorEvent {
   data: number;
 }
 
+interface YouTubeStateEvent {
+  data: number;
+}
+
 interface YouTubeGlobal {
   Player: new (
-    element: HTMLElement,
+    element: HTMLElement | string,
     options: {
-      videoId: string;
-      width?: string;
-      height?: string;
-      host?: string;
-      playerVars?: Record<string, string | number>;
       events?: {
+        onReady?: () => void;
+        onStateChange?: (event: YouTubeStateEvent) => void;
         onError?: (event: YouTubeErrorEvent) => void;
       };
     }
@@ -80,13 +81,15 @@ function describeYouTubeError(code: number): string {
   switch (code) {
     case 101:
     case 150:
-      return 'The video owner disabled external website embedding ("Video unavailable").';
+      return 'The video owner disabled external website embedding (error ' + code + ').';
     case 100:
-      return 'This YouTube video was removed or marked private.';
+      return 'This YouTube video was removed or marked private (error 100).';
     case 5:
-      return 'This YouTube video could not play in the HTML5 embed player.';
+      return 'This YouTube video could not decode in the HTML5 player (error 5).';
+    case -1:
+      return 'YouTube iframe did not finish loading in time.';
     default:
-      return 'YouTube returned a playback error for this video.';
+      return `YouTube returned playback error (${code}).`;
   }
 }
 
@@ -99,10 +102,11 @@ interface YouTubeEmbedStageProps {
 }
 
 /**
- * Mounts a YouTube video via the official IFrame Player API so embed-disabled errors
- * (codes 100, 101, 150, 5, 2) are detected in real time and can fall back automatically
- * to Dailymotion or Archive.org MP4.
- * Falls back cleanly to a plain youtube-nocookie iframe if the IFrame API script is blocked.
+ * Mounts a standard https://www.youtube.com/embed/{id} iframe directly with
+ * strict-origin-when-cross-origin referrer policy and full playback permissions so
+ * browsers never render a black screen while audio/timer runs.
+ * Attaches both the YouTube IFrame API listener and a postMessage + load watchdog
+ * to catch error codes 100, 101, 150 (and load timeouts) and switch servers automatically.
  */
 export function YouTubeEmbedStage({
   videoId,
@@ -111,101 +115,143 @@ export function YouTubeEmbedStage({
   vq,
   onEmbedError,
 }: YouTubeEmbedStageProps) {
-  const hostRef = useRef<HTMLDivElement>(null);
-  const plainIframeRef = useRef<HTMLIFrameElement>(null);
+  const reactId = useId();
+  const iframeId = useMemo(
+    () => `sj-yt-${reactId.replace(/[^a-zA-Z0-9_-]/g, '')}-${videoId}`,
+    [reactId, videoId]
+  );
+  const iframeRef = useRef<HTMLIFrameElement>(null);
   const playerRef = useRef<YouTubePlayerInstance | null>(null);
   const onErrorRef = useRef(onEmbedError);
+  const reportedErrorRef = useRef(false);
+  const loadedRef = useRef(false);
+  const watchdogRef = useRef<number | null>(null);
   onErrorRef.current = onEmbedError;
 
-  const [usePlainIframe, setUsePlainIframe] = useState(false);
+  const emitErrorOnce = (code: number) => {
+    if (reportedErrorRef.current) return;
+    reportedErrorRef.current = true;
+    if (watchdogRef.current) {
+      window.clearTimeout(watchdogRef.current);
+      watchdogRef.current = null;
+    }
+    onErrorRef.current(videoId, describeYouTubeError(code), code);
+  };
+
+  const embedSrc = useMemo(() => {
+    const params = new URLSearchParams({
+      autoplay: '1',
+      rel: '0',
+      modestbranding: '1',
+      playsinline: '1',
+      enablejsapi: '1',
+      hl: langCode || 'en',
+      cc_lang_pref: langCode || 'en',
+    });
+    if (vq) params.set('vq', vq);
+    if (typeof window !== 'undefined' && window.location.origin.startsWith('http')) {
+      params.set('origin', window.location.origin);
+    }
+    return `https://www.youtube.com/embed/${encodeURIComponent(videoId)}?${params.toString()}`;
+  }, [videoId, langCode, vq]);
 
   useEffect(() => {
     let cancelled = false;
-    setUsePlainIframe(false);
+    reportedErrorRef.current = false;
+    loadedRef.current = false;
 
-    const mountPlayer = async () => {
-      const loaded = await loadYouTubeIframeApi();
+    // 1) Playback load watchdog: if iframe never fires load/ready within 9s, auto-switch server
+    watchdogRef.current = window.setTimeout(() => {
+      if (!cancelled && !loadedRef.current) {
+        emitErrorOnce(-1);
+      }
+    }, 9000);
+
+    // 2) Belt-and-suspenders postMessage listener for YouTube onError payloads (codes 100/101/150/5)
+    const handleMessage = (event: MessageEvent) => {
       if (cancelled) return;
-      if (!loaded || !window.YT || !hostRef.current) {
-        setUsePlainIframe(true);
+      if (
+        typeof event.origin !== 'string' ||
+        !/^https:\/\/(www\.)?youtube(-nocookie)?\.com$/i.test(event.origin)
+      ) {
         return;
       }
-
-      // Clear any previous node inside hostRef before creating a fresh YT.Player
-      hostRef.current.innerHTML = '';
-      const target = document.createElement('div');
-      target.className = 'h-full w-full';
-      hostRef.current.appendChild(target);
-
-      const origin =
-        typeof window !== 'undefined' && window.location.origin.startsWith('http')
-          ? window.location.origin
-          : undefined;
-
-      const playerVars: Record<string, string | number> = {
-        autoplay: 1,
-        rel: 0,
-        modestbranding: 1,
-        playsinline: 1,
-        enablejsapi: 1,
-        hl: langCode,
-        cc_lang_pref: langCode,
-        vq,
-      };
-      if (origin) {
-        playerVars.origin = origin;
+      if (iframeRef.current?.contentWindow && event.source !== iframeRef.current.contentWindow) {
+        return;
       }
-
       try {
-        playerRef.current = new window.YT.Player(target, {
-          videoId,
-          width: '100%',
-          height: '100%',
-          host: 'https://www.youtube-nocookie.com',
-          playerVars,
+        const payload =
+          typeof event.data === 'string' ? (JSON.parse(event.data) as Record<string, unknown>) : event.data;
+        if (!payload || typeof payload !== 'object') return;
+        const evt = (payload as { event?: string; info?: unknown }).event;
+        const info = (payload as { event?: string; info?: unknown }).info;
+        if (evt === 'onReady' || evt === 'initialDelivery' || evt === 'infoDelivery') {
+          loadedRef.current = true;
+          if (watchdogRef.current) {
+            window.clearTimeout(watchdogRef.current);
+            watchdogRef.current = null;
+          }
+        }
+        if (evt === 'onError' && typeof info === 'number') {
+          emitErrorOnce(info);
+        }
+      } catch {
+        // ignore non-JSON messages from iframe
+      }
+    };
+    window.addEventListener('message', handleMessage);
+
+    // 3) Attach official YouTube IFrame API directly to the mounted standard youtube.com iframe
+    const attachApi = async () => {
+      const apiReady = await loadYouTubeIframeApi();
+      if (cancelled || !apiReady || !window.YT || !iframeRef.current) return;
+      try {
+        playerRef.current = new window.YT.Player(iframeRef.current, {
           events: {
+            onReady: () => {
+              if (cancelled) return;
+              loadedRef.current = true;
+              if (watchdogRef.current) {
+                window.clearTimeout(watchdogRef.current);
+                watchdogRef.current = null;
+              }
+            },
+            onStateChange: () => {
+              if (cancelled) return;
+              loadedRef.current = true;
+              if (watchdogRef.current) {
+                window.clearTimeout(watchdogRef.current);
+                watchdogRef.current = null;
+              }
+            },
             onError: (event) => {
               if (cancelled) return;
               const code = Number(event?.data ?? 0);
-              onErrorRef.current(videoId, describeYouTubeError(code), code);
+              emitErrorOnce(code);
             },
           },
         });
       } catch {
-        if (!cancelled) {
-          setUsePlainIframe(true);
-        }
+        // Direct iframe still plays cleanly even if YT.Player attachment throws
       }
     };
 
-    void mountPlayer();
+    void attachApi();
 
     return () => {
       cancelled = true;
+      window.removeEventListener('message', handleMessage);
+      if (watchdogRef.current) {
+        window.clearTimeout(watchdogRef.current);
+        watchdogRef.current = null;
+      }
       try {
         playerRef.current?.destroy?.();
       } catch {
         // ignore teardown errors
       }
       playerRef.current = null;
-      if (hostRef.current) {
-        const iframes = hostRef.current.querySelectorAll('iframe');
-        iframes.forEach((frame) => {
-          try {
-            frame.src = 'about:blank';
-          } catch {
-            // ignore blanking errors
-          }
-          frame.remove();
-        });
-        hostRef.current.innerHTML = '';
-      }
-    };
-  }, [videoId, langCode, vq]);
-
-  useEffect(() => {
-    const frame = plainIframeRef.current;
-    return () => {
+      const frame = iframeRef.current;
       if (frame) {
         try {
           frame.src = 'about:blank';
@@ -214,38 +260,34 @@ export function YouTubeEmbedStage({
         }
       }
     };
-  }, [usePlainIframe, videoId]);
-
-  if (usePlainIframe) {
-    const originParam =
-      typeof window !== 'undefined' && window.location.origin.startsWith('http')
-        ? `&origin=${encodeURIComponent(window.location.origin)}`
-        : '';
-    const src = `https://www.youtube-nocookie.com/embed/${encodeURIComponent(
-      videoId
-    )}?autoplay=1&rel=0&modestbranding=1&playsinline=1&enablejsapi=1&vq=${encodeURIComponent(
-      vq
-    )}&hl=${encodeURIComponent(langCode)}&cc_lang_pref=${encodeURIComponent(
-      langCode
-    )}${originParam}`;
-
-    return (
-      <iframe
-        ref={plainIframeRef}
-        src={src}
-        title={title}
-        allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; fullscreen; web-share"
-        allowFullScreen
-        className="h-full w-full border-0"
-      />
-    );
-  }
+  }, [videoId, embedSrc]);
 
   return (
-    <div
-      ref={hostRef}
-      aria-label={title}
-      className="h-full w-full [&_iframe]:h-full [&_iframe]:w-full [&_iframe]:border-0"
+    <iframe
+      ref={iframeRef}
+      id={iframeId}
+      src={embedSrc}
+      title={title}
+      allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
+      referrerPolicy="strict-origin-when-cross-origin"
+      allowFullScreen
+      onLoad={() => {
+        loadedRef.current = true;
+        if (watchdogRef.current) {
+          window.clearTimeout(watchdogRef.current);
+          watchdogRef.current = null;
+        }
+        // Enable YouTube postMessage event subscription on the standard iframe
+        try {
+          iframeRef.current?.contentWindow?.postMessage(
+            JSON.stringify({ event: 'listening', id: iframeId }),
+            'https://www.youtube.com'
+          );
+        } catch {
+          // ignore cross-origin postMessage restrictions
+        }
+      }}
+      className="block h-full w-full min-h-[200px] border-0 bg-black"
     />
   );
 }
