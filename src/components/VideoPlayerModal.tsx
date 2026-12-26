@@ -51,6 +51,7 @@ import {
 import {
   buildDailymotionEmbedUrl,
   buildDailymotionWatchUrl,
+  searchDailymotionFullMovies,
   searchDailymotionLongVideos,
 } from '../utils/dailymotion';
 import {
@@ -666,6 +667,15 @@ export function VideoPlayerModal({
         ? activeYoutubeId ?? null
         : null;
 
+  const activeYtLongMatch =
+    playMode === 'full' && !session.isCustomStream && !isMusicSession && selectedYtLongId
+      ? ytLongMatches.find((v) => v.videoId === selectedYtLongId) ?? null
+      : null;
+
+  const isSelectedYtEmbedDisabled = Boolean(
+    activeYtLongMatch && activeYtLongMatch.embeddable === false
+  );
+
   const iframeSrc =
     playMode === 'vimeo'
       ? activeVimeoId
@@ -750,20 +760,46 @@ export function VideoPlayerModal({
     return candidate;
   };
 
-  const triggerSmartFallbackToDailymotionOrArchive = async (reason: string) => {
-    const EXACT_MISSING_MSG =
-      'No exact full movie match found on YouTube — switching to Dailymotion / Official Trailer instead of an unrelated video.';
+  const isFullMovieTarget =
+    !isMusicSearch &&
+    !isMusicSession &&
+    session.mediaItem?.category !== 'pak_drama' &&
+    session.mediaItem?.category !== 'turkish_drama' &&
+    session.mediaItem?.category !== 'cartoon';
+
+  const triggerSmartFallbackToDailymotionOrArchive = async (
+    reason: string,
+    opts?: { keepRestrictedYtCardIfNoDm?: boolean }
+  ) => {
+    const FALLBACK_BANNER =
+      'Full movie restricted or not yet on YouTube — auto-playing matching Dailymotion stream inside SJ Movie Box.';
+    const TRAILER_BANNER =
+      'Full movie not yet officially released on YouTube — playing Dailymotion / Official Trailer.';
     setDmLoading(true);
     setDmNotice(null);
     setYtFallbackNotice(null);
 
-    // 1) Try Dailymotion (limit=5+) with strict exact-title matching & cartoon rejection
-    const dmRes = await searchDailymotionLongVideos(
-      buildDmQueryForTitle(),
-      undefined,
-      5,
-      { expectedTitle: requestedExactTitle }
-    );
+    // 1) Always search Dailymotion first for 60+ minute full movies (limit=10, duration >= 3600)
+    //    so users stay inside SJ Movie Box at all times.
+    let dmRes = await searchDailymotionFullMovies(requestedExactTitle);
+
+    // For TV dramas, cartoons, or if no 60+ min upload exists and we don't have a verified
+    // restricted YouTube full movie card to preserve, try 20+ min exact matches on Dailymotion.
+    if (
+      (dmRes.error || dmRes.videos.length === 0) &&
+      (!isFullMovieTarget || !opts?.keepRestrictedYtCardIfNoDm)
+    ) {
+      const secondaryDm = await searchDailymotionLongVideos(
+        buildDmQueryForTitle(),
+        undefined,
+        10,
+        { expectedTitle: requestedExactTitle, minDurationSeconds: 1200 }
+      );
+      if (!secondaryDm.error && secondaryDm.videos.length > 0) {
+        dmRes = secondaryDm;
+      }
+    }
+
     setDmLoading(false);
 
     if (!dmRes.error && dmRes.videos.length > 0) {
@@ -774,34 +810,41 @@ export function VideoPlayerModal({
       );
       setYtEmbedError(null);
       setPlayMode('dailymotion');
+      setYtFallbackNotice(FALLBACK_BANNER);
+      return;
+    }
+
+    // 2) If a genuine high-view YouTube full movie exists (embeddable === false) and Dailymotion
+    //    has no 60+ minute match, keep the real YouTube thumbnail & 1-click card visible.
+    if (opts?.keepRestrictedYtCardIfNoDm) {
+      setYtEmbedError(null);
       setYtFallbackNotice(
-        'Exact full movie not yet available on YouTube — switched to exact Dailymotion match.'
+        'No 60+ min copy found on Dailymotion yet — showing the real YouTube full movie below.'
       );
       return;
     }
 
-    // 2) Never fall back to Archive.org for TMDB movies, dramas, or songs!
-    // Play the real Official Trailer if available (never Big Buck Bunny demo cartoon).
+    // 3) Never fall back to Archive.org for TMDB movies, dramas, or songs!
+    //    Play the real Official Trailer inside SJ Movie Box if available.
     const trailerId = getValidOfficialTrailerId();
     if (trailerId) {
       setActiveYoutubeId(trailerId);
       setYtEmbedError(null);
       setPlayMode('trailer');
-      setYtFallbackNotice(
-        'No exact full movie stream found on YouTube or Dailymotion — playing Official Trailer instead.'
-      );
+      setYtFallbackNotice(TRAILER_BANNER);
       return;
     }
 
-    // 3) Never play an unrelated cartoon or wrong movie: show crisp recovery screen.
+    // 4) Never play an unrelated cartoon or wrong movie: show crisp recovery screen.
     setYtEmbedError({
       videoId: activeYtVideoId || 'unavailable',
-      reason: `${EXACT_MISSING_MSG} (${reason})`,
+      reason: `${TRAILER_BANNER} (${reason})`,
     });
   };
 
-  // Automatically query YouTube Data API v3 (videoEmbeddable=true, type=video, part=snippet, videoDuration=long, safeSearch=strict)
-  // If VITE_YOUTUBE_API_KEY is missing (or returns 0 embeddable matches), auto-fallback to keyless Dailymotion search.
+  // Automatically query YouTube Data API v3 first; if embedding is blocked, errors, or no 80+ min
+  // official movie exists on YouTube, automatically search Dailymotion (duration >= 3600s, limit=10)
+  // and auto-play the matching full movie directly INSIDE SJ Movie Box.
   useEffect(() => {
     if (playMode !== 'full' || session.isCustomStream || isMusicSession) {
       return;
@@ -854,28 +897,47 @@ export function VideoPlayerModal({
         if (controller.signal.aborted) return;
         const usable = res.videos.filter((v) => !failedYtIdsRef.current.has(v.videoId));
         setYtLongMatches(usable);
+
+        // Check the top 80+ minute (4800s) verified/100K+ full movie returned by YouTube ranking:
+        // - If it is embeddable (e.g. Pushpa 1 on Goldmines), auto-play it directly inside SJ Movie Box.
+        // - If it restricts third-party embedding (e.g. Pushpa 2's 20M-view YouTube upload), show its
+        //   real YouTube thumbnail, duration & view count with the red 1-click "Play Full Movie" button
+        //   instead of swapping to a fake low-view slideshow!
+        const topFullMovie = isFullMovieTarget
+          ? usable.find(
+              (v) =>
+                (v.durationSeconds ?? 0) >= 4800 ||
+                (v.isOfficialVerified && !v.durationSeconds)
+            )
+          : usable[0];
+
+        if (topFullMovie) {
+          setSelectedYtLongId(topFullMovie.videoId);
+          setYtEmbedError(null);
+          return;
+        }
+
+        // Only auto-fallback to Dailymotion (60+ min) when NO 80+ min verified/100K+ movie exists on YouTube.
+        if (!isMusicSearch && !autoFallbackTriggeredRef.current) {
+          autoFallbackTriggeredRef.current = true;
+          void triggerSmartFallbackToDailymotionOrArchive(
+            res.error || 'No 80+ minute official/100K+ movie found on YouTube.'
+          );
+          return;
+        }
+
         if (usable.length > 0) {
           setSelectedYtLongId(usable[0].videoId);
           setYtEmbedError(null);
         } else {
-          if (!autoFallbackTriggeredRef.current) {
-            autoFallbackTriggeredRef.current = true;
-            void triggerSmartFallbackToDailymotionOrArchive(
+          setYtEmbedError({
+            videoId: 'no-embeddable-match',
+            reason:
               res.error ||
-                (isMusicSearch
-                  ? 'No embeddable official music video was found on YouTube for this song.'
-                  : 'No embeddable full-length YouTube upload was found for this title.')
-            );
-          } else {
-            setYtEmbedError({
-              videoId: 'no-embeddable-match',
-              reason:
-                res.error ||
-                (isMusicSearch
-                  ? 'No embeddable YouTube song/audio matched this search.'
-                  : 'No embeddable full-length YouTube video matched this search.'),
-            });
-          }
+              (isMusicSearch
+                ? 'No embeddable YouTube song/audio matched this search.'
+                : 'No embeddable full-length YouTube video matched this search.'),
+          });
         }
       })
       .finally(() => {
@@ -891,6 +953,7 @@ export function VideoPlayerModal({
     session.isCustomStream,
     isMusicSession,
     isMusicSearch,
+    isFullMovieTarget,
     selectedQuality.tier,
     is4KSelected,
   ]);
@@ -898,9 +961,14 @@ export function VideoPlayerModal({
   const handleYouTubeEmbedError = (failedId: string, reason: string, errorCode = 0) => {
     failedYtIdsRef.current.add(failedId);
 
-    // 1) Automatically try the next exact-matching YouTube full movie result first
+    // 1) Automatically try the next EMBEDDABLE full-length matching YouTube result first
     if (playMode === 'full') {
-      const nextMatch = ytLongMatches.find((v) => !failedYtIdsRef.current.has(v.videoId));
+      const nextMatch = ytLongMatches.find(
+        (v) =>
+          !failedYtIdsRef.current.has(v.videoId) &&
+          v.embeddable !== false &&
+          (!isFullMovieTarget || (v.durationSeconds ?? 0) >= 4800 || !v.durationSeconds)
+      );
       if (nextMatch) {
         setSelectedYtLongId(nextMatch.videoId);
         setYtEmbedError(null);
@@ -911,8 +979,8 @@ export function VideoPlayerModal({
       }
     }
 
-    // 2) Automatically switch to exact Dailymotion embed when YouTube fails with 100/101/150/5 or timeout
-    if (!isMusicSession && (errorCode === 100 || errorCode === 101 || errorCode === 150 || errorCode === 5 || errorCode === -1)) {
+    // 2) Automatically search Dailymotion (60+ min full movies) and play right inside SJ Movie Box
+    if (!isMusicSession) {
       void triggerSmartFallbackToDailymotionOrArchive(reason);
       return;
     }
@@ -967,12 +1035,13 @@ export function VideoPlayerModal({
       return;
     }
 
-    const dmRes = await searchDailymotionLongVideos(
-      buildDmQueryForTitle(),
-      undefined,
-      5,
-      { expectedTitle: requestedExactTitle }
-    );
+    let dmRes = await searchDailymotionFullMovies(requestedExactTitle);
+    if (dmRes.error || dmRes.videos.length === 0) {
+      dmRes = await searchDailymotionLongVideos(buildDmQueryForTitle(), undefined, 10, {
+        expectedTitle: requestedExactTitle,
+        minDurationSeconds: 1200,
+      });
+    }
     setDmLoading(false);
     if (!dmRes.error && dmRes.videos.length > 0) {
       setDmMatches(dmRes.videos);
@@ -1065,10 +1134,16 @@ export function VideoPlayerModal({
     }
     setDmLoading(true);
     setDmNotice(null);
-    const dmQuery = buildDmQueryForTitle();
-    const res = await searchDailymotionLongVideos(dmQuery, undefined, 5, {
-      expectedTitle: requestedExactTitle,
-    });
+    let res = isFullMovieTarget
+      ? await searchDailymotionFullMovies(requestedExactTitle)
+      : { videos: [] as DailymotionVideo[], error: undefined as string | undefined };
+    if (res.error || res.videos.length === 0) {
+      const dmQuery = buildDmQueryForTitle();
+      res = await searchDailymotionLongVideos(dmQuery, undefined, 10, {
+        expectedTitle: requestedExactTitle,
+        minDurationSeconds: 1200,
+      });
+    }
     setDmLoading(false);
     if (res.error) {
       setDmNotice(res.error);
@@ -1570,17 +1645,21 @@ export function VideoPlayerModal({
                           setYtEmbedError(null);
                           setSelectedYtLongId(vid.videoId);
                         }}
-                        title={`${vid.isOfficialVerified ? 'Official Verified HD · ' : ''}${metaBits ? `${metaBits} · ` : ''}${vid.title} — ${vid.channelTitle}`}
+                        title={`${vid.isOfficialVerified ? 'Official Verified HD · ' : ''}${vid.embeddable === false ? 'Opens directly on YouTube · ' : ''}${metaBits ? `${metaBits} · ` : ''}${vid.title} — ${vid.channelTitle}`}
                         className={`inline-flex min-h-[28px] max-w-[330px] shrink-0 cursor-pointer items-center gap-1 truncate rounded-md border px-2.5 text-[11px] font-medium transition-colors ${
                           isPicked
                             ? 'border-[#e50914] bg-[#e50914]/20 text-white'
                             : vid.isOfficialVerified
                               ? 'border-emerald-500/40 bg-emerald-950/30 text-emerald-100 hover:bg-emerald-900/40'
-                              : 'border-white/10 bg-zinc-900 text-zinc-300 hover:bg-zinc-800'
+                              : vid.embeddable === false
+                                ? 'border-amber-500/35 bg-amber-950/25 text-amber-100 hover:bg-amber-900/35'
+                                : 'border-white/10 bg-zinc-900 text-zinc-300 hover:bg-zinc-800'
                         }`}
                       >
                         {vid.isOfficialVerified ? (
                           <BadgeCheck className="h-3.5 w-3.5 shrink-0 text-emerald-400" aria-hidden="true" />
+                        ) : vid.embeddable === false ? (
+                          <ExternalLink className="h-3 w-3 shrink-0 text-amber-400" aria-hidden="true" />
                         ) : null}
                         {vid.durationLabel ? (
                           <span className="shrink-0 rounded bg-black/50 px-1 py-0.5 font-mono text-[10px] text-emerald-300">
@@ -1600,11 +1679,11 @@ export function VideoPlayerModal({
             </div>
           ) : null}
 
-          {/* Dailymotion 20+ min match switcher */}
+          {/* Dailymotion full-length match switcher */}
           {playMode === 'dailymotion' && dmMatches.length > 1 ? (
             <div className="cinema-scroll mt-2 flex items-center gap-1.5 overflow-x-auto pb-0.5">
               <span className="mr-1 shrink-0 text-[11px] text-sky-400">
-                Dailymotion 20+ min:
+                {dmMatches[0]?.durationSeconds >= 3600 ? 'Dailymotion 60+ min:' : 'Dailymotion 20+ min:'}
               </span>
               {dmMatches.slice(0, 8).map((vid) => {
                 const isPicked = activeDmId === vid.id;
@@ -1881,8 +1960,8 @@ export function VideoPlayerModal({
               <Loader2 className="h-7 w-7 animate-spin text-[#e50914]" aria-hidden="true" />
               <p className="text-sm text-zinc-300">
                 {dmLoading
-                  ? 'YouTube unavailable — switching automatically to Dailymotion (20+ min)...'
-                  : 'Finding official HD embeddable uploads (videoDefinition=high)...'}
+                  ? 'Searching Dailymotion for a matching 60+ minute full movie to play inside SJ Movie Box...'
+                  : 'Finding official HD full-length uploads...'}
               </p>
             </div>
           ) : (playMode === 'full' || playMode === 'trailer') && ytEmbedError ? (
@@ -1938,6 +2017,91 @@ export function VideoPlayerModal({
                   <span>Open on YouTube</span>
                   <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
                 </a>
+              </div>
+            </div>
+          ) : isSelectedYtEmbedDisabled && activeYtLongMatch ? (
+            <div className={stageFrameClass}>
+              <div className="relative flex h-full w-full items-center justify-center overflow-hidden bg-black">
+                <img
+                  src={activeYtLongMatch.thumbnailUrl}
+                  alt={activeYtLongMatch.title}
+                  className="absolute inset-0 h-full w-full object-cover opacity-35 blur-[2px]"
+                />
+                <div className="absolute inset-0 bg-gradient-to-t from-black/95 via-black/75 to-black/65" />
+                <div className="relative z-10 mx-auto max-w-xl space-y-4 px-5 py-6 text-center">
+                  <div className="mx-auto flex flex-wrap items-center justify-center gap-2">
+                    {activeYtLongMatch.isOfficialVerified ? (
+                      <span className="inline-flex items-center gap-1 rounded border border-emerald-400/50 bg-emerald-500/20 px-2 py-0.5 text-[11px] font-bold text-emerald-200 uppercase">
+                        <BadgeCheck className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                        <span>Official Verified</span>
+                      </span>
+                    ) : null}
+                    {activeYtLongMatch.durationLabel ? (
+                      <span className="rounded border border-white/15 bg-black/70 px-2 py-0.5 font-mono text-[11px] font-semibold text-zinc-100">
+                        {activeYtLongMatch.durationLabel}
+                      </span>
+                    ) : null}
+                    {activeYtLongMatch.viewCountLabel ? (
+                      <span className="rounded border border-amber-400/40 bg-amber-500/20 px-2 py-0.5 font-mono text-[11px] font-semibold text-amber-200">
+                        {activeYtLongMatch.viewCountLabel}
+                      </span>
+                    ) : null}
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <h3 className="font-display line-clamp-2 text-lg font-bold text-white sm:text-2xl">
+                      {activeYtLongMatch.title}
+                    </h3>
+                    <p className="text-xs font-medium text-zinc-300">
+                      {activeYtLongMatch.channelTitle}
+                    </p>
+                    <p className="mx-auto max-w-md pt-1 text-xs leading-relaxed text-zinc-400 sm:text-sm">
+                      This genuine high-view upload restricts third-party iframe embeds on YouTube.
+                      Open it directly in 1 click or try Dailymotion inside this player.
+                    </p>
+                  </div>
+
+                  <div className="flex flex-wrap items-center justify-center gap-2.5 pt-2">
+                    <a
+                      href={`https://www.youtube.com/watch?v=${encodeURIComponent(activeYtLongMatch.videoId)}`}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex min-h-[46px] cursor-pointer items-center gap-2 rounded-xl bg-[#e50914] px-5 text-sm font-bold text-white shadow-lg shadow-[#e50914]/30 transition-colors hover:bg-[#c80711]"
+                    >
+                      <Play className="h-4 w-4 fill-current" aria-hidden="true" />
+                      <span>
+                        {isMusicSearch
+                          ? `Play Upload (${activeYtLongMatch.viewCountLabel || 'HD'})`
+                          : `Play Full Movie (${activeYtLongMatch.viewCountLabel || 'HD'})`}
+                      </span>
+                      <ExternalLink className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                    </a>
+                    <button
+                      type="button"
+                      onClick={() => void handleWatchOnDailymotion()}
+                      className="inline-flex min-h-[44px] cursor-pointer items-center gap-2 rounded-xl border border-white/15 bg-zinc-900/90 px-4 text-xs font-semibold text-zinc-100 transition-colors hover:bg-zinc-800"
+                    >
+                      <Tv className="h-4 w-4" aria-hidden="true" />
+                      <span>Try Dailymotion Inside Player</span>
+                    </button>
+                    {getValidOfficialTrailerId() ? (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const tid = getValidOfficialTrailerId();
+                          if (!tid) return;
+                          setActiveYoutubeId(tid);
+                          setYtEmbedError(null);
+                          setPlayMode('trailer');
+                        }}
+                        className="inline-flex min-h-[44px] cursor-pointer items-center gap-2 rounded-xl border border-white/15 bg-zinc-950/90 px-4 text-xs font-semibold text-zinc-200 transition-colors hover:bg-zinc-900 hover:text-white"
+                      >
+                        <Play className="h-3.5 w-3.5 fill-current" aria-hidden="true" />
+                        <span>Official Trailer</span>
+                      </button>
+                    ) : null}
+                  </div>
+                </div>
               </div>
             </div>
           ) : activeYtVideoId ? (
@@ -1997,7 +2161,7 @@ export function VideoPlayerModal({
           {ytFallbackNotice ? (
             <div className="absolute left-3 right-28 top-3 z-10 flex flex-wrap items-center gap-2 rounded-lg border border-amber-400/35 bg-zinc-950/90 px-3 py-2 text-xs text-amber-100 shadow-lg backdrop-blur-md">
               <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-amber-300" aria-hidden="true" />
-              <span className="flex-1 truncate">{ytFallbackNotice}</span>
+              <span className="flex-1 leading-snug">{ytFallbackNotice}</span>
               {getValidOfficialTrailerId() && playMode !== 'trailer' ? (
                 <button
                   type="button"

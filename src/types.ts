@@ -92,6 +92,7 @@ export interface YouTubeLongVideo {
   viewCountLabel?: string;
   isOfficialVerified?: boolean;
   officialStudio?: string;
+  embeddable?: boolean;
 }
 
 export interface ArchiveItem {

@@ -116,7 +116,7 @@ const ANTI_FAKE_QUERY_EXCLUSIONS =
   '-cam -hdcam -print -fanmade -spoof -trailer -teaser -review -explained -status -shorts';
 
 const LOW_QUALITY_OR_FAKE_REGEX =
-  /\b(cam\s*rip|hdcam|hdts|ts\s*print|pre\s*dvd|dvdscr|hall\s*print|theatre\s*print|theater\s*print|fan\s*made|fanmade|spoof|trailer|teaser|review|explained|whatsapp\s*status|full\s*movie\s*fact|#shorts|reaction)\b/i;
+  /\b(cam\s*rip|hdcam|hdts|ts\s*print|pre\s*dvd|dvdscr|hall\s*print|theatre\s*print|theater\s*print|fan\s*made|fanmade|spoof|trailer|teaser|review|explained|whatsapp\s*status|full\s*movie\s*fact|#shorts|reaction|slide\s*show|photo\s*gallery|movie\s*story\s*in\s*hindi|story\s*explained|audio\s*commentary|voiceover\s*review)\b/i;
 
 export const OFFICIAL_VERIFIED_STUDIOS: { name: string; pattern: RegExp }[] = [
   { name: 'Goldmines', pattern: /\bgoldmines\b/i },
@@ -167,7 +167,7 @@ async function fetchVideoDetailsBatch(
 
   try {
     const params = new URLSearchParams({
-      part: 'contentDetails,statistics,status',
+      part: 'snippet,contentDetails,statistics,status',
       id: uniqueIds.join(','),
       key: apiKey,
     });
@@ -203,16 +203,16 @@ function getDurationRankTier(durationSeconds: number, isMusic: boolean): number 
 }
 
 /**
- * Searches YouTube Data API v3 (maxResults=25, WITHOUT forcing videoDuration=long)
- * and fetches exact `contentDetails.duration`, `statistics.viewCount`, and `status.embeddable`
- * in one batched `videos` request.
+ * Dual YouTube Discovery:
+ * Queries YouTube Data API v3 (`maxResults=25`, WITHOUT `videoEmbeddable=true` or `videoDuration=long`)
+ * and fetches `snippet,contentDetails,statistics,status` in one batched `videos` request so real
+ * high-view uploads are discovered even when third-party embedding is restricted.
  *
- * Ranking:
- * 1. Spelling-tolerant title verification (e.g. "Pushpa" matches "Puspa", "2" matches "II")
- *    while blocking unrelated movies and cartoons.
- * 2. Movies & Dramas: Strongly prioritizes 80+ min (1.5–4 hour) full-length uploads FIRST,
- *    sorted by highest `viewCount`!
- * 3. Songs & Music: Prioritizes 2–10 min official music videos/audios FIRST, sorted by highest `viewCount`!
+ * Quality & Fake-Upload Guards:
+ * 1. Spelling-tolerant title verification (e.g. "Pushpa" matches "Puspa", "2" matches "II").
+ * 2. Blocks fake 60+ min slideshow/commentary uploads (< 100,000 views unless verified official studio).
+ * 3. Movies & Dramas: Ranks 80+ min full-length uploads FIRST by highest `viewCount`.
+ * 4. Songs & Music: Ranks 2–10 min official uploads FIRST by highest `viewCount`.
  */
 export async function searchYouTubeLongVideos(
   query: string,
@@ -250,19 +250,17 @@ export async function searchYouTubeLongVideos(
   // Clean unquoted query lets YouTube return real top results even with spelling tweaks ("Puspa 2" <-> "Pushpa 2")
   const effectiveQuery = `${targetTitle || baseQuery}${contextSuffix}${qualitySuffix} ${ANTI_FAKE_QUERY_EXCLUSIONS}`.trim();
 
-  const cacheKey = `yt:v5:${hashKeyPart(cleanedKey)}:${maxResults}:${videoCategoryId ?? 'all'}:${prefer4K ? '4k' : 'hd'}:${isMusic ? 'music' : 'movie'}:${strictExactTitle ? 'strict' : 'loose'}:${targetTitle.toLowerCase()}`;
+  const cacheKey = `yt:v8:${hashKeyPart(cleanedKey)}:${maxResults}:${videoCategoryId ?? 'all'}:${prefer4K ? '4k' : 'hd'}:${isMusic ? 'music' : 'movie'}:${strictExactTitle ? 'strict' : 'loose'}:${targetTitle.toLowerCase()}`;
   const cached = getCached<YouTubeLongVideo[]>(cacheKey);
   if (cached && cached.length > 0) {
     return { videos: cached };
   }
 
   try {
-    // 1) Fetch Top 25 embeddable safe results WITHOUT forcing videoDuration=long
+    // 1) Dual Discovery: fetch Top 25 safe results WITHOUT forcing videoEmbeddable=true or videoDuration=long
     const params = new URLSearchParams({
       part: 'snippet',
       type: 'video',
-      videoEmbeddable: 'true',
-      videoSyndicated: 'true',
       safeSearch: 'strict',
       maxResults: '25',
       q: effectiveQuery,
@@ -343,20 +341,29 @@ export async function searchYouTubeLongVideos(
     const enriched: ScoredYouTubeVideo[] = [];
     for (const v of candidates) {
       const detail = detailsMap?.get(v.videoId);
+      let isEmbeddable = true;
       if (detailsMap) {
         if (!detail) continue;
-        const embeddable = detail.status?.embeddable === true;
         const isPublic = detail.status?.privacyStatus === 'public';
         const processed =
           detail.status?.uploadStatus === undefined ||
           detail.status?.uploadStatus === 'processed';
-        if (!embeddable || !isPublic || !processed) {
+        if (!isPublic || !processed) {
           continue;
         }
+        // Keep high-view uploads even when third-party embedding is restricted so the player
+        // can show the real YouTube thumbnail & 1-click watch button instead of a fake slideshow.
+        isEmbeddable = detail.status?.embeddable !== false;
       }
 
       const durationSeconds = parseIsoDurationSeconds(detail?.contentDetails?.duration);
       const viewCount = Number(detail?.statistics?.viewCount ?? 0) || 0;
+
+      // Block fake 60+ min slideshow/commentary uploads under 100,000 views unless verified official studio
+      if (!isMusic && durationSeconds >= 3600 && !v.isOfficialVerified && viewCount < 100_000) {
+        continue;
+      }
+
       const definitionLabel = detectYouTubeDefinitionLabel(
         v.title,
         detail?.contentDetails?.definition
@@ -364,6 +371,7 @@ export async function searchYouTubeLongVideos(
 
       enriched.push({
         ...v,
+        embeddable: isEmbeddable,
         definitionLabel,
         durationSeconds: durationSeconds > 0 ? durationSeconds : undefined,
         durationLabel: durationSeconds > 0 ? formatYouTubeDuration(durationSeconds) : undefined,
@@ -375,8 +383,9 @@ export async function searchYouTubeLongVideos(
     // 3) Smart Ranking:
     //    - Movies & Dramas: 80+ min (1.5–4h) full-length uploads FIRST, ahead of 20-30 min clips!
     //    - Songs & Music: 2–10 min official music uploads FIRST!
-    //    - Within the same duration tier, sort by highest viewCount FIRST (real top YouTube results),
-    //      then exact phrase match, then official verified studio, then resolution (4K > 1080p > HD).
+    //    - Within the same duration tier, prioritize VERIFIED OFFICIAL STUDIOS (Goldmines,
+    //      Shemaroo, YRF, T-Series, Sony, Hum TV, ARY Digital, etc.) FIRST once main title words match,
+    //      then highest viewCount, then exact phrase/title score, then embeddability, then resolution.
     const defRank = (v: YouTubeLongVideo) => {
       if (v.definitionLabel === '4K UHD') return 3;
       if (v.definitionLabel === '1080p FHD') return 2;
@@ -389,6 +398,10 @@ export async function searchYouTubeLongVideos(
       const bTier = getDurationRankTier(b.durationSeconds ?? 0, isMusic);
       if (bTier !== aTier) return bTier - aTier;
 
+      const aOfficial = a.isOfficialVerified ? 1 : 0;
+      const bOfficial = b.isOfficialVerified ? 1 : 0;
+      if (bOfficial !== aOfficial) return bOfficial - aOfficial;
+
       const aViews = a.viewCount ?? 0;
       const bViews = b.viewCount ?? 0;
       if (bViews !== aViews) return bViews - aViews;
@@ -396,9 +409,9 @@ export async function searchYouTubeLongVideos(
       if (b._exactPhrase !== a._exactPhrase) return b._exactPhrase ? 1 : -1;
       if (b._titleScore !== a._titleScore) return b._titleScore - a._titleScore;
 
-      const aOfficial = a.isOfficialVerified ? 1 : 0;
-      const bOfficial = b.isOfficialVerified ? 1 : 0;
-      if (bOfficial !== aOfficial) return bOfficial - aOfficial;
+      const aEmbed = a.embeddable !== false ? 1 : 0;
+      const bEmbed = b.embeddable !== false ? 1 : 0;
+      if (bEmbed !== aEmbed) return bEmbed - aEmbed;
 
       return defRank(b) - defRank(a);
     });
@@ -437,6 +450,6 @@ export async function verifyYouTubeApiKey(
   }
   return {
     ok: true,
-    message: `Connected to YouTube Data API v3 (Top-25 duration & viewCount ranking, fuzzy title match & safeSearch=strict active). Found ${result.videos.length} verified matches.`,
+    message: `Connected to YouTube Data API v3 (Dual Discovery, 100K+ fake-upload filter, fuzzy title match & safeSearch=strict active). Found ${result.videos.length} verified matches.`,
   };
 }

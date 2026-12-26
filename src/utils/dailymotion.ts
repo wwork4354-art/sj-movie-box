@@ -29,6 +29,7 @@ interface DailymotionApiItem {
   id?: string;
   title?: string;
   thumbnail_720_url?: string;
+  thumbnail_480_url?: string;
   duration?: number;
   explicit?: boolean;
   'owner.screenname'?: string;
@@ -60,14 +61,15 @@ export function buildDailymotionWatchUrl(videoId: string): string {
 }
 
 /**
- * Searches the keyless Dailymotion public API for full-length (>20 min) family-safe videos.
- * Enforces longer_than=20 (minutes in Dailymotion v1 API), family_filter=true, and client-side safe checks.
+ * Searches the keyless Dailymotion public API for full-length family-safe videos.
+ * Supports `minDurationSeconds` (e.g., 3600 for 60+ minute full movies, 1200 default for episodes),
+ * enforces `family_filter=true`, and prioritizes 60+ min full movies first.
  */
 export async function searchDailymotionLongVideos(
   query: string,
   signal?: AbortSignal,
   limit = 15,
-  options?: { expectedTitle?: string }
+  options?: { expectedTitle?: string; minDurationSeconds?: number }
 ): Promise<{ videos: DailymotionVideo[]; error?: string }> {
   const cleaned = query.trim();
   if (!cleaned) {
@@ -80,10 +82,16 @@ export async function searchDailymotionLongVideos(
     };
   }
 
+  const minDurationSeconds = Math.max(0, options?.minDurationSeconds ?? 1200);
+  const longerThanMinutes =
+    minDurationSeconds >= 3600
+      ? '59'
+      : String(Math.max(20, Math.floor(minDurationSeconds / 60)));
+
   const expectedTitle = options?.expectedTitle
     ? cleanRequestedTitle(options.expectedTitle)
     : '';
-  const cacheKey = `dm:v2:${limit}:${expectedTitle.toLowerCase() || 'preset'}:${cleaned.toLowerCase()}`;
+  const cacheKey = `dm:v3:${limit}:${minDurationSeconds}:${expectedTitle.toLowerCase() || 'preset'}:${cleaned.toLowerCase()}`;
   const cached = getCached<DailymotionVideo[]>(cacheKey);
   if (cached && cached.length > 0) {
     return { videos: cached };
@@ -91,8 +99,8 @@ export async function searchDailymotionLongVideos(
 
   const params = new URLSearchParams({
     search: cleaned,
-    fields: 'id,title,thumbnail_720_url,duration,explicit,owner.screenname',
-    longer_than: '20',
+    fields: 'id,title,duration,thumbnail_480_url,thumbnail_720_url,explicit,owner.screenname',
+    longer_than: longerThanMinutes,
     family_filter: 'true',
     limit: String(limit),
   });
@@ -128,7 +136,7 @@ export async function searchDailymotionLongVideos(
         !/^[a-zA-Z0-9]+$/.test(id) ||
         !title ||
         item.explicit === true ||
-        durationSeconds < 1200 ||
+        durationSeconds < minDurationSeconds ||
         !isTextFamilySafe(title) ||
         !isTextFamilySafe(owner)
       ) {
@@ -149,7 +157,7 @@ export async function searchDailymotionLongVideos(
           video: {
             id,
             title,
-            thumbnailUrl: item.thumbnail_720_url || '',
+            thumbnailUrl: item.thumbnail_720_url || item.thumbnail_480_url || '',
             durationSeconds,
             durationLabel: formatDurationSeconds(durationSeconds),
             ownerName: owner,
@@ -161,7 +169,13 @@ export async function searchDailymotionLongVideos(
     }
 
     const videos = Array.from(scored.values())
-      .sort((a, b) => b.score - a.score)
+      .sort((a, b) => {
+        const aFull = a.video.durationSeconds >= 3600 ? 1 : 0;
+        const bFull = b.video.durationSeconds >= 3600 ? 1 : 0;
+        if (bFull !== aFull) return bFull - aFull;
+        if (b.score !== a.score) return b.score - a.score;
+        return b.video.durationSeconds - a.video.durationSeconds;
+      })
       .map((entry) => entry.video);
     if (videos.length > 0) {
       setCached(cacheKey, videos, DM_CACHE_TTL);
@@ -176,4 +190,23 @@ export async function searchDailymotionLongVideos(
       error: 'Could not reach Dailymotion public API right now.',
     };
   }
+}
+
+/**
+ * Searches Dailymotion specifically for full-length movies (duration >= 3600s / 60+ minutes)
+ * using `limit=10` and `thumbnail_480_url` so users stay inside SJ Movie Box when YouTube
+ * restricts third-party embedding or has no 80+ minute official movie upload.
+ */
+export async function searchDailymotionFullMovies(
+  title: string,
+  signal?: AbortSignal
+): Promise<{ videos: DailymotionVideo[]; error?: string }> {
+  const cleanedTitle = cleanRequestedTitle(title);
+  if (!cleanedTitle) {
+    return { videos: [] };
+  }
+  return searchDailymotionLongVideos(`${cleanedTitle} full movie`, signal, 10, {
+    expectedTitle: cleanedTitle,
+    minDurationSeconds: 3600,
+  });
 }

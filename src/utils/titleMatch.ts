@@ -197,7 +197,25 @@ export function cleanRequestedTitle(rawQuery: string): string {
     /\b(full\s+movie\s+or\s+full\s+episode\s+official|full\s+movie\s+hindi\s+dubbed\s+official\s+goldmines|full\s+movie\s+official\s+goldmines\s+or\s+shemaroo|full\s+movie\s+official|full\s+episode\s+official|goldmines\s+full\s+movie|shemaroo\s+full\s+movie|hum\s+tv\s+full\s+episode|ary\s+digital\s+full\s+episode|t-?series\s+full\s+video|official\s+full\s+episode\s+cartoon|4k\s+ultra\s+hd|4k\s+uhd|full\s+movie|full\s+episode|urdu\s+dubbed|hindi\s+dubbed|official)\b/gi,
     ' '
   );
-  return cleaned.replace(/[|"]/g, ' ').replace(/\s+/g, ' ').trim();
+  // Strip "Part 1", "Part 01", "Chapter 1", "Vol 1", "Part I" and the literal label word "Part" / "Chapter"
+  // while preserving sequel digits (2, 3, etc.) so "Pushpa 2" never collapses into "Pushpa 1".
+  cleaned = cleaned.replace(/\b(part|chapter|vol(?:ume)?)\s*[-:]?\s*(0?1|i)\b/gi, ' ');
+  cleaned = cleaned.replace(/\b(part|chapter|vol(?:ume)?)\s*[-:]?\s*(\d+|ii|iii|iv|v)\b/gi, ' $2 ');
+  // Strip title punctuation (colons, dashes, pipes, slashes, quotes) to keep main title words clean
+  cleaned = cleaned.replace(/[:\-–—_|/\\()"'[\],.]+/g, ' ');
+  return cleaned.replace(/\s+/g, ' ').trim();
+}
+
+function extractMainTitleBeforeSubtitle(rawQuery: string): string | null {
+  const trimmed = rawQuery.trim();
+  const hasSubtitleDelimiter = /[:–—]|\s+-\s+|\b(part|chapter|vol(?:ume)?)\s*[-:]?\s*(0?[1-9]|i{1,3}|iv|v)\b/i.test(
+    trimmed
+  );
+  if (!hasSubtitleDelimiter) return null;
+  const beforeDelim = trimmed.split(/[:–—]|\s+-\s+/)[0]?.trim() ?? '';
+  const cleanedMain = cleanRequestedTitle(beforeDelim);
+  if (!cleanedMain) return null;
+  return cleanedMain;
 }
 
 export interface ParsedCoreTitle {
@@ -309,25 +327,51 @@ export function scoreTitleMatch(
     }
   }
 
-  // 3. Enforce minimum word coverage
+  // 3. Enforce minimum word coverage; if the requested TMDB title has a colon/dash subtitle
+  //    (e.g. "Pushpa: The Rise - Part 1" or "Pushpa 2: The Rule"), also accept YouTube uploads
+  //    that match the full main title + exact sequel alignment (e.g. Goldmines' "Pushpa Full Movie"
+  //    or "Puspa 2 full movie"), while still rejecting different movies or mismatched sequels.
   const requiredMatches =
     req.coreWords.length <= 2
       ? req.coreWords.length
       : Math.ceil(req.coreWords.length * 0.75);
 
+  let matchedViaMainTitleOnly = false;
   if (matchedCount < requiredMatches) {
-    return { matched: false, score: 0, exactPhrase: false, coverage };
+    const mainTitleRaw = extractMainTitleBeforeSubtitle(requestedTitle);
+    if (!mainTitleRaw) {
+      return { matched: false, score: 0, exactPhrase: false, coverage };
+    }
+    const mainParsed = parseCoreTitle(mainTitleRaw);
+    const mainNonNumWords = mainParsed.coreWords.filter((w) => !DIGIT_WORDS.has(w));
+    // Require a clear main title word (not empty) and ALL main title words present
+    if (mainNonNumWords.length === 0) {
+      return { matched: false, score: 0, exactPhrase: false, coverage };
+    }
+    const allMainWordsMatch = mainNonNumWords.every((w) =>
+      tokenMatchesFuzzy(w, candTokens, candTokenSet)
+    );
+    // Non-sequel Part 1 titles must NOT accidentally match Part 2 / sequel uploads
+    const hasConflictingSequel =
+      req.sequelNumbers.length === 0 && candSequels.size > 0;
+    if (!allMainWordsMatch || hasConflictingSequel) {
+      return { matched: false, score: 0, exactPhrase: false, coverage };
+    }
+    matchedViaMainTitleOnly = true;
   }
 
   // 4. Score exact phrase match, coverage, sequel alignment, and extra sequel penalty
   const exactPhrase =
+    !matchedViaMainTitleOnly &&
     req.phrase.length >= 2 &&
     (` ${candNorm} `.includes(` ${req.phrase} `) ||
       candNorm.includes(req.normalizedFull));
 
   const candNormalizedTokens = candTokens.join(' ');
   const exactNormalizedPhrase =
-    req.phrase.length >= 2 && ` ${candNormalizedTokens} `.includes(` ${req.phrase} `);
+    !matchedViaMainTitleOnly &&
+    req.phrase.length >= 2 &&
+    ` ${candNormalizedTokens} `.includes(` ${req.phrase} `);
 
   // Penalize unwanted sequel numbers when user searched base movie without a sequel number
   let extraSequelPenalty = 0;
