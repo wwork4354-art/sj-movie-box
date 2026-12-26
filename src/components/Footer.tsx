@@ -19,9 +19,14 @@ export function Footer({ onSelectTab, onOpenCustomStream }: FooterProps) {
 
         <div className="flex flex-col gap-6 sm:flex-row sm:items-end sm:justify-between">
           <div className="space-y-2">
-            <p className="font-display text-lg font-bold tracking-tight text-white">
-              <span className="text-[#e50914]">SJ</span> Movie Box
-            </p>
+            <div className="flex items-center gap-2">
+              <p className="font-display text-lg font-bold tracking-tight text-white">
+                <span className="text-[#e50914]">SJ</span> Movie Box
+              </p>
+              <span className="inline-flex items-center rounded border border-emerald-400/35 bg-emerald-500/15 px-1.5 py-0.5 font-mono text-[10px] font-semibold tracking-wide text-emerald-300">
+                Live v2
+              </span>
+            </div>
             <p className="text-sm text-zinc-400">
               Created &amp; Developed by <span className="font-medium text-zinc-200">Salman Jatt</span>
             </p>
