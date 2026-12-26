@@ -92,6 +92,11 @@ export default function App() {
       tmdbApiKey: stored.tmdbApiKey?.trim() || DEFAULT_TMDB_API_KEY,
       vimeoToken: stored.vimeoToken?.trim() || DEFAULT_VIMEO_TOKEN,
       jamendoClientId: stored.jamendoClientId?.trim() || DEFAULT_JAMENDO_CLIENT_ID,
+      sjDownloaderUrl:
+        stored.sjDownloaderUrl?.trim() &&
+        !/^https?:\/\/(www\.)?workers\.dev\/?$/i.test(stored.sjDownloaderUrl.trim())
+          ? stored.sjDownloaderUrl.trim()
+          : '',
       defaultQuality: normalizeQualityOption(stored.defaultQuality),
     };
   });

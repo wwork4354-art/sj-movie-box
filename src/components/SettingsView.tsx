@@ -107,7 +107,7 @@ export function SettingsView({
     if (!cleaned.startsWith('https://') || !isTrustedExternalUrl(cleaned)) {
       setDownloaderResult({
         ok: false,
-        message: 'Please enter a valid https:// workers.dev URL (e.g. https://your-app.your-name.workers.dev).',
+        message: 'Please enter a valid https:// workers.dev URL (e.g. https://ai-downloader.wwork4354.workers.dev).',
       });
       return;
     }
@@ -672,7 +672,7 @@ export function SettingsView({
               autoComplete="off"
               value={downloaderUrlDraft}
               onChange={(e) => setDownloaderUrlDraft(e.target.value)}
-              placeholder="https://sj-downloader.your-account.workers.dev"
+              placeholder="https://ai-downloader.wwork4354.workers.dev"
               className="min-h-[44px] flex-1 rounded-lg border border-white/10 bg-zinc-950 px-3.5 font-mono text-sm text-white placeholder-zinc-500 focus:border-[#e50914] focus:outline-none"
             />
             <button

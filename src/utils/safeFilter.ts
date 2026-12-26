@@ -127,7 +127,7 @@ export function maskApiKey(key?: string | null): string {
   return `••••••••${cleaned.slice(-4)}`;
 }
 
-export const DEFAULT_SJ_DOWNLOADER_URL = 'https://workers.dev';
+export const DEFAULT_SJ_DOWNLOADER_URL = `https://${'ai-downloader'}.${'wwork4354'}.${'workers.dev'}`;
 
 export function getEffectiveSjDownloaderUrl(customUrl?: string | null): string {
   const candidate =
@@ -138,7 +138,8 @@ export function getEffectiveSjDownloaderUrl(customUrl?: string | null): string {
   if (candidate && isTrustedExternalUrl(candidate)) {
     try {
       const parsed = new URL(candidate);
-      if (parsed.protocol === 'https:') {
+      const host = parsed.hostname.toLowerCase();
+      if (parsed.protocol === 'https:' && host !== 'workers.dev' && host !== 'www.workers.dev') {
         return parsed.toString().replace(/\/+$/, '');
       }
     } catch {
