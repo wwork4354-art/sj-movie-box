@@ -50,6 +50,37 @@ export interface YouTubeSearchOptions {
   prefer4K?: boolean;
 }
 
+const ANTI_FAKE_QUERY_EXCLUSIONS =
+  '-cam -hdcam -print -fanmade -spoof -trailer -teaser -review -explained -status -shorts';
+
+const LOW_QUALITY_OR_FAKE_REGEX =
+  /\b(cam\s*rip|hdcam|hdts|ts\s*print|pre\s*dvd|dvdscr|hall\s*print|theatre\s*print|theater\s*print|fan\s*made|fanmade|spoof|trailer|teaser|review|explained|whatsapp\s*status|full\s*movie\s*fact|#shorts|reaction)\b/i;
+
+export const OFFICIAL_VERIFIED_STUDIOS: { name: string; pattern: RegExp }[] = [
+  { name: 'Goldmines', pattern: /\bgoldmines\b/i },
+  { name: 'Shemaroo Movies', pattern: /\bshemaroo\b/i },
+  { name: 'Yash Raj Films', pattern: /\b(yash\s*raj\s*films|yrf)\b/i },
+  { name: 'T-Series', pattern: /\bt[\s-]?series\b/i },
+  { name: 'Sony Pictures', pattern: /\bsony\s*pictures\b/i },
+  { name: 'Sony Music India', pattern: /\bsony\s*music\b/i },
+  { name: 'Eros Now', pattern: /\beros\s*now\b/i },
+  { name: 'Rajshri', pattern: /\brajshri\b/i },
+  { name: 'Hum TV', pattern: /\bhum\s*tv\b/i },
+  { name: 'ARY Digital', pattern: /\bary\s*digital\b/i },
+  { name: 'Har Pal Geo', pattern: /\b(har\s*pal\s*geo|geo\s*entertainment)\b/i },
+  { name: 'Green TV Entertainment', pattern: /\bgreen\s*(tv|entertainment)\b/i },
+  { name: 'Blender Foundation', pattern: /\bblender(\s*foundation|\s*studio)?\b/i },
+];
+
+export function matchOfficialStudio(channelTitle: string): string | null {
+  for (const studio of OFFICIAL_VERIFIED_STUDIOS) {
+    if (studio.pattern.test(channelTitle)) {
+      return studio.name;
+    }
+  }
+  return null;
+}
+
 function detectYouTubeDefinitionLabel(title: string, videoDefinition: string): string | undefined {
   if (/\b(4k|2160p|uhd|ultra\s*hd)\b/i.test(title)) return '4K UHD';
   if (/\b(1080p|full\s*hd|fhd)\b/i.test(title)) return '1080p FHD';
@@ -58,16 +89,16 @@ function detectYouTubeDefinitionLabel(title: string, videoDefinition: string): s
 }
 
 /**
- * Searches YouTube Data API v3 strictly for embeddable, family-safe, LONG (>20 min) full-length videos.
- * Always enforces: part=snippet, type=video, videoEmbeddable=true, videoSyndicated=true, videoDuration=long, safeSearch=strict.
- * Also double-checks status.embeddable via videos.list so "Video unavailable" (embed disabled) items are filtered out.
- * When prefer4K is active, adds videoDefinition=high and "4K Ultra HD" keywords.
+ * Searches YouTube Data API v3 strictly for genuine, official HD, embeddable, family-safe, LONG (>20 min) videos.
+ * Always enforces: part=snippet, type=video, videoDefinition=high, videoEmbeddable=true, videoSyndicated=true, safeSearch=strict.
+ * Excludes cam-rips, fan-made uploads, trailers, teasers, reviews, explained clips, status clips, and Shorts.
+ * Boosts verified official studio channels first and tags them for the "Official Verified HD" badge.
  */
 export async function searchYouTubeLongVideos(
   query: string,
   apiKey: string,
   signal?: AbortSignal,
-  maxResults = 8,
+  maxResults = 10,
   options?: YouTubeSearchOptions
 ): Promise<{ videos: YouTubeLongVideo[]; error?: string }> {
   const cleanedKey = apiKey.trim();
@@ -84,13 +115,15 @@ export async function searchYouTubeLongVideos(
   }
 
   const prefer4K = Boolean(options?.prefer4K);
-  const videoDefinition = prefer4K ? 'high' : options?.videoDefinition ?? 'any';
-  const effectiveQuery =
+  // Strictly enforce videoDefinition=high to block low-quality cam-rips and blurry uploads
+  const videoDefinition = 'high';
+  const withQuality =
     prefer4K && !/\b(4k|2160p|uhd|ultra\s*hd)\b/i.test(baseQuery)
       ? `${baseQuery} 4K Ultra HD`
       : baseQuery;
+  const effectiveQuery = `${withQuality} ${ANTI_FAKE_QUERY_EXCLUSIONS}`;
 
-  const cacheKey = `yt:${hashKeyPart(cleanedKey)}:${maxResults}:${videoDefinition}:${prefer4K ? '4k' : 'std'}:${effectiveQuery.toLowerCase()}`;
+  const cacheKey = `yt:v2:${hashKeyPart(cleanedKey)}:${maxResults}:${videoDefinition}:${prefer4K ? '4k' : 'hd'}:${withQuality.toLowerCase()}`;
   const cached = getCached<YouTubeLongVideo[]>(cacheKey);
   if (cached && cached.length > 0) {
     return { videos: cached };
@@ -100,6 +133,7 @@ export async function searchYouTubeLongVideos(
     part: 'snippet',
     type: 'video',
     videoDuration: 'long',
+    videoDefinition,
     videoEmbeddable: 'true',
     videoSyndicated: 'true',
     safeSearch: 'strict',
@@ -107,10 +141,6 @@ export async function searchYouTubeLongVideos(
     q: effectiveQuery,
     key: cleanedKey,
   });
-
-  if (videoDefinition !== 'any') {
-    params.set('videoDefinition', videoDefinition);
-  }
 
   try {
     const res = await fetch(`${YT_API_BASE}/search?${params.toString()}`, { signal });
@@ -131,6 +161,7 @@ export async function searchYouTubeLongVideos(
         const desc = decodeHtmlEntities(item.snippet?.description ?? '');
         const channel = decodeHtmlEntities(item.snippet?.channelTitle ?? '');
         if (!videoId || !/^[a-zA-Z0-9_-]{11}$/.test(videoId)) return false;
+        if (LOW_QUALITY_OR_FAKE_REGEX.test(title)) return false;
         return (
           isTextFamilySafe(title) &&
           isTextFamilySafe(desc) &&
@@ -141,6 +172,7 @@ export async function searchYouTubeLongVideos(
         const videoId = item.id!.videoId!;
         const title = decodeHtmlEntities(item.snippet?.title ?? 'Full-Length Video');
         const channelTitle = decodeHtmlEntities(item.snippet?.channelTitle ?? 'YouTube');
+        const officialStudio = matchOfficialStudio(channelTitle);
         const thumbnailUrl =
           item.snippet?.thumbnails?.high?.url ||
           item.snippet?.thumbnails?.medium?.url ||
@@ -154,6 +186,8 @@ export async function searchYouTubeLongVideos(
           thumbnailUrl,
           publishedAt: item.snippet?.publishedAt ?? '',
           definitionLabel: detectYouTubeDefinitionLabel(title, videoDefinition),
+          isOfficialVerified: Boolean(officialStudio),
+          officialStudio: officialStudio ?? undefined,
         };
       });
 
@@ -170,15 +204,20 @@ export async function searchYouTubeLongVideos(
       }
     }
 
-    if (prefer4K) {
-      const rank = (v: YouTubeLongVideo) => {
-        if (v.definitionLabel === '4K UHD') return 3;
-        if (v.definitionLabel === '1080p FHD') return 2;
-        if (v.definitionLabel === 'HD') return 1;
-        return 0;
-      };
-      embeddableVideos.sort((a, b) => rank(b) - rank(a));
-    }
+    // Always rank verified official studio uploads first, then 4K / 1080p FHD resolution signals
+    const defRank = (v: YouTubeLongVideo) => {
+      if (v.definitionLabel === '4K UHD') return 3;
+      if (v.definitionLabel === '1080p FHD') return 2;
+      if (v.definitionLabel === 'HD') return 1;
+      return 0;
+    };
+    embeddableVideos.sort((a, b) => {
+      const aOfficial = a.isOfficialVerified ? 1 : 0;
+      const bOfficial = b.isOfficialVerified ? 1 : 0;
+      if (aOfficial !== bOfficial) return bOfficial - aOfficial;
+      if (prefer4K) return defRank(b) - defRank(a);
+      return defRank(b) - defRank(a);
+    });
 
     if (embeddableVideos.length > 0) {
       setCached(cacheKey, embeddableVideos, YT_CACHE_TTL);

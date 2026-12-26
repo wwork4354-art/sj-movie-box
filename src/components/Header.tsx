@@ -3,6 +3,7 @@ import {
   Film,
   Link2,
   Loader2,
+  LogOut,
   Mic,
   MicOff,
   Music2,
@@ -12,12 +13,13 @@ import {
   X,
 } from 'lucide-react';
 import { CATEGORY_LABELS, CURATED_MUSIC } from '../constants';
-import type { AppTab, ArchiveItem, MediaItem, MusicTrack } from '../types';
+import type { AppTab, ArchiveItem, AuthUser, MediaItem, MusicTrack } from '../types';
 import { CURATED_ARCHIVE_ITEMS, resolveArchiveMp4Url } from '../utils/archive';
 import { sanitizeSearchQuery } from '../utils/safeFilter';
 import { searchTmdbSafe } from '../utils/tmdb';
 import { PosterArtwork } from './PosterArtwork';
 import { PWAInstallButton } from './PWAInstallButton';
+import { SJLogoMark } from './SJLogo';
 
 interface SpeechRecognitionResultLike {
   [index: number]: { transcript: string };
@@ -44,6 +46,7 @@ interface HeaderProps {
   activeTab: AppTab;
   catalog: MediaItem[];
   tmdbApiKey: string;
+  user: AuthUser;
   searchInputRef?: React.RefObject<HTMLInputElement | null>;
   onSelectTab: (tab: AppTab) => void;
   onOpenCustomStream: () => void;
@@ -52,6 +55,9 @@ interface HeaderProps {
   onPlayTrack: (track: MusicTrack) => void;
   onPlayArchive: (item: ArchiveItem, mp4Url: string) => void;
   onPlayYouTubeSearch: (query: string) => void;
+  onOpenProfile: () => void;
+  onSecretOwnerTrigger: () => void;
+  onLogout: () => void;
 }
 
 const NAV_ITEMS: { id: AppTab; label: string }[] = [
@@ -66,6 +72,7 @@ export function Header({
   activeTab,
   catalog,
   tmdbApiKey,
+  user,
   searchInputRef,
   onSelectTab,
   onOpenCustomStream,
@@ -74,6 +81,9 @@ export function Header({
   onPlayTrack,
   onPlayArchive,
   onPlayYouTubeSearch,
+  onOpenProfile,
+  onSecretOwnerTrigger,
+  onLogout,
 }: HeaderProps) {
   const [query, setQuery] = useState('');
   const [isOpen, setIsOpen] = useState(false);
@@ -87,6 +97,26 @@ export function Header({
   const recognitionRef = useRef<SpeechRecognitionLike | null>(null);
   const desktopInputRef = useRef<HTMLInputElement | null>(null);
   const mobileInputRef = useRef<HTMLInputElement | null>(null);
+  const logoTapCountRef = useRef(0);
+  const logoLastTapRef = useRef(0);
+
+  const handleLogoClick = () => {
+    const now = Date.now();
+    if (now - logoLastTapRef.current > 1200) {
+      logoTapCountRef.current = 1;
+    } else {
+      logoTapCountRef.current += 1;
+    }
+    logoLastTapRef.current = now;
+
+    if (logoTapCountRef.current >= 5) {
+      logoTapCountRef.current = 0;
+      logoLastTapRef.current = 0;
+      onSecretOwnerTrigger();
+      return;
+    }
+    onSelectTab('home');
+  };
 
   const setVariantInputRef = (variant: 'desktop' | 'mobile') => (node: HTMLInputElement | null) => {
     if (variant === 'desktop') {
@@ -607,10 +637,17 @@ export function Header({
           <div className="flex min-w-0 flex-1 items-center gap-4 lg:gap-6">
             <button
               type="button"
-              onClick={() => onSelectTab('home')}
-              className="font-display shrink-0 cursor-pointer whitespace-nowrap text-left text-base font-bold tracking-tight text-white transition-opacity hover:opacity-90 sm:text-lg"
+              onClick={handleLogoClick}
+              className="group flex shrink-0 cursor-pointer items-center gap-2 whitespace-nowrap text-left transition-opacity hover:opacity-95"
+              aria-label="SJ Movie Box Home"
             >
-              <span className="text-[#e50914]">SJ</span> Movie Box
+              <SJLogoMark className="h-8 w-8 transition-transform duration-200 group-hover:scale-105 sm:h-9 sm:w-9" />
+              <span className="font-display text-sm font-bold tracking-tight text-white sm:text-base lg:text-lg">
+                <span className="text-[#e50914]">SJ</span>{' '}
+                <span className="bg-gradient-to-r from-amber-200 via-yellow-400 to-amber-300 bg-clip-text text-transparent">
+                  Movie Box
+                </span>
+              </span>
             </button>
 
             {/* Always-visible live Search Bar on desktop right next to SJ Movie Box */}
@@ -647,16 +684,52 @@ export function Header({
             })}
           </nav>
 
-          {/* Primary actions: Install App (PWA) + Play Link */}
-          <div className="flex shrink-0 items-center gap-2">
+          {/* Primary actions: Install App (PWA) + Play Link + Profile Badge + Logout */}
+          <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
             <PWAInstallButton />
             <button
               type="button"
               onClick={onOpenCustomStream}
-              className="inline-flex min-h-[38px] shrink-0 cursor-pointer items-center gap-2 whitespace-nowrap rounded-lg bg-[#e50914] px-3.5 py-2 text-xs font-semibold text-white transition-colors hover:bg-[#c80711] sm:px-4 sm:text-sm"
+              className="inline-flex min-h-[36px] shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-lg bg-[#e50914] px-2.5 py-2 text-xs font-semibold text-white transition-colors hover:bg-[#c80711] sm:min-h-[38px] sm:gap-2 sm:px-3.5 sm:text-sm"
             >
               <Link2 className="h-4 w-4 shrink-0" aria-hidden="true" />
-              <span>Play Link</span>
+              <span className="hidden sm:inline">Play Link</span>
+            </button>
+
+            {/* Clickable User profile badge (visible on mobile & desktop) */}
+            <button
+              type="button"
+              onClick={onOpenProfile}
+              aria-label="Open user profile"
+              title={user.isGuest ? 'Guest / Demo Mode' : user.name}
+              className="inline-flex min-h-[36px] shrink-0 cursor-pointer items-center gap-2 rounded-lg border border-amber-400/25 bg-zinc-900/90 px-1.5 transition-colors hover:border-amber-400/55 hover:bg-zinc-800/90 sm:min-h-[38px] sm:px-2.5"
+            >
+              {user.avatarUrl ? (
+                <img
+                  src={user.avatarUrl}
+                  alt=""
+                  className="h-6 w-6 shrink-0 rounded-full object-cover"
+                />
+              ) : (
+                <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-[#e50914] to-amber-500 text-[11px] font-bold text-white">
+                  {user.name.trim().charAt(0).toUpperCase() || 'S'}
+                </span>
+              )}
+              <span className="hidden max-w-[96px] truncate text-xs font-medium text-zinc-100 sm:inline">
+                {user.isGuest ? 'Guest' : user.name.split(' ')[0]}
+              </span>
+            </button>
+
+            {/* Logout button */}
+            <button
+              type="button"
+              onClick={onLogout}
+              title="Log out"
+              aria-label="Log out"
+              className="inline-flex min-h-[36px] min-w-[36px] shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-lg border border-white/10 bg-zinc-900/90 px-2 text-xs font-medium text-zinc-300 transition-colors hover:border-red-500/40 hover:bg-red-950/40 hover:text-red-200 sm:min-h-[38px] sm:px-2.5"
+            >
+              <LogOut className="h-4 w-4 shrink-0" aria-hidden="true" />
+              <span className="hidden xl:inline">Logout</span>
             </button>
           </div>
         </div>

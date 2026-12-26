@@ -492,7 +492,7 @@ export const ULTRA_HD_MOVIES: MediaItem[] = [
   },
 ];
 
-export type QualityTier = 'auto' | '4k' | '1080p' | '720p' | '480p';
+export type QualityTier = 'auto' | '4k' | '1080p' | '720p' | '480p' | '360p';
 
 export const QUALITY_OPTIONS: {
   id: QualityOption;
@@ -546,14 +546,62 @@ export const QUALITY_OPTIONS: {
   },
   {
     id: '480p Data Saver',
-    label: '480p Data Saver',
-    shortLabel: '480p Saver',
-    badge: '480P DATA SAVER',
+    label: '480p',
+    shortLabel: '480p',
+    badge: '480P SD',
     bitrate: '2.2 Mbps',
     res: '854×480',
     tier: '480p',
     ytVq: 'large',
   },
+  {
+    id: '360p',
+    label: '360p',
+    shortLabel: '360p',
+    badge: '360P SAVER',
+    bitrate: '1.0 Mbps',
+    res: '640×360',
+    tier: '360p',
+    ytVq: 'medium',
+  },
+];
+
+export const AUDIO_QUALITY_OPTIONS: {
+  id: 'original' | 'voice_boost' | 'high_bitrate';
+  label: string;
+  shortLabel: string;
+  detail: string;
+}[] = [
+  {
+    id: 'original',
+    label: 'Original Studio Stereo',
+    shortLabel: 'Studio Stereo',
+    detail: 'Balanced studio mix',
+  },
+  {
+    id: 'voice_boost',
+    label: 'Clear Voice Boost (EQ)',
+    shortLabel: 'Voice Boost EQ',
+    detail: 'Enhances dialogue clarity',
+  },
+  {
+    id: 'high_bitrate',
+    label: 'High Bitrate Audio',
+    shortLabel: 'High Bitrate',
+    detail: 'Fuller bass & crisp treble',
+  },
+];
+
+export const ASPECT_RATIO_OPTIONS: {
+  id: '16:9' | '21:9' | '4:3' | 'fit' | 'zoom';
+  label: string;
+  shortLabel: string;
+}[] = [
+  { id: '16:9', label: '16:9 Widescreen', shortLabel: '16:9' },
+  { id: '21:9', label: '21:9 IMAX Cinema', shortLabel: '21:9 IMAX' },
+  { id: '4:3', label: '4:3 Classic', shortLabel: '4:3' },
+  { id: 'fit', label: 'Fit Screen', shortLabel: 'Fit' },
+  { id: 'zoom', label: 'Zoom Full', shortLabel: 'Zoom Full' },
 ];
 
 export function normalizeQualityOption(raw?: string | null): QualityOption {
@@ -563,6 +611,7 @@ export function normalizeQualityOption(raw?: string | null): QualityOption {
     case '1080p Full HD':
     case '720p HD':
     case '480p Data Saver':
+    case '360p':
       return raw;
     case '4K IMAX':
       return '4K Ultra HD (2160p)';

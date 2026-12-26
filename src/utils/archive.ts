@@ -126,7 +126,7 @@ interface ArchiveFileEntry {
   height?: string | number;
 }
 
-export type ArchiveQualityTier = 'auto' | '4k' | '1080p' | '720p' | '480p';
+export type ArchiveQualityTier = 'auto' | '4k' | '1080p' | '720p' | '480p' | '360p';
 
 function filePixels(file: ArchiveFileEntry): number {
   const w = Number(file.width || 0);
@@ -136,18 +136,29 @@ function filePixels(file: ArchiveFileEntry): number {
   if (/1080/i.test(file.name)) return 1920 * 1080;
   if (/720/i.test(file.name)) return 1280 * 720;
   if (/480|512kb/i.test(file.name)) return 854 * 480;
+  if (/360/i.test(file.name)) return 640 * 360;
   return 0;
+}
+
+function formatQualityScore(file: ArchiveFileEntry): number {
+  const fmt = (file.format ?? '').toLowerCase();
+  let score = 0;
+  if (fmt.includes('h.264') || fmt.includes('mpeg4')) score += 3;
+  if (file.source === 'original') score += 2;
+  if (/\.mp4$/i.test(file.name)) score += 1;
+  return score;
 }
 
 /**
  * Resolves a real, direct playable & downloadable MP4 URL from Internet Archive metadata JSON,
- * selecting the stream that best matches the requested quality tier.
+ * filtering strictly to verified MPEG4 / h.264 files and choosing the highest-bitrate stream
+ * for Auto/4K/1080p (or smaller derivatives for 480p/360p data saver).
  */
 export async function resolveArchiveMp4Url(
   identifier: string,
   qualityTier: ArchiveQualityTier = 'auto'
 ): Promise<string | null> {
-  const cacheKey = `arc:mp4:${identifier}:${qualityTier}`;
+  const cacheKey = `arc:mp4:v2:${identifier}:${qualityTier}`;
   const cached = getCached<string>(cacheKey);
   if (cached) return cached;
 
@@ -157,13 +168,14 @@ export async function resolveArchiveMp4Url(
     const data = (await res.json()) as { files?: ArchiveFileEntry[] };
     const files = Array.isArray(data.files) ? data.files : [];
 
-    // Filter strictly to safe .mp4 video files
+    // Filter strictly to safe full-length .mp4 (MPEG4 / h.264) video files
     const mp4Files = files.filter(
       (f) =>
         f.name &&
         f.name.toLowerCase().endsWith('.mp4') &&
         !f.name.toLowerCase().includes('trailer') &&
         !f.name.toLowerCase().includes('sample') &&
+        !f.name.toLowerCase().includes('preview') &&
         isTextFamilySafe(f.name)
     );
 
@@ -171,15 +183,14 @@ export async function resolveArchiveMp4Url(
 
     let chosen: ArchiveFileEntry;
 
-    if (qualityTier === '480p') {
-      // Pick the smallest playable MP4 (>= 5 MB when available) to save data
+    if (qualityTier === '360p' || qualityTier === '480p') {
+      // Pick the smallest playable MP4 (>= 5 MB when available) for data saver playback
       const sortedSmall = [...mp4Files].sort(
         (a, b) => Number(a.size || 0) - Number(b.size || 0)
       );
       chosen =
         sortedSmall.find((f) => Number(f.size || 0) >= 5 * 1024 * 1024) ?? sortedSmall[0];
     } else if (qualityTier === '720p') {
-      // Prefer files closest to 720p height or median size
       const with720 = mp4Files.filter(
         (f) =>
           (Number(f.height || 0) >= 600 && Number(f.height || 0) <= 800) ||
@@ -195,18 +206,13 @@ export async function resolveArchiveMp4Url(
         chosen = sortedAsc[Math.floor((sortedAsc.length - 1) / 2)];
       }
     } else {
-      // '4k', 'auto', and '1080p': prioritize highest resolution, MPEG4/original, and largest file size
+      // '4k', 'auto', and '1080p': select highest-resolution & highest-bitrate h.264/MPEG4 original stream
       const sortedHigh = [...mp4Files].sort((a, b) => {
         const aPx = filePixels(a);
         const bPx = filePixels(b);
-        if (qualityTier === '4k' && aPx !== bPx) return bPx - aPx;
-        const aScore =
-          (a.format?.toLowerCase().includes('mpeg4') ? 2 : 0) +
-          (a.source === 'original' ? 1 : 0);
-        const bScore =
-          (b.format?.toLowerCase().includes('mpeg4') ? 2 : 0) +
-          (b.source === 'original' ? 1 : 0);
         if (aPx !== bPx) return bPx - aPx;
+        const aScore = formatQualityScore(a);
+        const bScore = formatQualityScore(b);
         if (aScore !== bScore) return bScore - aScore;
         return Number(b.size || 0) - Number(a.size || 0);
       });

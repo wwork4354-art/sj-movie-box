@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import Hls from 'hls.js';
 import {
   AlertTriangle,
+  BadgeCheck,
   Bookmark,
   Check,
   Download,
@@ -14,12 +15,16 @@ import {
   Maximize,
   Minimize,
   Play,
+  Ratio,
   Settings2,
   Tv,
   Upload,
+  Volume2,
   X,
 } from 'lucide-react';
 import {
+  ASPECT_RATIO_OPTIONS,
+  AUDIO_QUALITY_OPTIONS,
   LANGUAGES_13,
   QUALITY_OPTIONS,
   SAMPLE_STREAMS,
@@ -27,6 +32,8 @@ import {
 } from '../constants';
 import type {
   ArchiveItem,
+  AspectRatioMode,
+  AudioQualityMode,
   DailymotionVideo,
   M3UChannel,
   PlayerSession,
@@ -147,6 +154,19 @@ export function VideoPlayerModal({
   const [vimeoLoading, setVimeoLoading] = useState(false);
   const [vimeoNotice, setVimeoNotice] = useState<string | null>(null);
 
+  // Audio Quality / EQ & Aspect Ratio controls
+  const [audioMode, setAudioMode] = useState<AudioQualityMode>('original');
+  const [aspectMode, setAspectMode] = useState<AspectRatioMode>('16:9');
+  const audioCtxRef = useRef<AudioContext | null>(null);
+  const audioSourceRef = useRef<MediaElementAudioSourceNode | null>(null);
+  const audioNodesRef = useRef<{
+    hp?: BiquadFilterNode;
+    lowShelf?: BiquadFilterNode;
+    voicePeak?: BiquadFilterNode;
+    highShelf?: BiquadFilterNode;
+    compressor?: DynamicsCompressorNode;
+  }>({});
+
   const selectedLang = LANGUAGES_13.find((l) => l.code === languageCode) ?? LANGUAGES_13[0];
   const selectedQuality = getQualityMeta(quality);
   const is4KSelected = selectedQuality.tier === '4k';
@@ -157,9 +177,59 @@ export function VideoPlayerModal({
         ? 'border-[#e50914]/50 bg-[#e50914]/20 text-red-100'
         : selectedQuality.tier === '720p'
           ? 'border-sky-400/40 bg-sky-500/15 text-sky-200'
-          : selectedQuality.tier === '480p'
+          : selectedQuality.tier === '480p' || selectedQuality.tier === '360p'
             ? 'border-emerald-400/40 bg-emerald-500/15 text-emerald-200'
             : 'border-white/20 bg-white/10 text-zinc-100';
+
+  const activeYtMatch = ytLongMatches.find((v) => v.videoId === selectedYtLongId) ?? null;
+  const isCuratedOfficial = Boolean(
+    session.mediaItem?.playExactYoutube &&
+      /\b(goldmines|shemaroo|rajshri|hum tv|ary digital|blender|official)\b/i.test(
+        session.mediaItem.genre
+      )
+  );
+  const isOfficialVerifiedActive =
+    (playMode === 'full' && Boolean(activeYtMatch?.isOfficialVerified)) ||
+    (playMode === 'trailer' && isCuratedOfficial);
+  const officialStudioName =
+    playMode === 'full'
+      ? activeYtMatch?.officialStudio
+      : isCuratedOfficial
+        ? session.mediaItem?.genre
+        : undefined;
+
+  const isCorsEqSafe = Boolean(
+    activeDirectUrl &&
+      (() => {
+        try {
+          const parsed = new URL(activeDirectUrl, window.location.origin);
+          if (parsed.origin === window.location.origin) return true;
+          return (
+            parsed.hostname.endsWith('archive.org') ||
+            parsed.hostname.endsWith('mux.dev') ||
+            parsed.hostname.endsWith('unified-streaming.com')
+          );
+        } catch {
+          return false;
+        }
+      })()
+  );
+
+  const stageFrameClass =
+    aspectMode === '21:9'
+      ? 'relative flex aspect-[21/9] w-full max-h-full items-center justify-center overflow-hidden bg-black'
+      : aspectMode === '4:3'
+        ? 'relative flex aspect-[4/3] h-full max-w-full max-h-full items-center justify-center overflow-hidden bg-black'
+        : aspectMode === 'zoom' || aspectMode === 'fit'
+          ? 'relative flex h-full w-full items-center justify-center overflow-hidden bg-black'
+          : 'relative flex aspect-video w-full max-h-full max-w-full items-center justify-center overflow-hidden bg-black';
+
+  const mediaScaleClass =
+    aspectMode === 'zoom'
+      ? 'h-full w-full scale-[1.34] transition-transform duration-300'
+      : aspectMode === '21:9'
+        ? 'h-full w-full scale-[1.16] transition-transform duration-300'
+        : 'h-full w-full transition-transform duration-300';
 
   // Sync asynchronously loaded TMDB trailer ID into the open player
   useEffect(() => {
@@ -230,13 +300,15 @@ export function VideoPlayerModal({
       hls.attachMedia(video);
       hls.on(Hls.Events.MANIFEST_PARSED, () => {
         const cap =
-          selectedQuality.tier === '480p'
-            ? 480
-            : selectedQuality.tier === '720p'
-              ? 720
-              : selectedQuality.tier === '1080p'
-                ? 1080
-                : 0;
+          selectedQuality.tier === '360p'
+            ? 360
+            : selectedQuality.tier === '480p'
+              ? 480
+              : selectedQuality.tier === '720p'
+                ? 720
+                : selectedQuality.tier === '1080p'
+                  ? 1080
+                  : 0;
         if (cap > 0 && hls.levels.length > 0) {
           let maxIdx = -1;
           hls.levels.forEach((lvl, idx) => {
@@ -275,13 +347,15 @@ export function VideoPlayerModal({
     const hls = hlsRef.current;
     if (!hls || hls.levels.length === 0) return;
     const cap =
-      selectedQuality.tier === '480p'
-        ? 480
-        : selectedQuality.tier === '720p'
-          ? 720
-          : selectedQuality.tier === '1080p'
-            ? 1080
-            : 0;
+      selectedQuality.tier === '360p'
+        ? 360
+        : selectedQuality.tier === '480p'
+          ? 480
+          : selectedQuality.tier === '720p'
+            ? 720
+            : selectedQuality.tier === '1080p'
+              ? 1080
+              : 0;
     if (cap > 0) {
       let maxIdx = -1;
       hls.levels.forEach((lvl, idx) => {
@@ -294,6 +368,100 @@ export function VideoPlayerModal({
       hls.nextLevel = -1;
     }
   }, [selectedQuality.tier]);
+
+  // Safe Web Audio API EQ chain for CORS-enabled direct MP4/HLS streams
+  useEffect(() => {
+    const video = videoRef.current;
+    if (playMode !== 'mp4' || !video || !isCorsEqSafe) return;
+
+    try {
+      const AudioCtx =
+        window.AudioContext ||
+        (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+      if (!AudioCtx) return;
+
+      if (!audioCtxRef.current) {
+        const ctx = new AudioCtx();
+        const source = ctx.createMediaElementSource(video);
+        const hp = ctx.createBiquadFilter();
+        hp.type = 'highpass';
+        hp.frequency.value = 20;
+
+        const lowShelf = ctx.createBiquadFilter();
+        lowShelf.type = 'lowshelf';
+        lowShelf.frequency.value = 95;
+        lowShelf.gain.value = 0;
+
+        const voicePeak = ctx.createBiquadFilter();
+        voicePeak.type = 'peaking';
+        voicePeak.frequency.value = 2200;
+        voicePeak.Q.value = 1.2;
+        voicePeak.gain.value = 0;
+
+        const highShelf = ctx.createBiquadFilter();
+        highShelf.type = 'highshelf';
+        highShelf.frequency.value = 7500;
+        highShelf.gain.value = 0;
+
+        const compressor = ctx.createDynamicsCompressor();
+        compressor.threshold.value = -16;
+        compressor.ratio.value = 1;
+
+        source.connect(hp);
+        hp.connect(lowShelf);
+        lowShelf.connect(voicePeak);
+        voicePeak.connect(highShelf);
+        highShelf.connect(compressor);
+        compressor.connect(ctx.destination);
+
+        audioCtxRef.current = ctx;
+        audioSourceRef.current = source;
+        audioNodesRef.current = { hp, lowShelf, voicePeak, highShelf, compressor };
+      }
+
+      const ctx = audioCtxRef.current;
+      const nodes = audioNodesRef.current;
+      if (ctx.state === 'suspended' && audioMode !== 'original') {
+        void ctx.resume().catch(() => {});
+      }
+
+      if (audioMode === 'voice_boost') {
+        if (nodes.hp) nodes.hp.frequency.value = 115;
+        if (nodes.lowShelf) nodes.lowShelf.gain.value = -1.5;
+        if (nodes.voicePeak) nodes.voicePeak.gain.value = 5.5;
+        if (nodes.highShelf) nodes.highShelf.gain.value = 2.0;
+        if (nodes.compressor) nodes.compressor.ratio.value = 2.5;
+      } else if (audioMode === 'high_bitrate') {
+        if (nodes.hp) nodes.hp.frequency.value = 32;
+        if (nodes.lowShelf) nodes.lowShelf.gain.value = 2.8;
+        if (nodes.voicePeak) nodes.voicePeak.gain.value = 1.2;
+        if (nodes.highShelf) nodes.highShelf.gain.value = 3.2;
+        if (nodes.compressor) nodes.compressor.ratio.value = 1.8;
+      } else {
+        if (nodes.hp) nodes.hp.frequency.value = 20;
+        if (nodes.lowShelf) nodes.lowShelf.gain.value = 0;
+        if (nodes.voicePeak) nodes.voicePeak.gain.value = 0;
+        if (nodes.highShelf) nodes.highShelf.gain.value = 0;
+        if (nodes.compressor) nodes.compressor.ratio.value = 1;
+      }
+    } catch {
+      // Leave native audio path untouched if browser restricts Web Audio nodes
+    }
+  }, [audioMode, playMode, activeDirectUrl, isCorsEqSafe]);
+
+  useEffect(() => {
+    return () => {
+      try {
+        audioSourceRef.current?.disconnect();
+        void audioCtxRef.current?.close();
+      } catch {
+        // ignore audio context teardown errors
+      }
+      audioCtxRef.current = null;
+      audioSourceRef.current = null;
+      audioNodesRef.current = {};
+    };
+  }, []);
 
   const toggleFullscreen = async () => {
     const node = containerRef.current;
@@ -796,10 +964,19 @@ export function VideoPlayerModal({
       {/* Top Player Control Bar */}
       <div className="flex shrink-0 items-center justify-between gap-3 border-b border-white/10 bg-[#09090b]/95 px-3 py-2.5 backdrop-blur-md sm:px-5 sm:py-3">
         <div className="min-w-0 flex-1">
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <h2 className="font-display truncate text-sm font-semibold text-white sm:text-base">
               {activeTitle}
             </h2>
+            {isOfficialVerifiedActive ? (
+              <span
+                title={officialStudioName ? `Verified official channel: ${officialStudioName}` : 'Verified official studio HD upload'}
+                className="inline-flex shrink-0 items-center gap-1 rounded border border-emerald-400/50 bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-bold tracking-wide text-emerald-200 uppercase"
+              >
+                <BadgeCheck className="h-3 w-3 shrink-0" aria-hidden="true" />
+                <span>Official Verified HD</span>
+              </span>
+            ) : null}
             <span
               className={`inline-flex shrink-0 items-center rounded border px-1.5 py-0.5 font-mono text-[10px] font-bold tracking-wider uppercase ${qualityBadgeClass}`}
             >
@@ -1032,15 +1209,23 @@ export function VideoPlayerModal({
                           setYtEmbedError(null);
                           setSelectedYtLongId(vid.videoId);
                         }}
-                        title={`${vid.title} — ${vid.channelTitle}`}
-                        className={`min-h-[28px] max-w-[250px] shrink-0 cursor-pointer truncate rounded-md border px-2.5 text-[11px] font-medium transition-colors ${
+                        title={`${vid.isOfficialVerified ? 'Official Verified HD · ' : ''}${vid.title} — ${vid.channelTitle}`}
+                        className={`inline-flex min-h-[28px] max-w-[290px] shrink-0 cursor-pointer items-center gap-1 truncate rounded-md border px-2.5 text-[11px] font-medium transition-colors ${
                           isPicked
                             ? 'border-[#e50914] bg-[#e50914]/20 text-white'
-                            : 'border-white/10 bg-zinc-900 text-zinc-300 hover:bg-zinc-800'
+                            : vid.isOfficialVerified
+                              ? 'border-emerald-500/40 bg-emerald-950/30 text-emerald-100 hover:bg-emerald-900/40'
+                              : 'border-white/10 bg-zinc-900 text-zinc-300 hover:bg-zinc-800'
                         }`}
                       >
-                        {vid.definitionLabel ? `[${vid.definitionLabel}] ` : ''}
-                        {vid.channelTitle}: {vid.title}
+                        {vid.isOfficialVerified ? (
+                          <BadgeCheck className="h-3.5 w-3.5 shrink-0 text-emerald-400" aria-hidden="true" />
+                        ) : null}
+                        <span className="truncate">
+                          {vid.isOfficialVerified ? 'Official Verified HD · ' : ''}
+                          {vid.definitionLabel ? `[${vid.definitionLabel}] ` : ''}
+                          {vid.channelTitle}: {vid.title}
+                        </span>
                       </button>
                     );
                   })}
@@ -1125,43 +1310,7 @@ export function VideoPlayerModal({
         </div>
       ) : null}
 
-      {/* Sleek Video Quality Selector Bar (Auto, 4K Ultra HD 2160p, 1080p Full HD, 720p HD, 480p Data Saver) */}
-      <div className="shrink-0 border-b border-white/10 bg-[#0b0b0f] px-3 py-1.5 sm:px-5">
-        <div className="cinema-scroll flex items-center justify-between gap-2 overflow-x-auto">
-          <div className="flex items-center gap-1.5">
-            <span className="mr-1 shrink-0 text-[11px] font-semibold tracking-wide text-zinc-400">
-              Quality:
-            </span>
-            {QUALITY_OPTIONS.map((q) => {
-              const active = q.id === selectedQuality.id;
-              const is4k = q.tier === '4k';
-              return (
-                <button
-                  key={q.id}
-                  type="button"
-                  onClick={() => onChangeQuality(q.id)}
-                  aria-pressed={active}
-                  className={`inline-flex min-h-[30px] shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-md border px-2.5 text-[11px] font-semibold transition-colors ${
-                    active
-                      ? is4k
-                        ? 'border-amber-400/70 bg-amber-500/20 text-amber-100'
-                        : 'border-[#e50914] bg-[#e50914]/20 text-white'
-                      : 'border-white/10 bg-zinc-900/80 text-zinc-400 hover:bg-zinc-800 hover:text-zinc-200'
-                  }`}
-                >
-                  <span>{q.label}</span>
-                </button>
-              );
-            })}
-          </div>
-
-          <span
-            className={`hidden shrink-0 items-center rounded border px-2 py-0.5 font-mono text-[10px] font-bold tracking-wider uppercase sm:inline-flex ${qualityBadgeClass}`}
-          >
-            {selectedQuality.badge} · {selectedQuality.bitrate}
-          </span>
-        </div>
-      </div>
+      {/* Old top quality slot removed — full Video Quality, Audio & Aspect Ratio bar now sits cleanly below the video stage */}
 
       {/* Expandable Custom Stream / M3U URL Bar */}
       {showCustomBar ? (
@@ -1292,12 +1441,21 @@ export function VideoPlayerModal({
               </p>
             </div>
           ) : playMode === 'mp4' && activeDirectUrl ? (
-            <video
-              ref={videoRef}
-              controls
-              playsInline
-              className="max-h-full w-full bg-black object-contain"
-            />
+            <div className={stageFrameClass}>
+              <video
+                ref={videoRef}
+                controls
+                playsInline
+                crossOrigin={isCorsEqSafe ? 'anonymous' : undefined}
+                className={`h-full w-full bg-black transition-transform duration-300 ${
+                  aspectMode === 'zoom'
+                    ? 'object-cover'
+                    : aspectMode === '21:9'
+                      ? 'scale-[1.12] object-cover'
+                      : 'object-contain'
+                }`}
+              />
+            </div>
           ) : playMode === 'mp4' && archiveNotice ? (
             <div className="max-w-md space-y-3 px-6 text-center">
               <p className="font-display text-base font-semibold text-white">
@@ -1319,7 +1477,7 @@ export function VideoPlayerModal({
               <p className="text-sm text-zinc-300">
                 {dmLoading
                   ? 'YouTube unavailable — switching automatically to Dailymotion (20+ min)...'
-                  : 'Finding embeddable full-length videos (videoEmbeddable=true)...'}
+                  : 'Finding official HD embeddable uploads (videoDefinition=high)...'}
               </p>
             </div>
           ) : (playMode === 'full' || playMode === 'trailer') && ytEmbedError ? (
@@ -1370,23 +1528,31 @@ export function VideoPlayerModal({
               </div>
             </div>
           ) : activeYtVideoId ? (
-            <YouTubeEmbedStage
-              key={`${playMode}-${activeYtVideoId}-${selectedQuality.tier}-${selectedLang.ytCode}`}
-              videoId={activeYtVideoId}
-              title={activeTitle}
-              langCode={selectedLang.ytCode}
-              vq={ytVqParam}
-              onEmbedError={handleYouTubeEmbedError}
-            />
+            <div className={stageFrameClass}>
+              <div className={mediaScaleClass}>
+                <YouTubeEmbedStage
+                  key={`${playMode}-${activeYtVideoId}-${selectedQuality.tier}-${selectedLang.ytCode}`}
+                  videoId={activeYtVideoId}
+                  title={activeTitle}
+                  langCode={selectedLang.ytCode}
+                  vq={ytVqParam}
+                  onEmbedError={handleYouTubeEmbedError}
+                />
+              </div>
+            </div>
           ) : iframeSrc ? (
-            <iframe
-              key={`${playMode}-${channelPreset}-${selectedQuality.tier}-${activeVimeoId ?? 'novimeo'}-${activeDmId ?? 'nodm'}-${selectedLang.ytCode}`}
-              src={iframeSrc}
-              title={activeTitle}
-              allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; fullscreen; web-share"
-              allowFullScreen
-              className="h-full w-full border-0"
-            />
+            <div className={stageFrameClass}>
+              <div className={mediaScaleClass}>
+                <iframe
+                  key={`${playMode}-${channelPreset}-${selectedQuality.tier}-${activeVimeoId ?? 'novimeo'}-${activeDmId ?? 'nodm'}-${selectedLang.ytCode}`}
+                  src={iframeSrc}
+                  title={activeTitle}
+                  allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; fullscreen; web-share"
+                  allowFullScreen
+                  className="h-full w-full border-0"
+                />
+              </div>
+            </div>
           ) : (
             <div className="max-w-md space-y-3 px-6 text-center">
               <p className="font-display text-lg font-semibold text-white">
@@ -1493,6 +1659,101 @@ export function VideoPlayerModal({
         ) : null}
       </div>
 
+      {/* Complete Video Quality, Audio Quality & Aspect Ratio Control Bar below the video */}
+      <div className="shrink-0 space-y-2 border-t border-white/10 bg-[#0b0b10] px-3 py-2 sm:px-5">
+        {/* Video Quality + Gear Tip */}
+        <div className="cinema-scroll flex items-center justify-between gap-3 overflow-x-auto">
+          <div className="flex items-center gap-1.5">
+            <span className="mr-0.5 inline-flex shrink-0 items-center gap-1 text-[11px] font-semibold text-zinc-400">
+              <Settings2 className="h-3.5 w-3.5 text-zinc-500" aria-hidden="true" />
+              Video:
+            </span>
+            {QUALITY_OPTIONS.map((q) => {
+              const active = q.id === selectedQuality.id;
+              return (
+                <button
+                  key={q.id}
+                  type="button"
+                  onClick={() => onChangeQuality(q.id)}
+                  aria-pressed={active}
+                  className={`min-h-[28px] shrink-0 cursor-pointer whitespace-nowrap rounded-md border px-2.5 text-[11px] font-semibold transition-colors ${
+                    active
+                      ? q.tier === '4k'
+                        ? 'border-amber-400/70 bg-amber-500/20 text-amber-100'
+                        : 'border-[#e50914] bg-[#e50914]/20 text-white'
+                      : 'border-white/10 bg-zinc-900/80 text-zinc-400 hover:bg-zinc-800 hover:text-zinc-200'
+                  }`}
+                >
+                  {q.label}
+                </button>
+              );
+            })}
+          </div>
+
+          <span className="hidden shrink-0 items-center gap-1.5 text-[11px] text-zinc-400 xl:inline-flex">
+            Tip: Use the player&apos;s <span className="font-semibold text-zinc-200">⚙️ Settings</span> gear to switch exact 1080p / 2160p
+          </span>
+        </div>
+
+        {/* Audio Quality / Mode + Aspect Ratio Switcher */}
+        <div className="cinema-scroll flex flex-wrap items-center justify-between gap-x-4 gap-y-1.5 overflow-x-auto">
+          <div className="flex items-center gap-1.5">
+            <span className="mr-0.5 inline-flex shrink-0 items-center gap-1 text-[11px] font-semibold text-zinc-400">
+              <Volume2 className="h-3.5 w-3.5 text-zinc-500" aria-hidden="true" />
+              Audio:
+            </span>
+            {AUDIO_QUALITY_OPTIONS.map((opt) => {
+              const active = audioMode === opt.id;
+              return (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => setAudioMode(opt.id)}
+                  aria-pressed={active}
+                  title={
+                    isCorsEqSafe
+                      ? `${opt.label} — ${opt.detail}`
+                      : `${opt.label} (native studio audio active on embedded players; live EQ applies to direct MP4/HLS)`
+                  }
+                  className={`min-h-[28px] shrink-0 cursor-pointer whitespace-nowrap rounded-md border px-2.5 text-[11px] font-medium transition-colors ${
+                    active
+                      ? 'border-sky-400/60 bg-sky-500/20 text-sky-100'
+                      : 'border-white/10 bg-zinc-900/80 text-zinc-400 hover:bg-zinc-800 hover:text-zinc-200'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="flex items-center gap-1.5">
+            <span className="mr-0.5 inline-flex shrink-0 items-center gap-1 text-[11px] font-semibold text-zinc-400">
+              <Ratio className="h-3.5 w-3.5 text-zinc-500" aria-hidden="true" />
+              Aspect:
+            </span>
+            {ASPECT_RATIO_OPTIONS.map((opt) => {
+              const active = aspectMode === opt.id;
+              return (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => setAspectMode(opt.id)}
+                  aria-pressed={active}
+                  className={`min-h-[28px] shrink-0 cursor-pointer whitespace-nowrap rounded-md border px-2.5 text-[11px] font-medium transition-colors ${
+                    active
+                      ? 'border-amber-400/60 bg-amber-500/20 text-amber-100'
+                      : 'border-white/10 bg-zinc-900/80 text-zinc-400 hover:bg-zinc-800 hover:text-zinc-200'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      </div>
+
       {/* Bottom Controls Strip */}
       <div className="relative shrink-0 border-t border-white/10 bg-[#09090b]/95 px-3 py-2.5 backdrop-blur-md sm:px-5 sm:py-3">
         {showSettingsMenu === 'quality' ? (
@@ -1507,7 +1768,7 @@ export function VideoPlayerModal({
                 Done
               </button>
             </div>
-            <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-5">
+            <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-6">
               {QUALITY_OPTIONS.map((q) => {
                 const active = q.id === selectedQuality.id;
                 return (

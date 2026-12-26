@@ -13,7 +13,20 @@ export type QualityOption =
   | '4K Ultra HD (2160p)'
   | '1080p Full HD'
   | '720p HD'
-  | '480p Data Saver';
+  | '480p Data Saver'
+  | '360p';
+
+export type AudioQualityMode =
+  | 'original'
+  | 'voice_boost'
+  | 'high_bitrate';
+
+export type AspectRatioMode =
+  | '16:9'
+  | '21:9'
+  | '4:3'
+  | 'fit'
+  | 'zoom';
 
 export type MusicCategory =
   | 'All'
@@ -73,6 +86,8 @@ export interface YouTubeLongVideo {
   thumbnailUrl: string;
   publishedAt: string;
   definitionLabel?: string;
+  isOfficialVerified?: boolean;
+  officialStudio?: string;
 }
 
 export interface ArchiveItem {
@@ -196,3 +211,34 @@ export interface UserPreferences {
   defaultLanguage: string;
   autoplayNext: boolean;
 }
+
+export type LoginMethod = 'google' | 'email' | 'phone' | 'guest';
+
+export interface AuthUser {
+  id: string;
+  name: string;
+  contact: string;
+  isGuest: boolean;
+  loginMethod: LoginMethod;
+  avatarUrl?: string;
+  signedInAt: number;
+}
+
+export interface RegisteredUserRecord {
+  id: string;
+  name: string;
+  contact: string;
+  method: LoginMethod;
+  avatarUrl?: string;
+  firstJoinedAt: number;
+  lastLoginAt: number;
+  loginCount: number;
+}
+
+export interface SupabaseSyncConfig {
+  url: string;
+  anonKey: string;
+  tableName: string;
+  lastSyncedAt?: number;
+}
+

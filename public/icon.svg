@@ -1,6 +1,54 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512">
-  <rect width="512" height="512" rx="108" fill="#09090b"/>
-  <rect x="28" y="28" width="456" height="456" rx="88" fill="#141418" stroke="#e50914" stroke-width="10" stroke-opacity="0.65"/>
-  <rect x="106" y="106" width="300" height="300" rx="64" fill="#e50914"/>
-  <polygon points="214,174 342,256 214,338" fill="#ffffff"/>
+  <defs>
+    <linearGradient id="bgGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#1b1d24"/>
+      <stop offset="55%" stop-color="#0d0e13"/>
+      <stop offset="100%" stop-color="#070709"/>
+    </linearGradient>
+    <linearGradient id="goldGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#fff0a8"/>
+      <stop offset="35%" stop-color="#eab308"/>
+      <stop offset="70%" stop-color="#f5c542"/>
+      <stop offset="100%" stop-color="#a16207"/>
+    </linearGradient>
+    <linearGradient id="redNeon" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#ff4d58"/>
+      <stop offset="50%" stop-color="#e50914"/>
+      <stop offset="100%" stop-color="#99000a"/>
+    </linearGradient>
+    <filter id="redGlow" x="-30%" y="-30%" width="160%" height="160%">
+      <feGaussianBlur stdDeviation="8" result="blur"/>
+      <feMerge>
+        <feMergeNode in="blur"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <filter id="goldGlow" x="-20%" y="-20%" width="140%" height="140%">
+      <feGaussianBlur stdDeviation="4" result="blur"/>
+      <feMerge>
+        <feMergeNode in="blur"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+  </defs>
+
+  <rect width="512" height="512" rx="108" fill="url(#bgGrad)"/>
+  <rect x="20" y="20" width="472" height="472" rx="92" fill="none" stroke="url(#goldGrad)" stroke-width="5" stroke-opacity="0.45"/>
+
+  <!-- Filmstrip subtle arc accent -->
+  <path d="M84 224 C84 188, 120 176, 148 176 L364 176 C392 176, 428 188, 428 224 L428 292 C428 328, 392 340, 364 340 L148 340 C120 340, 84 328, 84 292 Z"
+        fill="#09090b" fill-opacity="0.55" stroke="#eab308" stroke-width="3" stroke-opacity="0.28"/>
+
+  <!-- Outer gold & neon red cinema play triangle -->
+  <polygon points="164,108 398,256 164,404" fill="#140709" fill-opacity="0.92" stroke="url(#goldGrad)" stroke-width="14" stroke-linejoin="round" filter="url(#goldGlow)"/>
+  <polygon points="178,132 372,256 178,380" fill="none" stroke="url(#redNeon)" stroke-width="10" stroke-linejoin="round" filter="url(#redGlow)"/>
+
+  <!-- Bold stylized SJ neon red & gold monogram -->
+  <text x="150" y="302" font-family="Arial Black, Impact, sans-serif" font-size="146" font-weight="900"
+        fill="url(#redNeon)" stroke="url(#goldGrad)" stroke-width="7" paint-order="stroke fill"
+        letter-spacing="-8" filter="url(#redGlow)">SJ</text>
+
+  <!-- Inner center play accent spark -->
+  <circle cx="398" cy="148" r="10" fill="#fff0a8" filter="url(#goldGlow)"/>
+  <circle cx="398" cy="148" r="4" fill="#ffffff"/>
 </svg>

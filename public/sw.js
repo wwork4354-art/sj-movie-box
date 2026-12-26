@@ -1,6 +1,6 @@
-const SHELL_CACHE = 'sj-movie-box-shell-v1';
-const RUNTIME_CACHE = 'sj-movie-box-runtime-v1';
-const IMAGE_CACHE = 'sj-movie-box-images-v1';
+const SHELL_CACHE = 'sj-movie-box-shell-v2';
+const RUNTIME_CACHE = 'sj-movie-box-runtime-v2';
+const IMAGE_CACHE = 'sj-movie-box-images-v2';
 
 const APP_SHELL = [
   '/',
@@ -10,6 +10,7 @@ const APP_SHELL = [
   '/pwa-192x192.png',
   '/pwa-512x512.png',
   '/apple-touch-icon.png',
+  '/assets/aistudio/image_65073403_7bad0fb2.jpg',
 ];
 
 const IMAGE_HOSTS = [

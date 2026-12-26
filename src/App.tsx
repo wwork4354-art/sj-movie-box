@@ -14,6 +14,7 @@ import {
 import type {
   AppTab,
   ArchiveItem,
+  AuthUser,
   DailymotionVideo,
   MediaCategory,
   MediaItem,
@@ -24,11 +25,14 @@ import type {
   VaultEntry,
   VimeoVideo,
 } from './types';
+import { getActiveSession, logoutUser } from './utils/auth';
+import { getRegisteredUsers, isOwnerEmail, recordUserActivity } from './utils/ownerRegistry';
 import { getEffectiveJamendoClientId } from './utils/jamendo';
 import { filterMediaItems } from './utils/safeFilter';
 import { fetchAutoUpdatingTmdbCatalog, fetchTmdbDetails } from './utils/tmdb';
 import { getEffectiveVimeoToken } from './utils/vimeo';
 import { getEffectiveYoutubeApiKey } from './utils/youtubeApi';
+import { AuthGate } from './components/AuthGate';
 import { BottomNav } from './components/BottomNav';
 import { DailymotionSection } from './components/DailymotionSection';
 import { ExploreView } from './components/ExploreView';
@@ -41,7 +45,9 @@ import { MediaDetailModal } from './components/MediaDetailModal';
 import { MediaRow } from './components/MediaRow';
 import { MusicView } from './components/MusicView';
 import { OfflineIndicator } from './components/OfflineIndicator';
+import { OwnerAdminDashboardModal, OwnerPinModal } from './components/OwnerAdminModal';
 import { SettingsView } from './components/SettingsView';
+import { UserProfileModal } from './components/UserProfileModal';
 import { VaultView } from './components/VaultView';
 import { VideoPlayerModal } from './components/VideoPlayerModal';
 import { VimeoSection } from './components/VimeoSection';
@@ -74,6 +80,7 @@ function readStorage<T>(key: string, fallback: T): T {
 }
 
 export default function App() {
+  const [currentUser, setCurrentUser] = useState<AuthUser | null>(() => getActiveSession());
   const [activeTab, setActiveTab] = useState<AppTab>('home');
   const [exploreCategory, setExploreCategory] = useState<MediaCategory | 'all'>('all');
   const [preferences, setPreferences] = useState<UserPreferences>(() => {
@@ -107,7 +114,18 @@ export default function App() {
     () => preferences.defaultLanguage
   );
   const [toast, setToast] = useState<string | null>(null);
+  const [profileOpen, setProfileOpen] = useState(false);
+  const [ownerPinOpen, setOwnerPinOpen] = useState(false);
+  const [ownerDashboardOpen, setOwnerDashboardOpen] = useState(false);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
+
+  // Backfill an already-active pre-upgrade session into the local user registry once
+  useEffect(() => {
+    if (!currentUser) return;
+    if (getRegisteredUsers().length === 0) {
+      recordUserActivity(currentUser);
+    }
+  }, [currentUser]);
 
   const showToast = useCallback((msg: string) => {
     setToast(msg);
@@ -549,12 +567,50 @@ export default function App() {
   const activePlayerEntryId =
     playerSession?.mediaItem?.id ?? playerSession?.musicTrack?.id ?? '';
 
+  const handleSecretOwnerTrigger = () => {
+    if (currentUser && isOwnerEmail(currentUser.contact)) {
+      setOwnerDashboardOpen(true);
+      return;
+    }
+    setOwnerPinOpen(true);
+  };
+
+  const handleLogout = () => {
+    logoutUser();
+    setPlayerSession(null);
+    setSelectedMedia(null);
+    setProfileOpen(false);
+    setOwnerPinOpen(false);
+    setOwnerDashboardOpen(false);
+    setActiveTab('home');
+    setCurrentUser(null);
+  };
+
+  if (!currentUser) {
+    return (
+      <>
+        <AuthGate
+          onAuthenticated={(user) => {
+            setCurrentUser(user);
+            showToast(
+              user.isGuest
+                ? 'Signed in as Guest / Demo Viewer'
+                : `Welcome to SJ Movie Box, ${user.name.split(' ')[0]}!`
+            );
+          }}
+        />
+        <OfflineIndicator />
+      </>
+    );
+  }
+
   return (
     <div className="min-h-screen bg-[#09090b] text-zinc-100">
       <Header
         activeTab={activeTab}
         catalog={catalog}
         tmdbApiKey={preferences.tmdbApiKey}
+        user={currentUser}
         searchInputRef={searchInputRef}
         onSelectTab={handleSelectTab}
         onOpenCustomStream={openCustomStreamPlayer}
@@ -563,6 +619,9 @@ export default function App() {
         onPlayTrack={openTrackPlayer}
         onPlayArchive={openArchivePlayer}
         onPlayYouTubeSearch={openYouTubeSearchPlayer}
+        onOpenProfile={() => setProfileOpen(true)}
+        onSecretOwnerTrigger={handleSecretOwnerTrigger}
+        onLogout={handleLogout}
       />
 
       <main className="min-h-[calc(100vh-140px)]">
@@ -894,6 +953,35 @@ export default function App() {
               enqueueDownload(trackToVault(playerSession.musicTrack));
           }}
           onClose={() => setPlayerSession(null)}
+        />
+      ) : null}
+
+      {profileOpen ? (
+        <UserProfileModal
+          user={currentUser}
+          watchlistCount={watchlist.length}
+          downloadsCount={downloads.length}
+          onOpenVault={() => handleSelectTab('vault')}
+          onOpenOwnerDashboard={() => setOwnerDashboardOpen(true)}
+          onLogout={handleLogout}
+          onClose={() => setProfileOpen(false)}
+        />
+      ) : null}
+
+      {ownerPinOpen ? (
+        <OwnerPinModal
+          onUnlocked={() => {
+            setOwnerPinOpen(false);
+            setOwnerDashboardOpen(true);
+          }}
+          onClose={() => setOwnerPinOpen(false)}
+        />
+      ) : null}
+
+      {ownerDashboardOpen ? (
+        <OwnerAdminDashboardModal
+          onClose={() => setOwnerDashboardOpen(false)}
+          onNotify={showToast}
         />
       ) : null}
 
