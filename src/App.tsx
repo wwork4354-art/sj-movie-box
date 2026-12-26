@@ -64,6 +64,7 @@ const DEFAULT_PREFS: UserPreferences = {
   youtubeApiKey: '',
   vimeoToken: DEFAULT_VIMEO_TOKEN,
   jamendoClientId: DEFAULT_JAMENDO_CLIENT_ID,
+  sjDownloaderUrl: '',
   defaultQuality: '1080p Full HD',
   defaultLanguage: 'ur',
   autoplayNext: true,
@@ -942,6 +943,7 @@ export default function App() {
           session={playerSession}
           youtubeApiKey={getEffectiveYoutubeApiKey(preferences.youtubeApiKey)}
           vimeoToken={getEffectiveVimeoToken(preferences.vimeoToken)}
+          sjDownloaderUrl={preferences.sjDownloaderUrl}
           quality={playerQuality}
           languageCode={playerLanguage}
           isSaved={Boolean(activePlayerEntryId && savedIds.has(activePlayerEntryId))}

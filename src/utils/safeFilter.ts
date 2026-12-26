@@ -127,6 +127,45 @@ export function maskApiKey(key?: string | null): string {
   return `••••••••${cleaned.slice(-4)}`;
 }
 
+export const DEFAULT_SJ_DOWNLOADER_URL = 'https://workers.dev';
+
+export function getEffectiveSjDownloaderUrl(customUrl?: string | null): string {
+  const candidate =
+    customUrl?.trim() ||
+    (typeof import.meta !== 'undefined' && import.meta.env
+      ? String(import.meta.env.VITE_SJ_DOWNLOADER_URL || '').trim()
+      : '');
+  if (candidate && isTrustedExternalUrl(candidate)) {
+    try {
+      const parsed = new URL(candidate);
+      if (parsed.protocol === 'https:') {
+        return parsed.toString().replace(/\/+$/, '');
+      }
+    } catch {
+      // fall back below
+    }
+  }
+  return DEFAULT_SJ_DOWNLOADER_URL;
+}
+
+export function buildSjDownloaderHref(
+  baseDownloaderUrl?: string | null,
+  currentVideoUrl?: string | null
+): string {
+  const base = getEffectiveSjDownloaderUrl(baseDownloaderUrl);
+  const video = currentVideoUrl?.trim();
+  if (!video || !isTrustedExternalUrl(video)) {
+    return base;
+  }
+  try {
+    const parsed = new URL(base);
+    parsed.searchParams.set('url', video);
+    return parsed.toString();
+  } catch {
+    return base;
+  }
+}
+
 export function sanitizeSearchQuery(query: string): {
   safe: boolean;
   cleaned: string;

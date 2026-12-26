@@ -52,7 +52,11 @@ import {
   buildDailymotionWatchUrl,
   searchDailymotionLongVideos,
 } from '../utils/dailymotion';
-import { parseM3UPlaylist, validateStreamUrl } from '../utils/safeFilter';
+import {
+  buildSjDownloaderHref,
+  parseM3UPlaylist,
+  validateStreamUrl,
+} from '../utils/safeFilter';
 import {
   buildVimeoEmbedUrl,
   buildVimeoWatchUrl,
@@ -65,6 +69,7 @@ interface VideoPlayerModalProps {
   session: PlayerSession;
   youtubeApiKey: string;
   vimeoToken: string;
+  sjDownloaderUrl?: string;
   quality: QualityOption;
   languageCode: string;
   isSaved: boolean;
@@ -80,6 +85,7 @@ export function VideoPlayerModal({
   session,
   youtubeApiKey,
   vimeoToken,
+  sjDownloaderUrl,
   quality,
   languageCode,
   isSaved,
@@ -1937,7 +1943,18 @@ export function VideoPlayerModal({
             ) : null}
 
             <a
-              href="https://workers.dev"
+              href={buildSjDownloaderHref(
+                sjDownloaderUrl,
+                playMode === 'mp4' && activeDirectUrl
+                  ? activeDirectUrl
+                  : playMode === 'dailymotion' && activeDmId
+                    ? buildDailymotionWatchUrl(activeDmId)
+                    : playMode === 'vimeo' && activeVimeoId
+                      ? buildVimeoWatchUrl(activeVimeoId)
+                      : activeYtVideoId
+                        ? `https://www.youtube.com/watch?v=${encodeURIComponent(activeYtVideoId)}`
+                        : null
+              )}
               target="_blank"
               rel="noopener noreferrer"
               className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg bg-[#e50914] px-3.5 text-xs font-semibold text-white transition-colors hover:bg-[#c80711]"

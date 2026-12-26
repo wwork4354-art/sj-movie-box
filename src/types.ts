@@ -208,6 +208,7 @@ export interface UserPreferences {
   youtubeApiKey: string;
   vimeoToken: string;
   jamendoClientId: string;
+  sjDownloaderUrl?: string;
   defaultQuality: QualityOption;
   defaultLanguage: string;
   autoplayNext: boolean;

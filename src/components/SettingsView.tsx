@@ -29,7 +29,11 @@ import {
   hasEnvVimeoToken,
   verifyVimeoToken,
 } from '../utils/vimeo';
-import { maskApiKey } from '../utils/safeFilter';
+import {
+  getEffectiveSjDownloaderUrl,
+  isTrustedExternalUrl,
+  maskApiKey,
+} from '../utils/safeFilter';
 import {
   getEffectiveYoutubeApiKey,
   hasEnvYoutubeApiKey,
@@ -79,6 +83,42 @@ export function SettingsView({
   } | null>(null);
   const envHasJamendoId = hasEnvJamendoClientId();
   const effectiveJamendoId = getEffectiveJamendoClientId(preferences.jamendoClientId);
+
+  const [downloaderUrlDraft, setDownloaderUrlDraft] = useState(
+    preferences.sjDownloaderUrl ?? ''
+  );
+  const [downloaderResult, setDownloaderResult] = useState<{
+    ok: boolean;
+    message: string;
+  } | null>(null);
+  const effectiveDownloaderUrl = getEffectiveSjDownloaderUrl(preferences.sjDownloaderUrl);
+
+  const handleSaveDownloaderUrl = (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleaned = downloaderUrlDraft.trim();
+    if (!cleaned) {
+      onUpdatePreferences({ ...preferences, sjDownloaderUrl: '' });
+      setDownloaderResult({
+        ok: true,
+        message: 'Reset to default SJ Downloader URL (supports VITE_SJ_DOWNLOADER_URL).',
+      });
+      return;
+    }
+    if (!cleaned.startsWith('https://') || !isTrustedExternalUrl(cleaned)) {
+      setDownloaderResult({
+        ok: false,
+        message: 'Please enter a valid https:// workers.dev URL (e.g. https://your-app.your-name.workers.dev).',
+      });
+      return;
+    }
+    const normalized = cleaned.replace(/\/+$/, '');
+    setDownloaderUrlDraft(normalized);
+    onUpdatePreferences({ ...preferences, sjDownloaderUrl: normalized });
+    setDownloaderResult({
+      ok: true,
+      message: 'SJ Downloader URL saved. Videos will open with ?url=... automatically.',
+    });
+  };
 
   const handleSaveAndTest = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -607,6 +647,57 @@ export function SettingsView({
           <CheckCircle2 className="h-4 w-4" aria-hidden="true" />
           <span>Always Active</span>
         </span>
+      </section>
+
+      {/* SJ Downloader URL Configuration */}
+      <section className="space-y-4 rounded-2xl border border-white/10 bg-[#121216] p-5 sm:p-6">
+        <div className="space-y-1">
+          <h2 className="font-display flex items-center gap-2 text-lg font-semibold text-white">
+            <Link2 className="h-5 w-5 text-[#e50914]" aria-hidden="true" />
+            <span>SJ Downloader App URL</span>
+          </h2>
+          <p className="max-w-xl text-sm text-zinc-400">
+            Set your deployed Cloudflare Worker URL (ending in <code className="font-mono text-zinc-200">.workers.dev</code>). Every &ldquo;Download via SJ Downloader&rdquo; button automatically passes the active video link as <code className="font-mono text-zinc-200">?url=...</code>.
+          </p>
+        </div>
+
+        <form onSubmit={handleSaveDownloaderUrl} className="space-y-3">
+          <label htmlFor="sj-downloader-url" className="block text-xs font-medium text-zinc-300">
+            SJ Downloader URL
+          </label>
+          <div className="flex flex-col gap-2.5 sm:flex-row">
+            <input
+              id="sj-downloader-url"
+              type="url"
+              autoComplete="off"
+              value={downloaderUrlDraft}
+              onChange={(e) => setDownloaderUrlDraft(e.target.value)}
+              placeholder="https://sj-downloader.your-account.workers.dev"
+              className="min-h-[44px] flex-1 rounded-lg border border-white/10 bg-zinc-950 px-3.5 font-mono text-sm text-white placeholder-zinc-500 focus:border-[#e50914] focus:outline-none"
+            />
+            <button
+              type="submit"
+              className="inline-flex min-h-[44px] shrink-0 cursor-pointer items-center justify-center rounded-lg bg-[#e50914] px-5 text-sm font-semibold text-white transition-colors hover:bg-[#c80711]"
+            >
+              Save URL
+            </button>
+          </div>
+        </form>
+
+        <p className="border-t border-white/5 pt-3 text-xs text-zinc-400">
+          Active URL:{' '}
+          <span className="font-mono text-zinc-200">{effectiveDownloaderUrl}</span>
+        </p>
+
+        {downloaderResult ? (
+          <p
+            className={`text-xs ${
+              downloaderResult.ok ? 'text-emerald-400' : 'text-amber-300'
+            }`}
+          >
+            {downloaderResult.message}
+          </p>
+        ) : null}
       </section>
 
       {/* Custom Stream / M3U Launcher */}
