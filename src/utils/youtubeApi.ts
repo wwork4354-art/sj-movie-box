@@ -1,7 +1,7 @@
 import type { YouTubeLongVideo } from '../types';
 import { getCached, hashKeyPart, setCached } from './cache';
 import { isTextFamilySafe } from './safeFilter';
-import { cleanRequestedTitle, scoreTitleMatch } from './titleMatch';
+import { cleanRequestedTitle, isUnwantedCartoonResult, scoreTitleMatch } from './titleMatch';
 
 const YT_API_BASE = 'https://www.googleapis.com/youtube/v3';
 const YT_CACHE_TTL = 20 * 60 * 1000;
@@ -155,6 +155,10 @@ async function executeYouTubeSearch(
     if (!videoId || !/^[a-zA-Z0-9_-]{11}$/.test(videoId)) continue;
     if (LOW_QUALITY_OR_FAKE_REGEX.test(title)) continue;
     if (!isTextFamilySafe(title) || !isTextFamilySafe(desc) || !isTextFamilySafe(channel)) {
+      continue;
+    }
+
+    if (isUnwantedCartoonResult(targetTitle, title)) {
       continue;
     }
 

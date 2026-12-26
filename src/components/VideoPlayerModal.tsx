@@ -709,22 +709,40 @@ export function VideoPlayerModal({
     return `${base} full movie`;
   };
 
+  const isArchiveOrigin = Boolean(
+    session.archiveIdentifier || session.mediaItem?.source === 'archive' || hasDirectMp4
+  );
+
+  const getValidOfficialTrailerId = (): string | null => {
+    const candidate = activeYoutubeId || session.youtubeId || null;
+    if (!candidate) return null;
+    if (failedYtIdsRef.current.has(candidate)) return null;
+    if (
+      candidate === 'aqz-KE-bpKQ' &&
+      !/big\s*buck\s*bunny/i.test(requestedExactTitle)
+    ) {
+      return null;
+    }
+    return candidate;
+  };
+
   const triggerSmartFallbackToDailymotionOrArchive = async (reason: string) => {
     const EXACT_MISSING_MSG =
-      'Exact full movie not yet available on free stream — switching to Official Trailer / Dailymotion';
+      'No exact full movie match found on YouTube — switching to Dailymotion / Official Trailer instead of an unrelated video.';
     setDmLoading(true);
     setDmNotice(null);
     setYtFallbackNotice(null);
 
-    // 1) Try Dailymotion with strict exact-title matching
+    // 1) Try Dailymotion (limit=5+) with strict exact-title matching & cartoon rejection
     const dmRes = await searchDailymotionLongVideos(
       buildDmQueryForTitle(),
       undefined,
-      15,
+      5,
       { expectedTitle: requestedExactTitle }
     );
+    setDmLoading(false);
+
     if (!dmRes.error && dmRes.videos.length > 0) {
-      setDmLoading(false);
       setDmMatches(dmRes.videos);
       setActiveDmId(dmRes.videos[0].id);
       setActiveSubtitle(
@@ -733,46 +751,25 @@ export function VideoPlayerModal({
       setYtEmbedError(null);
       setPlayMode('dailymotion');
       setYtFallbackNotice(
-        'Exact full movie not yet available on YouTube — switching to Dailymotion exact match.'
+        'Exact full movie not yet available on YouTube — switched to exact Dailymotion match.'
       );
       return;
     }
 
-    // 2) Try Internet Archive public-domain MP4 with strict exact-title matching
-    const kind = session.mediaItem?.category === 'cartoon' ? 'cartoon' : 'all';
-    const arcMatches = await searchArchiveOrgSafe(requestedExactTitle, kind);
-    if (arcMatches.length > 0) {
-      const mp4 = await resolveArchiveMp4Url(arcMatches[0].identifier, selectedQuality.tier);
-      if (mp4) {
-        setDmLoading(false);
-        setArchiveMatches(arcMatches);
-        setActiveArchiveId(arcMatches[0].identifier);
-        setActiveDirectUrl(mp4);
-        setActiveSubtitle(
-          `${arcMatches[0].year} · Internet Archive MP4 (${selectedQuality.badge})`
-        );
-        setYtEmbedError(null);
-        setPlayMode('mp4');
-        setYtFallbackNotice(
-          'Exact full movie not yet available on YouTube — switched to exact Archive.org MP4.'
-        );
-        return;
-      }
-    }
-
-    setDmLoading(false);
-
-    // 3) If an official trailer exists and hasn't failed embed, switch transparently to it
-    const trailerId = activeYoutubeId || session.youtubeId;
-    if (trailerId && !failedYtIdsRef.current.has(trailerId)) {
+    // 2) Never fall back to Archive.org for TMDB movies, dramas, or songs!
+    // Play the real Official Trailer if available (never Big Buck Bunny demo cartoon).
+    const trailerId = getValidOfficialTrailerId();
+    if (trailerId) {
       setActiveYoutubeId(trailerId);
       setYtEmbedError(null);
       setPlayMode('trailer');
-      setYtFallbackNotice(EXACT_MISSING_MSG);
+      setYtFallbackNotice(
+        'No exact full movie stream found on YouTube or Dailymotion — playing Official Trailer instead.'
+      );
       return;
     }
 
-    // 4) Never play a wrong movie: show clear fallback status with manual recovery buttons
+    // 3) Never play an unrelated cartoon or wrong movie: show crisp recovery screen.
     setYtEmbedError({
       videoId: activeYtVideoId || 'unavailable',
       reason: `${EXACT_MISSING_MSG} (${reason})`,
@@ -801,7 +798,7 @@ export function VideoPlayerModal({
         setYtEmbedError({
           videoId: 'no-api-key',
           reason:
-            'Add VITE_YOUTUBE_API_KEY in Settings for direct YouTube search, or watch immediately on Dailymotion / Archive.org MP4.',
+            'Add VITE_YOUTUBE_API_KEY in Settings for direct YouTube search, or switch to Dailymotion / Official Trailer.',
         });
       }
       return;
@@ -890,7 +887,7 @@ export function VideoPlayerModal({
     setYtEmbedError({ videoId: failedId, reason });
   };
 
-  // 1-click "Switch to Dailymotion / Archive.org MP4" recovery action
+  // 1-click "Switch to Dailymotion / Official Trailer" recovery action (never auto-plays Archive.org)
   const handleSwitchToDailymotionOrArchive = async () => {
     setYtEmbedError(null);
     setYtFallbackNotice(null);
@@ -906,7 +903,7 @@ export function VideoPlayerModal({
     const dmRes = await searchDailymotionLongVideos(
       buildDmQueryForTitle(),
       undefined,
-      15,
+      5,
       { expectedTitle: requestedExactTitle }
     );
     setDmLoading(false);
@@ -919,8 +916,19 @@ export function VideoPlayerModal({
       return;
     }
 
-    // Automatically chain to Archive.org MP4 when Dailymotion has no exact match
-    await handleFindArchiveMp4();
+    const trailerId = getValidOfficialTrailerId();
+    if (trailerId) {
+      setActiveYoutubeId(trailerId);
+      setPlayMode('trailer');
+      setYtFallbackNotice(
+        'No exact Dailymotion match found — playing Official Trailer instead.'
+      );
+      return;
+    }
+
+    setDmNotice(
+      `No exact family-safe copy of "${requestedExactTitle}" was found on Dailymotion. Try Official Trailer or YouTube search.`
+    );
   };
 
   // Search Internet Archive (no API key needed) for direct public-domain full MP4 copies of this title
@@ -991,7 +999,7 @@ export function VideoPlayerModal({
     setDmLoading(true);
     setDmNotice(null);
     const dmQuery = buildDmQueryForTitle();
-    const res = await searchDailymotionLongVideos(dmQuery, undefined, 15, {
+    const res = await searchDailymotionLongVideos(dmQuery, undefined, 5, {
       expectedTitle: requestedExactTitle,
     });
     setDmLoading(false);
@@ -1002,7 +1010,7 @@ export function VideoPlayerModal({
     setDmMatches(res.videos);
     if (res.videos.length === 0) {
       setDmNotice(
-        `No exact family-safe copy of "${requestedExactTitle}" was found on Dailymotion. Try YouTube Full-Length or Archive.org MP4.`
+        `No exact family-safe copy of "${requestedExactTitle}" was found on Dailymotion. Try YouTube Full-Length or Official Trailer.`
       );
       return;
     }
@@ -1301,18 +1309,20 @@ export function VideoPlayerModal({
                 <span>Watch on Dailymotion</span>
               </button>
 
-              <button
-                type="button"
-                onClick={() => void handleFindArchiveMp4()}
-                className={`inline-flex min-h-[34px] cursor-pointer items-center gap-1.5 rounded-md px-3 text-xs font-semibold transition-colors ${
-                  playMode === 'mp4'
-                    ? 'bg-[#e50914] text-white'
-                    : 'text-zinc-400 hover:text-white'
-                }`}
-              >
-                <Film className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>{hasDirectMp4 ? 'Full MP4 (Direct)' : 'Archive.org MP4'}</span>
-              </button>
+              {isArchiveOrigin ? (
+                <button
+                  type="button"
+                  onClick={() => void handleFindArchiveMp4()}
+                  className={`inline-flex min-h-[34px] cursor-pointer items-center gap-1.5 rounded-md px-3 text-xs font-semibold transition-colors ${
+                    playMode === 'mp4'
+                      ? 'bg-[#e50914] text-white'
+                      : 'text-zinc-400 hover:text-white'
+                  }`}
+                >
+                  <Film className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>{hasDirectMp4 ? 'Classic Archive.org MP4' : 'Archive.org MP4'}</span>
+                </button>
+              ) : null}
 
               <button
                 type="button"
@@ -1349,7 +1359,7 @@ export function VideoPlayerModal({
                   className="inline-flex min-h-[34px] shrink-0 cursor-pointer items-center gap-1.5 rounded-lg border border-amber-400/35 bg-amber-500/15 px-3 text-xs font-semibold text-amber-200 transition-colors hover:bg-amber-500/25 hover:text-amber-100"
                 >
                   <Tv className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>Switch to Dailymotion / Archive.org MP4</span>
+                  <span>Switch to Dailymotion</span>
                 </button>
                 <a
                   href={
@@ -1726,16 +1736,24 @@ export function VideoPlayerModal({
                   className="inline-flex min-h-[42px] cursor-pointer items-center gap-2 rounded-lg bg-[#e50914] px-4 text-xs font-semibold text-white transition-colors hover:bg-[#c80711]"
                 >
                   <Tv className="h-4 w-4" aria-hidden="true" />
-                  <span>Switch to Dailymotion / Archive.org MP4</span>
+                  <span>Switch to Dailymotion</span>
                 </button>
-                <button
-                  type="button"
-                  onClick={() => void handleFindArchiveMp4()}
-                  className="inline-flex min-h-[42px] cursor-pointer items-center gap-2 rounded-lg border border-white/15 bg-zinc-900 px-4 text-xs font-semibold text-zinc-100 transition-colors hover:bg-zinc-800"
-                >
-                  <Film className="h-4 w-4" aria-hidden="true" />
-                  <span>Archive.org MP4</span>
-                </button>
+                {getValidOfficialTrailerId() ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const tid = getValidOfficialTrailerId();
+                      if (!tid) return;
+                      setActiveYoutubeId(tid);
+                      setYtEmbedError(null);
+                      setPlayMode('trailer');
+                    }}
+                    className="inline-flex min-h-[42px] cursor-pointer items-center gap-2 rounded-lg border border-white/15 bg-zinc-900 px-4 text-xs font-semibold text-zinc-100 transition-colors hover:bg-zinc-800"
+                  >
+                    <Play className="h-4 w-4 fill-current" aria-hidden="true" />
+                    <span>Official Trailer</span>
+                  </button>
+                ) : null}
                 <a
                   href={
                     playMode === 'trailer' && activeYoutubeId
@@ -1790,7 +1808,7 @@ export function VideoPlayerModal({
               <p className="text-sm text-zinc-400">
                 {session.isCustomStream
                   ? 'Supports HLS (.m3u8), M3U playlists, direct MP4/WebM links, and safe YouTube links in landscape fullscreen.'
-                  : 'You can switch immediately between Dailymotion, Archive.org MP4, Vimeo HD, or YouTube.'}
+                  : 'Searching YouTube first, then Dailymotion or Official Trailer for an exact match.'}
               </p>
               {!session.isCustomStream && !isMusicSession ? (
                 <button
@@ -1799,7 +1817,7 @@ export function VideoPlayerModal({
                   className="inline-flex min-h-[40px] cursor-pointer items-center gap-2 rounded-lg bg-[#e50914] px-4 text-xs font-semibold text-white hover:bg-[#c80711]"
                 >
                   <Tv className="h-4 w-4" aria-hidden="true" />
-                  <span>Switch to Dailymotion / Archive.org MP4</span>
+                  <span>Switch to Dailymotion</span>
                 </button>
               ) : null}
             </div>
@@ -1810,13 +1828,21 @@ export function VideoPlayerModal({
             <div className="absolute left-3 right-28 top-3 z-10 flex flex-wrap items-center gap-2 rounded-lg border border-amber-400/35 bg-zinc-950/90 px-3 py-2 text-xs text-amber-100 shadow-lg backdrop-blur-md">
               <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-amber-300" aria-hidden="true" />
               <span className="flex-1 truncate">{ytFallbackNotice}</span>
-              <button
-                type="button"
-                onClick={() => void handleFindArchiveMp4()}
-                className="shrink-0 cursor-pointer font-semibold text-amber-300 underline decoration-amber-400/50 underline-offset-2 hover:text-amber-200"
-              >
-                Try Archive.org MP4
-              </button>
+              {getValidOfficialTrailerId() && playMode !== 'trailer' ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const tid = getValidOfficialTrailerId();
+                    if (!tid) return;
+                    setActiveYoutubeId(tid);
+                    setYtEmbedError(null);
+                    setPlayMode('trailer');
+                  }}
+                  className="shrink-0 cursor-pointer font-semibold text-amber-300 underline decoration-amber-400/50 underline-offset-2 hover:text-amber-200"
+                >
+                  Play Official Trailer
+                </button>
+              ) : null}
               <button
                 type="button"
                 onClick={() => setYtFallbackNotice(null)}

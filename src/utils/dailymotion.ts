@@ -1,7 +1,7 @@
 import type { DailymotionVideo } from '../types';
 import { getCached, setCached } from './cache';
 import { isTextFamilySafe } from './safeFilter';
-import { cleanRequestedTitle, scoreTitleMatch } from './titleMatch';
+import { cleanRequestedTitle, isUnwantedCartoonResult, scoreTitleMatch } from './titleMatch';
 
 const DM_API_BASE = 'https://api.dailymotion.com/videos';
 const DM_CACHE_TTL = 15 * 60 * 1000;
@@ -137,6 +137,7 @@ export async function searchDailymotionLongVideos(
 
       let matchScore = 100;
       if (expectedTitle) {
+        if (isUnwantedCartoonResult(expectedTitle, title)) continue;
         const match = scoreTitleMatch(expectedTitle, title);
         if (!match.matched) continue;
         matchScore = match.score;

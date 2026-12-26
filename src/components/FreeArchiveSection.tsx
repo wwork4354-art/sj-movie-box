@@ -117,10 +117,10 @@ export function FreeArchiveSection({
             <span>Internet Archive Public Domain · Direct MP4 &amp; 1-Click Download</span>
           </p>
           <h2 className="font-display text-xl font-bold tracking-tight text-white sm:text-2xl">
-            Archive Full Movies &amp; Cartoons (MP4)
+            Classic Archive.org (Public Domain MP4)
           </h2>
           <p className="max-w-2xl text-xs text-zinc-400 sm:text-sm">
-            Watch complete public-domain full-length movies and classic cartoons directly in full-screen landscape or download the MP4 file in one click.
+            Dedicated library for public-domain classic movies and cartoons — completely separate from TMDB movies, dramas, and songs.
           </p>
         </div>
 

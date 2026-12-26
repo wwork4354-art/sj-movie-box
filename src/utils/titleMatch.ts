@@ -306,3 +306,22 @@ export function scoreTitleMatch(
 export function matchesExactTitle(requestedTitle: string, candidateTitle: string): boolean {
   return scoreTitleMatch(requestedTitle, candidateTitle).matched;
 }
+
+const UNWANTED_CARTOON_REGEX =
+  /\b(big\s*buck\s*bunny|elephants\s*dream|sintel|tears\s*of\s*steel|cartoon|cartoons|nursery\s*rhyme|nursery\s*rhymes|cocomelon|peppa\s*pig|tom\s*and\s*jerry|doraemon|motu\s*patlu)\b/i;
+
+const CARTOON_INTENT_REGEX =
+  /\b(cartoon|cartoons|animation|animated|anime|kids|bunny|doraemon|motu\s*patlu|tom\s*and\s*jerry|disney|pixar|ben\s*10|sintel|tears\s*of\s*steel|elephants\s*dream)\b/i;
+
+/**
+ * Blocks unrelated cartoon/animation/demo uploads when the user requested a real movie, drama, or song.
+ */
+export function isUnwantedCartoonResult(
+  requestedTitle: string,
+  candidateTitle: string
+): boolean {
+  if (!requestedTitle.trim() || CARTOON_INTENT_REGEX.test(requestedTitle)) {
+    return false;
+  }
+  return UNWANTED_CARTOON_REGEX.test(candidateTitle);
+}

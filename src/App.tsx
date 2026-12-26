@@ -375,7 +375,7 @@ export default function App() {
       title: item.title,
       subtitle: `${item.year} · ${item.genre} · ${item.ageRating}`,
       overview: item.overview,
-      youtubeId: initialYt || (item.source === 'curated' ? 'aqz-KE-bpKQ' : undefined),
+      youtubeId: initialYt || undefined,
       directVideoUrl: item.directVideoUrl,
       initialMode: item.directVideoUrl
         ? 'mp4'
@@ -399,7 +399,7 @@ export default function App() {
             if (!prev || prev.mediaItem?.id !== item.id) return prev;
             return {
               ...prev,
-              youtubeId: details.youtubeId || 'aqz-KE-bpKQ',
+              youtubeId: details.youtubeId || prev.youtubeId,
             };
           });
         }
@@ -525,7 +525,7 @@ export default function App() {
     setPlayerSession({
       title: entry.title,
       subtitle: entry.subtitle,
-      youtubeId: entry.youtubeId || 'aqz-KE-bpKQ',
+      youtubeId: entry.youtubeId || undefined,
       directVideoUrl: entry.directVideoUrl,
       dailymotionId: entry.dailymotionId,
       vimeoId: entry.vimeoId,
@@ -535,7 +535,7 @@ export default function App() {
           ? 'dailymotion'
           : entry.directVideoUrl
             ? 'mp4'
-            : undefined,
+            : 'full',
     });
   };
 
