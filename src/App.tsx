@@ -31,7 +31,7 @@ import { getEffectiveJamendoClientId } from './utils/jamendo';
 import { filterMediaItems } from './utils/safeFilter';
 import { fetchAutoUpdatingTmdbCatalog, fetchTmdbDetails } from './utils/tmdb';
 import { getEffectiveVimeoToken } from './utils/vimeo';
-import { getEffectiveYoutubeApiKey } from './utils/youtubeApi';
+import { getEffectiveYoutubeApiKey, isMusicSearchQuery } from './utils/youtubeApi';
 import { AuthGate } from './components/AuthGate';
 import { BottomNav } from './components/BottomNav';
 import { DailymotionSection } from './components/DailymotionSection';
@@ -526,19 +526,25 @@ export default function App() {
     });
   };
 
-  const openYouTubeSearchPlayer = (searchQuery: string) => {
+  const openYouTubeSearchPlayer = (searchQuery: string, options?: { isMusic?: boolean }) => {
     const cleaned = searchQuery.trim();
     if (!cleaned) return;
     setSelectedMedia(null);
     setPlayerQuality(preferences.defaultQuality);
     setPlayerLanguage(preferences.defaultLanguage);
-    const enrichedQuery = /\b(full|episode|song|quran|surah|trailer|cartoon)\b/i.test(cleaned)
-      ? `${cleaned} official`
-      : `${cleaned} full movie OR full episode official`;
+    const musicIntent = Boolean(options?.isMusic) || isMusicSearchQuery(cleaned);
+    const enrichedQuery = musicIntent
+      ? cleaned
+      : /\b(full|episode|trailer|cartoon)\b/i.test(cleaned)
+        ? `${cleaned} official`
+        : `${cleaned} full movie OR full episode official`;
     setPlayerSession({
       title: cleaned,
-      subtitle: 'Auto-playing official full-length YouTube upload · Family-Safe',
+      subtitle: musicIntent
+        ? 'Auto-playing official music video / audio (3–6 min) · Family-Safe'
+        : 'Auto-playing official full-length YouTube upload · Family-Safe',
       customSearchQuery: enrichedQuery,
+      isMusicSearch: musicIntent,
       initialMode: 'full',
     });
   };
@@ -862,6 +868,7 @@ export default function App() {
             savedIds={savedIds}
             downloadedIds={downloadedIds}
             onPlayTrack={openTrackPlayer}
+            onPlayYouTubeSearch={(q) => openYouTubeSearchPlayer(q, { isMusic: true })}
             onToggleSaveTrack={toggleSaveTrack}
             onDownloadTrack={(track) => enqueueDownload(trackToVault(track))}
             onNotify={showToast}

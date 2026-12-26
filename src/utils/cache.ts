@@ -1,3 +1,5 @@
+import { isLowMemoryDevice } from './devicePerf';
+
 interface CacheEntry<T> {
   value: T;
   expiresAt: number;
@@ -5,7 +7,15 @@ interface CacheEntry<T> {
 
 const CACHE_PREFIX = 'sj_cache_v1:';
 const memoryCache = new Map<string, CacheEntry<unknown>>();
-const MAX_LOCAL_ITEMS = 60;
+
+function getCacheLimits() {
+  const lowMem = isLowMemoryDevice();
+  return {
+    maxMemoryItems: lowMem ? 24 : 50,
+    maxLocalItems: lowMem ? 24 : 50,
+    maxLocalBytes: lowMem ? 512 * 1024 : 1536 * 1024, // 512 KB on 2GB RAM, 1.5 MB otherwise
+  };
+}
 
 /**
  * Simple deterministic hash so API keys/tokens aren't written raw into cache keys.
@@ -19,10 +29,28 @@ export function hashKeyPart(input: string): string {
   return (h >>> 0).toString(36);
 }
 
+function pruneMemoryCache(): void {
+  const { maxMemoryItems } = getCacheLimits();
+  const now = Date.now();
+  for (const [k, entry] of memoryCache.entries()) {
+    if (entry.expiresAt <= now) {
+      memoryCache.delete(k);
+    }
+  }
+  while (memoryCache.size > maxMemoryItems) {
+    const oldestKey = memoryCache.keys().next().value;
+    if (!oldestKey) break;
+    memoryCache.delete(oldestKey);
+  }
+}
+
 function pruneLocalStorage(): void {
   try {
-    const keys: { key: string; expiresAt: number }[] = [];
+    const { maxLocalItems, maxLocalBytes } = getCacheLimits();
+    const keys: { key: string; expiresAt: number; size: number }[] = [];
     const now = Date.now();
+    let totalBytes = 0;
+
     for (let i = 0; i < window.localStorage.length; i++) {
       const k = window.localStorage.key(i);
       if (!k || !k.startsWith(CACHE_PREFIX)) continue;
@@ -33,17 +61,25 @@ function pruneLocalStorage(): void {
         if (!parsed.expiresAt || parsed.expiresAt <= now) {
           window.localStorage.removeItem(k);
         } else {
-          keys.push({ key: k, expiresAt: parsed.expiresAt });
+          const size = raw.length * 2; // approx UTF-16 byte size
+          totalBytes += size;
+          keys.push({ key: k, expiresAt: parsed.expiresAt, size });
         }
       } catch {
         window.localStorage.removeItem(k);
       }
     }
-    if (keys.length > MAX_LOCAL_ITEMS) {
+
+    if (keys.length > maxLocalItems || totalBytes > maxLocalBytes) {
       keys.sort((a, b) => a.expiresAt - b.expiresAt);
-      const removeCount = keys.length - MAX_LOCAL_ITEMS;
-      for (let i = 0; i < removeCount; i++) {
-        window.localStorage.removeItem(keys[i].key);
+      let idx = 0;
+      while (
+        idx < keys.length &&
+        (keys.length - idx > maxLocalItems || totalBytes > maxLocalBytes)
+      ) {
+        window.localStorage.removeItem(keys[idx].key);
+        totalBytes -= keys[idx].size;
+        idx += 1;
       }
     }
   } catch {
@@ -58,6 +94,9 @@ export function getCached<T>(key: string): T | null {
   const mem = memoryCache.get(key);
   if (mem) {
     if (mem.expiresAt > now) {
+      // Refresh insertion order for lightweight LRU behavior
+      memoryCache.delete(key);
+      memoryCache.set(key, mem);
       return mem.value as T;
     }
     memoryCache.delete(key);
@@ -73,8 +112,9 @@ export function getCached<T>(key: string): T | null {
       window.localStorage.removeItem(CACHE_PREFIX + key);
       return null;
     }
-    // Warm in-memory tier for subsequent instant reads
+    // Warm in-memory tier within strict size cap
     memoryCache.set(key, parsed);
+    pruneMemoryCache();
     return parsed.value;
   } catch {
     return null;
@@ -86,12 +126,20 @@ export function setCached<T>(key: string, value: T, ttlMs: number): void {
     value,
     expiresAt: Date.now() + ttlMs,
   };
+  memoryCache.delete(key);
   memoryCache.set(key, entry);
+  pruneMemoryCache();
 
   if (typeof window === 'undefined') return;
   try {
+    const { maxLocalBytes } = getCacheLimits();
     const serialized = JSON.stringify(entry);
+    // Skip persisting oversized single payloads on low-memory devices
+    if (serialized.length * 2 > maxLocalBytes / 2) {
+      return;
+    }
     window.localStorage.setItem(CACHE_PREFIX + key, serialized);
+    pruneLocalStorage();
   } catch {
     // Quota hit — prune expired/oldest entries and retry once
     pruneLocalStorage();

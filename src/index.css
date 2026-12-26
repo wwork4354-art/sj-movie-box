@@ -85,3 +85,26 @@
   background-image: radial-gradient(rgba(255, 255, 255, 0.04) 1px, transparent 0);
   background-size: 18px 18px;
 }
+
+/* Skip painting offscreen horizontal rows until scrolled near viewport */
+.perf-row {
+  content-visibility: auto;
+  contain-intrinsic-size: 0 320px;
+}
+
+/* Ultra-light 2GB RAM mode: disable expensive GPU backdrop blurs & heavy animations */
+html.low-mem *,
+html.low-mem *::before,
+html.low-mem *::after {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  transition-duration: 0.01ms !important;
+  animation-duration: 0.01ms !important;
+  animation-iteration-count: 1 !important;
+}
+
+html.low-mem .blur-sm,
+html.low-mem .blur-md {
+  filter: none !important;
+}
+

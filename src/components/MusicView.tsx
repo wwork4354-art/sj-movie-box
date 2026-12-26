@@ -11,6 +11,7 @@ interface MusicViewProps {
   savedIds: Set<string>;
   downloadedIds: Set<string>;
   onPlayTrack: (track: MusicTrack) => void;
+  onPlayYouTubeSearch: (query: string) => void;
   onToggleSaveTrack: (track: MusicTrack) => void;
   onDownloadTrack: (track: MusicTrack) => void;
   onNotify: (msg: string) => void;
@@ -21,6 +22,7 @@ export function MusicView({
   savedIds,
   downloadedIds,
   onPlayTrack,
+  onPlayYouTubeSearch,
   onToggleSaveTrack,
   onDownloadTrack,
   onNotify,
@@ -84,29 +86,48 @@ export function MusicView({
             Trending Punjabi, Hindi, Urdu, and English official videos alongside serene full Surah recitations — playable instantly in landscape fullscreen.
           </p>
 
-          <div className="relative max-w-xl pt-2">
-            <Search
-              className="pointer-events-none absolute left-3.5 top-1/2 mt-1 h-4 w-4 -translate-y-1/2 text-zinc-400"
-              aria-hidden="true"
-            />
-            <input
-              type="search"
-              value={query}
-              onChange={(e) => handleQueryChange(e.target.value)}
-              placeholder="Search Punjabi, Hindi, Urdu, English songs or Surah..."
-              className="min-h-[46px] w-full rounded-xl border border-white/15 bg-zinc-950/90 pl-10 pr-10 text-sm text-white placeholder-zinc-500 backdrop-blur-sm focus:border-[#e50914] focus:outline-none"
-            />
-            {query ? (
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (check.safe && check.cleaned) {
+                onPlayYouTubeSearch(check.cleaned);
+              }
+            }}
+            className="flex max-w-xl flex-col gap-2 pt-2 sm:flex-row"
+          >
+            <div className="relative flex-1">
+              <Search
+                className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-zinc-400"
+                aria-hidden="true"
+              />
+              <input
+                type="search"
+                value={query}
+                onChange={(e) => handleQueryChange(e.target.value)}
+                placeholder="Search any song, naat, qawwali, or Surah..."
+                className="min-h-[46px] w-full rounded-xl border border-white/15 bg-zinc-950/90 pl-10 pr-10 text-sm text-white placeholder-zinc-500 backdrop-blur-sm focus:border-[#e50914] focus:outline-none"
+              />
+              {query ? (
+                <button
+                  type="button"
+                  onClick={() => handleQueryChange('')}
+                  aria-label="Clear search"
+                  className="absolute right-2.5 top-1/2 flex h-8 w-8 -translate-y-1/2 cursor-pointer items-center justify-center rounded-lg text-zinc-400 hover:bg-white/10 hover:text-white"
+                >
+                  <X className="h-4 w-4" aria-hidden="true" />
+                </button>
+              ) : null}
+            </div>
+            {check.safe && check.cleaned ? (
               <button
-                type="button"
-                onClick={() => handleQueryChange('')}
-                aria-label="Clear search"
-                className="absolute right-2.5 top-1/2 mt-1 flex h-8 w-8 -translate-y-1/2 cursor-pointer items-center justify-center rounded-lg text-zinc-400 hover:bg-white/10 hover:text-white"
+                type="submit"
+                className="inline-flex min-h-[46px] shrink-0 cursor-pointer items-center justify-center gap-2 rounded-xl bg-[#e50914] px-5 text-sm font-semibold text-white transition-colors hover:bg-[#c80711]"
               >
-                <X className="h-4 w-4" aria-hidden="true" />
+                <Play className="h-4 w-4 fill-current" aria-hidden="true" />
+                <span>Play Song</span>
               </button>
             ) : null}
-          </div>
+          </form>
         </div>
       </section>
 
@@ -230,20 +251,30 @@ export function MusicView({
               No curated tracks match &ldquo;{query}&rdquo;
             </p>
             <p className="text-xs text-zinc-400">
-              You can search YouTube directly in safe mode or paste any official YouTube video URL inside the &ldquo;Play Link&rdquo; player.
+              Play the official music video or audio directly inside SJ Movie Box (using YouTube Music category &amp; flexible duration).
             </p>
             {check.cleaned ? (
-              <a
-                href={`https://www.youtube.com/results?search_query=${encodeURIComponent(
-                  `${check.cleaned} official family friendly`
-                )}`}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex min-h-[40px] items-center gap-2 rounded-lg border border-white/15 bg-zinc-900 px-4 text-xs font-medium text-white hover:bg-zinc-800"
-              >
-                <span>Search YouTube</span>
-                <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
-              </a>
+              <div className="flex flex-wrap items-center justify-center gap-2.5 pt-1">
+                <button
+                  type="button"
+                  onClick={() => onPlayYouTubeSearch(check.cleaned)}
+                  className="inline-flex min-h-[40px] cursor-pointer items-center gap-2 rounded-lg bg-[#e50914] px-4 text-xs font-semibold text-white transition-colors hover:bg-[#c80711]"
+                >
+                  <Play className="h-3.5 w-3.5 fill-current" aria-hidden="true" />
+                  <span>Play &ldquo;{check.cleaned}&rdquo; Here</span>
+                </button>
+                <a
+                  href={`https://www.youtube.com/results?search_query=${encodeURIComponent(
+                    `${check.cleaned} official family friendly`
+                  )}`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex min-h-[40px] items-center gap-2 rounded-lg border border-white/15 bg-zinc-900 px-4 text-xs font-medium text-white hover:bg-zinc-800"
+                >
+                  <span>Search YouTube</span>
+                  <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+                </a>
+              </div>
             ) : null}
           </div>
         ) : null}

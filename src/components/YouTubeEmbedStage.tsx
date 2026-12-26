@@ -112,6 +112,7 @@ export function YouTubeEmbedStage({
   onEmbedError,
 }: YouTubeEmbedStageProps) {
   const hostRef = useRef<HTMLDivElement>(null);
+  const plainIframeRef = useRef<HTMLIFrameElement>(null);
   const playerRef = useRef<YouTubePlayerInstance | null>(null);
   const onErrorRef = useRef(onEmbedError);
   onErrorRef.current = onEmbedError;
@@ -187,8 +188,33 @@ export function YouTubeEmbedStage({
         // ignore teardown errors
       }
       playerRef.current = null;
+      if (hostRef.current) {
+        const iframes = hostRef.current.querySelectorAll('iframe');
+        iframes.forEach((frame) => {
+          try {
+            frame.src = 'about:blank';
+          } catch {
+            // ignore blanking errors
+          }
+          frame.remove();
+        });
+        hostRef.current.innerHTML = '';
+      }
     };
   }, [videoId, langCode, vq]);
+
+  useEffect(() => {
+    const frame = plainIframeRef.current;
+    return () => {
+      if (frame) {
+        try {
+          frame.src = 'about:blank';
+        } catch {
+          // ignore blanking errors
+        }
+      }
+    };
+  }, [usePlainIframe, videoId]);
 
   if (usePlainIframe) {
     const originParam =
@@ -205,6 +231,7 @@ export function YouTubeEmbedStage({
 
     return (
       <iframe
+        ref={plainIframeRef}
         src={src}
         title={title}
         allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; fullscreen; web-share"

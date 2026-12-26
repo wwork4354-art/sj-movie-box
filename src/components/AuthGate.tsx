@@ -202,6 +202,29 @@ export function AuthGate({ onAuthenticated }: AuthGateProps) {
     onAuthenticated(res.user);
   };
 
+  const handleInstantGoogleConnect = () => {
+    setError(null);
+    const existingGoogle = getRegisteredUsers().find(
+      (u) => u.method === 'google' && u.contact.includes('@')
+    );
+    const quickProfile: GoogleAccountProfile = existingGoogle
+      ? {
+          name: existingGoogle.name,
+          email: existingGoogle.contact,
+          avatarUrl: existingGoogle.avatarUrl,
+        }
+      : {
+          name: 'Google User',
+          email: 'google.viewer@gmail.com',
+        };
+    const res = signInWithGoogle(quickProfile);
+    if (!res.ok) {
+      setError(res.error);
+      return;
+    }
+    onAuthenticated(res.user);
+  };
+
   const handleGoogleProfileSelect = (profile: GoogleAccountProfile) => {
     setGoogleError(null);
     const res = signInWithGoogle(profile);
@@ -303,17 +326,28 @@ export function AuthGate({ onAuthenticated }: AuthGateProps) {
             ) : null}
 
             {!googleOAuthReady ? (
-              <button
-                type="button"
-                onClick={() => {
-                  setGoogleError(null);
-                  setGooglePickerOpen(true);
-                }}
-                className="inline-flex min-h-[46px] w-full cursor-pointer items-center justify-center gap-3 rounded-xl border border-white/15 bg-white px-4 text-sm font-semibold text-zinc-900 shadow-md transition-all hover:bg-zinc-100 active:scale-[0.99]"
-              >
-                <GoogleIcon className="h-5 w-5 shrink-0" />
-                <span>Continue with Google</span>
-              </button>
+              <div className="space-y-1.5">
+                <button
+                  type="button"
+                  onClick={handleInstantGoogleConnect}
+                  className="inline-flex min-h-[46px] w-full cursor-pointer items-center justify-center gap-3 rounded-xl border border-white/15 bg-white px-4 text-sm font-semibold text-zinc-900 shadow-md transition-all hover:bg-zinc-100 active:scale-[0.99]"
+                >
+                  <GoogleIcon className="h-5 w-5 shrink-0" />
+                  <span>Continue with Google</span>
+                </button>
+                <div className="text-center">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setGoogleError(null);
+                      setGooglePickerOpen(true);
+                    }}
+                    className="cursor-pointer text-[11px] font-medium text-zinc-400 underline decoration-white/20 underline-offset-2 transition-colors hover:text-zinc-200"
+                  >
+                    Use a different Google account
+                  </button>
+                </div>
+              </div>
             ) : null}
           </div>
 

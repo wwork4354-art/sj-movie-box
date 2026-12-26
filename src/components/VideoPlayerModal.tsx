@@ -58,7 +58,7 @@ import {
   buildVimeoWatchUrl,
   searchVimeoSafeVideos,
 } from '../utils/vimeo';
-import { searchYouTubeLongVideos } from '../utils/youtubeApi';
+import { isMusicSearchQuery, searchYouTubeLongVideos } from '../utils/youtubeApi';
 import { YouTubeEmbedStage } from './YouTubeEmbedStage';
 
 interface VideoPlayerModalProps {
@@ -92,10 +92,14 @@ export function VideoPlayerModal({
 }: VideoPlayerModalProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
+  const embedIframeRef = useRef<HTMLIFrameElement>(null);
   const hlsRef = useRef<Hls | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const isMusicSession = Boolean(session.musicTrack);
+  const isMusicSearch =
+    Boolean(session.isMusicSearch) ||
+    isMusicSearchQuery(session.customSearchQuery || session.title);
   const hasDirectMp4 = Boolean(session.directVideoUrl);
   const isExactFullYoutube = Boolean(session.mediaItem?.playExactYoutube && session.youtubeId);
 
@@ -339,6 +343,13 @@ export function VideoPlayerModal({
         hlsRef.current.destroy();
         hlsRef.current = null;
       }
+      try {
+        video.pause();
+        video.removeAttribute('src');
+        video.load();
+      } catch {
+        // ignore media teardown errors
+      }
     };
   }, [activeDirectUrl, playMode]);
 
@@ -569,28 +580,32 @@ export function VideoPlayerModal({
 
   const fullModeLabel = isExactFullYoutube
     ? 'Search Other Sources'
-    : session.mediaItem?.category === 'pak_drama' ||
-        session.mediaItem?.category === 'turkish_drama' ||
-        session.mediaItem?.category === 'series' ||
-        session.mediaItem?.category === 'cartoon'
-      ? 'Watch Full Episode'
-      : 'Watch Full Movie';
+    : isMusicSearch
+      ? 'Play Official Song'
+      : session.mediaItem?.category === 'pak_drama' ||
+          session.mediaItem?.category === 'turkish_drama' ||
+          session.mediaItem?.category === 'series' ||
+          session.mediaItem?.category === 'cartoon'
+        ? 'Watch Full Episode'
+        : 'Watch Full Movie';
 
   const trailerTabLabel = isExactFullYoutube ? 'Play Official Full Upload' : 'Official Trailer';
 
   const baseFullSearchQuery = session.customSearchQuery
-    ? channelPreset === 'auto'
+    ? channelPreset === 'auto' || isMusicSearch
       ? session.customSearchQuery
       : buildFullYouTubeSearchQuery(
           session.customSearchQuery,
           session.mediaItem?.category,
           channelPreset
         )
-    : buildFullYouTubeSearchQuery(
-        activeTitle,
-        session.mediaItem?.category,
-        channelPreset
-      );
+    : isMusicSearch
+      ? activeTitle
+      : buildFullYouTubeSearchQuery(
+          activeTitle,
+          session.mediaItem?.category,
+          channelPreset
+        );
 
   const fullSearchQuery =
     is4KSelected && !/\b(4k|2160p|uhd|ultra\s*hd)\b/i.test(baseFullSearchQuery)
@@ -617,14 +632,40 @@ export function VideoPlayerModal({
           : null
         : null;
 
+  // Free Dailymotion / Vimeo iframe memory immediately when switching modes or closing player
+  useEffect(() => {
+    const frame = embedIframeRef.current;
+    return () => {
+      if (frame) {
+        try {
+          frame.src = 'about:blank';
+        } catch {
+          // ignore blanking errors
+        }
+      }
+    };
+  }, [iframeSrc, playMode]);
+
+  // Close Web Audio API context when modal unmounts
+  useEffect(() => {
+    return () => {
+      if (audioCtxRef.current) {
+        void audioCtxRef.current.close().catch(() => {});
+        audioCtxRef.current = null;
+      }
+    };
+  }, []);
+
   const buildDmQueryForTitle = () =>
-    session.mediaItem?.category === 'pak_drama'
-      ? `${session.title} full episode`
-      : session.mediaItem?.category === 'turkish_drama'
-        ? `${session.title} urdu dubbed full episode`
-        : session.mediaItem?.category === 'cartoon'
-          ? `${session.title} cartoon full episode`
-          : `${session.title} full movie`;
+    isMusicSearch
+      ? session.title
+      : session.mediaItem?.category === 'pak_drama'
+        ? `${session.title} full episode`
+        : session.mediaItem?.category === 'turkish_drama'
+          ? `${session.title} urdu dubbed full episode`
+          : session.mediaItem?.category === 'cartoon'
+            ? `${session.title} cartoon full episode`
+            : `${session.title} full movie`;
 
   const triggerSmartFallbackToDailymotionOrArchive = async (reason: string) => {
     setDmLoading(true);
@@ -697,6 +738,9 @@ export function VideoPlayerModal({
     void searchYouTubeLongVideos(fullSearchQuery, youtubeApiKey, controller.signal, 8, {
       videoDefinition,
       prefer4K: is4KSelected,
+      isMusic: isMusicSearch,
+      videoDuration: isMusicSearch ? 'any' : 'long',
+      videoCategoryId: isMusicSearch ? '10' : undefined,
     })
       .then((res) => {
         if (controller.signal.aborted) return;
@@ -709,14 +753,19 @@ export function VideoPlayerModal({
           if (!autoFallbackTriggeredRef.current) {
             autoFallbackTriggeredRef.current = true;
             void triggerSmartFallbackToDailymotionOrArchive(
-              res.error || 'No embeddable full-length YouTube upload was found for this title.'
+              res.error ||
+                (isMusicSearch
+                  ? 'No embeddable official music video was found on YouTube for this song.'
+                  : 'No embeddable full-length YouTube upload was found for this title.')
             );
           } else {
             setYtEmbedError({
               videoId: 'no-embeddable-match',
               reason:
                 res.error ||
-                'No embeddable full-length YouTube video matched this search.',
+                (isMusicSearch
+                  ? 'No embeddable YouTube song/audio matched this search.'
+                  : 'No embeddable full-length YouTube video matched this search.'),
             });
           }
         }
@@ -732,6 +781,7 @@ export function VideoPlayerModal({
     youtubeApiKey,
     session.isCustomStream,
     isMusicSession,
+    isMusicSearch,
     selectedQuality.tier,
     is4KSelected,
   ]);
@@ -1544,6 +1594,7 @@ export function VideoPlayerModal({
             <div className={stageFrameClass}>
               <div className={mediaScaleClass}>
                 <iframe
+                  ref={embedIframeRef}
                   key={`${playMode}-${channelPreset}-${selectedQuality.tier}-${activeVimeoId ?? 'novimeo'}-${activeDmId ?? 'nodm'}-${selectedLang.ytCode}`}
                   src={iframeSrc}
                   title={activeTitle}

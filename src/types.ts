@@ -195,6 +195,7 @@ export interface PlayerSession {
   dailymotionId?: string;
   vimeoId?: string;
   customSearchQuery?: string;
+  isMusicSearch?: boolean;
   initialMode?: 'full' | 'trailer' | 'mp4' | 'dailymotion' | 'vimeo';
   isCustomStream?: boolean;
   mediaItem?: MediaItem;

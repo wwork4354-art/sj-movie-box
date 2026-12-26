@@ -17,6 +17,7 @@ import type { AppTab, ArchiveItem, AuthUser, MediaItem, MusicTrack } from '../ty
 import { CURATED_ARCHIVE_ITEMS, resolveArchiveMp4Url } from '../utils/archive';
 import { sanitizeSearchQuery } from '../utils/safeFilter';
 import { searchTmdbSafe } from '../utils/tmdb';
+import { isMusicSearchQuery } from '../utils/youtubeApi';
 import { PosterArtwork } from './PosterArtwork';
 import { PWAInstallButton } from './PWAInstallButton';
 import { SJLogoMark } from './SJLogo';
@@ -311,7 +312,9 @@ export function Header({
     }
   };
 
+  const isMusicIntent = isMusicSearchQuery(safetyCheck.cleaned);
   const hasFullLengthIntent =
+    isMusicIntent ||
     /\b(full movie|full episode|drama|full song|full video|episode|hindi dubbed|urdu dubbed|goldmines|shemaroo|rajshri|hum tv|ary digital|cartoon)\b/i.test(
       safetyCheck.cleaned
     );
@@ -441,10 +444,14 @@ export function Header({
                   </span>
                   <div className="min-w-0 flex-1">
                     <p className="truncate text-sm font-semibold text-white">
-                      Watch &ldquo;{safetyCheck.cleaned}&rdquo; Full Video
+                      {isMusicIntent
+                        ? `Play "${safetyCheck.cleaned}" Official Song / Audio`
+                        : `Watch "${safetyCheck.cleaned}" Full Video`}
                     </p>
                     <p className="truncate text-xs text-red-100/80">
-                      Auto-plays official full-length YouTube upload in Theater Player
+                      {isMusicIntent
+                        ? 'Auto-plays real 3–6 min official music upload in Theater Player'
+                        : 'Auto-plays official full-length YouTube upload in Theater Player'}
                     </p>
                   </div>
                 </button>

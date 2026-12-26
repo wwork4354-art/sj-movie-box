@@ -1,6 +1,12 @@
-import { useRef } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { Bookmark, Check, ChevronLeft, ChevronRight, Play } from 'lucide-react';
 import type { MediaItem } from '../types';
+import {
+  ROW_INITIAL_CARDS_DEFAULT,
+  ROW_INITIAL_CARDS_LOW_MEM,
+  ROW_PAGE_STEP,
+  isLowMemoryDevice,
+} from '../utils/devicePerf';
 import { PosterArtwork } from './PosterArtwork';
 
 interface MediaRowProps {
@@ -25,8 +31,16 @@ export function MediaRow({
   onSeeAll,
 }: MediaRowProps) {
   const scrollerRef = useRef<HTMLDivElement>(null);
+  const initialCount = useMemo(
+    () => (isLowMemoryDevice() ? ROW_INITIAL_CARDS_LOW_MEM : ROW_INITIAL_CARDS_DEFAULT),
+    []
+  );
+  const [visibleCount, setVisibleCount] = useState(initialCount);
 
   if (items.length === 0) return null;
+
+  const visibleItems = items.slice(0, visibleCount);
+  const remainingCount = items.length - visibleItems.length;
 
   const scrollBy = (direction: 'left' | 'right') => {
     const el = scrollerRef.current;
@@ -39,7 +53,7 @@ export function MediaRow({
   };
 
   return (
-    <section className="group/row relative space-y-3.5">
+    <section className="perf-row group/row relative space-y-3.5">
       <div className="flex items-end justify-between gap-4 px-4 sm:px-6 lg:px-10">
         <div>
           <h2 className="font-display text-lg font-semibold tracking-tight text-white sm:text-xl">
@@ -75,7 +89,7 @@ export function MediaRow({
           ref={scrollerRef}
           className="cinema-scroll flex gap-3.5 overflow-x-auto px-4 pb-2 sm:gap-4 sm:px-6 lg:px-10"
         >
-          {items.map((item) => {
+          {visibleItems.map((item) => {
             const isSaved = savedIds.has(item.id);
             return (
               <article
@@ -164,6 +178,24 @@ export function MediaRow({
               </article>
             );
           })}
+
+          {remainingCount > 0 ? (
+            <button
+              type="button"
+              onClick={() => setVisibleCount((prev) => prev + ROW_PAGE_STEP)}
+              className="flex aspect-[3/4] w-[148px] shrink-0 cursor-pointer flex-col items-center justify-center gap-2 rounded-xl border border-white/10 bg-[#121216] px-4 text-center transition-colors hover:border-[#e50914]/50 hover:bg-[#18181f] sm:w-[172px] lg:w-[196px]"
+            >
+              <span className="flex h-11 w-11 items-center justify-center rounded-full bg-white/10 text-white">
+                <ChevronRight className="h-5 w-5" aria-hidden="true" />
+              </span>
+              <span className="text-xs font-semibold text-white">
+                Load More (+{remainingCount})
+              </span>
+              <span className="text-[11px] text-zinc-400">
+                Lightweight view
+              </span>
+            </button>
+          ) : null}
         </div>
 
         <button

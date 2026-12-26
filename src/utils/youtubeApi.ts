@@ -48,6 +48,16 @@ function decodeHtmlEntities(input: string): string {
 export interface YouTubeSearchOptions {
   videoDefinition?: 'any' | 'high' | 'standard';
   prefer4K?: boolean;
+  videoDuration?: 'any' | 'long' | 'medium' | 'short';
+  videoCategoryId?: string;
+  isMusic?: boolean;
+}
+
+const MUSIC_QUERY_REGEX =
+  /\b(song|songs|music|audio|naat|naats|qawwali|qawwalis|nasheed|ghazal|surah|quran|lyrics?|soundtrack|ost)\b/i;
+
+export function isMusicSearchQuery(query: string): boolean {
+  return MUSIC_QUERY_REGEX.test(query.trim());
 }
 
 const ANTI_FAKE_QUERY_EXCLUSIONS =
@@ -115,6 +125,11 @@ export async function searchYouTubeLongVideos(
   }
 
   const prefer4K = Boolean(options?.prefer4K);
+  const isMusic = Boolean(options?.isMusic) || isMusicSearchQuery(baseQuery);
+  const videoDuration: 'any' | 'long' | 'medium' | 'short' =
+    options?.videoDuration ?? (isMusic ? 'any' : 'long');
+  const videoCategoryId = options?.videoCategoryId ?? (isMusic ? '10' : undefined);
+
   // Strictly enforce videoDefinition=high to block low-quality cam-rips and blurry uploads
   const videoDefinition = 'high';
   const withQuality =
@@ -123,7 +138,7 @@ export async function searchYouTubeLongVideos(
       : baseQuery;
   const effectiveQuery = `${withQuality} ${ANTI_FAKE_QUERY_EXCLUSIONS}`;
 
-  const cacheKey = `yt:v2:${hashKeyPart(cleanedKey)}:${maxResults}:${videoDefinition}:${prefer4K ? '4k' : 'hd'}:${withQuality.toLowerCase()}`;
+  const cacheKey = `yt:v3:${hashKeyPart(cleanedKey)}:${maxResults}:${videoDuration}:${videoCategoryId ?? 'all'}:${videoDefinition}:${prefer4K ? '4k' : 'hd'}:${withQuality.toLowerCase()}`;
   const cached = getCached<YouTubeLongVideo[]>(cacheKey);
   if (cached && cached.length > 0) {
     return { videos: cached };
@@ -132,7 +147,7 @@ export async function searchYouTubeLongVideos(
   const params = new URLSearchParams({
     part: 'snippet',
     type: 'video',
-    videoDuration: 'long',
+    videoDuration,
     videoDefinition,
     videoEmbeddable: 'true',
     videoSyndicated: 'true',
@@ -141,6 +156,9 @@ export async function searchYouTubeLongVideos(
     q: effectiveQuery,
     key: cleanedKey,
   });
+  if (videoCategoryId) {
+    params.set('videoCategoryId', videoCategoryId);
+  }
 
   try {
     const res = await fetch(`${YT_API_BASE}/search?${params.toString()}`, { signal });
