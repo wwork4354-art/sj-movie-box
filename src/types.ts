@@ -86,6 +86,10 @@ export interface YouTubeLongVideo {
   thumbnailUrl: string;
   publishedAt: string;
   definitionLabel?: string;
+  durationSeconds?: number;
+  durationLabel?: string;
+  viewCount?: number;
+  viewCountLabel?: string;
   isOfficialVerified?: boolean;
   officialStudio?: string;
 }

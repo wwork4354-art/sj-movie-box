@@ -121,6 +121,67 @@ function normalizeToken(token: string): string {
   return ROMAN_TO_DIGIT[token] ?? token;
 }
 
+function collapseRepeats(word: string): string {
+  return word.replace(/(.)\1+/g, '$1');
+}
+
+function levenshteinDistance(a: string, b: string): number {
+  const m = a.length;
+  const n = b.length;
+  if (Math.abs(m - n) > 2) return 3;
+  const dp: number[] = Array.from({ length: n + 1 }, (_, i) => i);
+  for (let i = 1; i <= m; i++) {
+    let prev = dp[0];
+    dp[0] = i;
+    for (let j = 1; j <= n; j++) {
+      const temp = dp[j];
+      const cost = a[i - 1] === b[j - 1] ? 0 : 1;
+      dp[j] = Math.min(dp[j] + 1, dp[j - 1] + 1, prev + cost);
+      prev = temp;
+    }
+  }
+  return dp[n];
+}
+
+/**
+ * Spelling-tolerant token matcher:
+ * - Exact token match always passes.
+ * - Prefix match for 4+ char words (e.g. "pushpa" matches "pushparaj").
+ * - Duplicate-letter collapse (e.g. "baahubali" <-> "bahubali").
+ * - Edit distance <= 1 for words len >= 4 with matching first letter (e.g. "pushpa" <-> "puspa", "kurlus" <-> "kurulus").
+ * - Edit distance <= 2 for long words len >= 8 with matching first letter.
+ * Short tokens (len <= 3) and sequel digits NEVER fuzzy-match so "DJ" or "2" vs "3" stay strict.
+ */
+function tokenMatchesFuzzy(reqWord: string, candTokens: string[], candTokenSet: Set<string>): boolean {
+  if (candTokenSet.has(reqWord)) return true;
+  if (DIGIT_WORDS.has(reqWord) || reqWord.length < 4) return false;
+
+  const reqCollapsed = collapseRepeats(reqWord);
+  const reqFirst = reqWord[0];
+  const maxDist = reqWord.length >= 8 ? 2 : 1;
+
+  for (const ct of candTokens) {
+    if (ct.length < 3) continue;
+    if (ct.startsWith(reqWord) || (reqWord.length >= 5 && ct.length >= 5 && reqWord.startsWith(ct))) {
+      return true;
+    }
+    if (ct[0] !== reqFirst) continue;
+    const ctCollapsed = collapseRepeats(ct);
+    if (ctCollapsed === reqCollapsed) return true;
+    if (Math.abs(ct.length - reqWord.length) <= maxDist && levenshteinDistance(reqWord, ct) <= maxDist) {
+      return true;
+    }
+    if (
+      reqCollapsed.length >= 4 &&
+      Math.abs(ctCollapsed.length - reqCollapsed.length) <= 1 &&
+      levenshteinDistance(reqCollapsed, ctCollapsed) <= 1
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
 /**
  * Strips search enrichment phrases (like "full movie OR full episode official",
  * "intitle:", negative keywords "-cam -trailer", "4K Ultra HD") to recover the
@@ -229,25 +290,21 @@ export function scoreTitleMatch(
     }
   }
 
-  // 2. Match core words
+  // 2. Match core words with spelling tolerance (e.g. "Pushpa" matches "Puspa")
   const nonNumberWords = req.coreWords.filter((w) => !DIGIT_WORDS.has(w));
   let matchedCount = 0;
   for (const word of req.coreWords) {
-    const found =
-      candTokenSet.has(word) ||
-      (word.length >= 4 && candTokens.some((ct) => ct.startsWith(word)));
-    if (found) matchedCount += 1;
+    if (tokenMatchesFuzzy(word, candTokens, candTokenSet)) {
+      matchedCount += 1;
+    }
   }
 
   const coverage = matchedCount / req.coreWords.length;
 
-  // Primary non-number word (e.g. "pushpa" in "Pushpa 2", "maula" in "Maula Jatt") must match
+  // Primary non-number word (e.g. "pushpa" / "puspa", "maula") must match
   if (nonNumberWords.length > 0) {
     const primary = nonNumberWords[0];
-    const primaryFound =
-      candTokenSet.has(primary) ||
-      (primary.length >= 4 && candTokens.some((ct) => ct.startsWith(primary)));
-    if (!primaryFound) {
+    if (!tokenMatchesFuzzy(primary, candTokens, candTokenSet)) {
       return { matched: false, score: 0, exactPhrase: false, coverage };
     }
   }

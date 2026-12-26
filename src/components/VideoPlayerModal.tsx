@@ -817,11 +817,11 @@ export function VideoPlayerModal({
           ? 'standard'
           : 'any';
 
-    void searchYouTubeLongVideos(fullSearchQuery, youtubeApiKey, controller.signal, 8, {
+    void searchYouTubeLongVideos(fullSearchQuery, youtubeApiKey, controller.signal, 12, {
       videoDefinition,
       prefer4K: is4KSelected,
       isMusic: isMusicSearch,
-      videoDuration: isMusicSearch ? 'any' : 'long',
+      videoDuration: 'any',
       videoCategoryId: isMusicSearch ? '10' : undefined,
       expectedTitle: requestedExactTitle,
       strictExactTitle: true,
@@ -1468,7 +1468,9 @@ export function VideoPlayerModal({
                 {ytLoading ? (
                   <span className="ml-2 inline-flex shrink-0 items-center gap-1 text-[11px] text-zinc-400">
                     <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />
-                    Finding 20+ min uploads...
+                    {isMusicSearch
+                      ? 'Finding top official songs (2–10m)...'
+                      : 'Finding full-length movies (80+ min)...'}
                   </span>
                 ) : null}
               </div>
@@ -1476,10 +1478,11 @@ export function VideoPlayerModal({
               {ytLongMatches.length > 0 ? (
                 <div className="cinema-scroll flex items-center gap-1.5 overflow-x-auto pb-0.5">
                   <span className="mr-1 shrink-0 text-[11px] text-emerald-400">
-                    20+ min matches:
+                    {isMusicSearch ? 'Top song matches:' : 'Top full matches:'}
                   </span>
                   {ytLongMatches.map((vid) => {
                     const isPicked = selectedYtLongId === vid.videoId;
+                    const metaBits = [vid.durationLabel, vid.viewCountLabel].filter(Boolean).join(' · ');
                     return (
                       <button
                         key={vid.videoId}
@@ -1488,8 +1491,8 @@ export function VideoPlayerModal({
                           setYtEmbedError(null);
                           setSelectedYtLongId(vid.videoId);
                         }}
-                        title={`${vid.isOfficialVerified ? 'Official Verified HD · ' : ''}${vid.title} — ${vid.channelTitle}`}
-                        className={`inline-flex min-h-[28px] max-w-[290px] shrink-0 cursor-pointer items-center gap-1 truncate rounded-md border px-2.5 text-[11px] font-medium transition-colors ${
+                        title={`${vid.isOfficialVerified ? 'Official Verified HD · ' : ''}${metaBits ? `${metaBits} · ` : ''}${vid.title} — ${vid.channelTitle}`}
+                        className={`inline-flex min-h-[28px] max-w-[330px] shrink-0 cursor-pointer items-center gap-1 truncate rounded-md border px-2.5 text-[11px] font-medium transition-colors ${
                           isPicked
                             ? 'border-[#e50914] bg-[#e50914]/20 text-white'
                             : vid.isOfficialVerified
@@ -1500,10 +1503,15 @@ export function VideoPlayerModal({
                         {vid.isOfficialVerified ? (
                           <BadgeCheck className="h-3.5 w-3.5 shrink-0 text-emerald-400" aria-hidden="true" />
                         ) : null}
+                        {vid.durationLabel ? (
+                          <span className="shrink-0 rounded bg-black/50 px-1 py-0.5 font-mono text-[10px] text-emerald-300">
+                            {vid.durationLabel}
+                          </span>
+                        ) : null}
                         <span className="truncate">
-                          {vid.isOfficialVerified ? 'Official Verified HD · ' : ''}
+                          {vid.viewCountLabel ? `${vid.viewCountLabel} · ` : ''}
                           {vid.definitionLabel ? `[${vid.definitionLabel}] ` : ''}
-                          {vid.channelTitle}: {vid.title}
+                          {vid.title}
                         </span>
                       </button>
                     );
