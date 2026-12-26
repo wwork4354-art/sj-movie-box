@@ -206,6 +206,7 @@ export interface PlayerSession {
   mediaItem?: MediaItem;
   musicTrack?: MusicTrack;
   initialPlaylist?: M3UChannel[];
+  initialYtMatches?: YouTubeLongVideo[];
 }
 
 export interface UserPreferences {

@@ -83,15 +83,10 @@ export async function searchDailymotionLongVideos(
   }
 
   const minDurationSeconds = Math.max(0, options?.minDurationSeconds ?? 1200);
-  const longerThanMinutes =
-    minDurationSeconds >= 3600
-      ? '59'
-      : String(Math.max(20, Math.floor(minDurationSeconds / 60)));
-
   const expectedTitle = options?.expectedTitle
     ? cleanRequestedTitle(options.expectedTitle)
     : '';
-  const cacheKey = `dm:v3:${limit}:${minDurationSeconds}:${expectedTitle.toLowerCase() || 'preset'}:${cleaned.toLowerCase()}`;
+  const cacheKey = `dm:v4:${limit}:${minDurationSeconds}:${expectedTitle.toLowerCase() || 'direct'}:${cleaned.toLowerCase()}`;
   const cached = getCached<DailymotionVideo[]>(cacheKey);
   if (cached && cached.length > 0) {
     return { videos: cached };
@@ -100,10 +95,16 @@ export async function searchDailymotionLongVideos(
   const params = new URLSearchParams({
     search: cleaned,
     fields: 'id,title,duration,thumbnail_480_url,thumbnail_720_url,explicit,owner.screenname',
-    longer_than: longerThanMinutes,
     family_filter: 'true',
     limit: String(limit),
   });
+  if (minDurationSeconds > 0) {
+    const longerThanMinutes =
+      minDurationSeconds >= 3600
+        ? '59'
+        : String(Math.max(1, Math.floor(minDurationSeconds / 60)));
+    params.set('longer_than', longerThanMinutes);
+  }
 
   try {
     const res = await fetch(`${DM_API_BASE}?${params.toString()}`, { signal });
@@ -206,7 +207,20 @@ export async function searchDailymotionFullMovies(
     return { videos: [] };
   }
   return searchDailymotionLongVideos(`${cleanedTitle} full movie`, signal, 10, {
-    expectedTitle: cleanedTitle,
-    minDurationSeconds: 3600,
+    minDurationSeconds: 0,
+  });
+}
+
+/**
+ * Direct keyless Dailymotion search (`limit=10`) with no strict duration or title rejections
+ * so any movie, drama, song, naat, qawwali, or cartoon plays smoothly as a backup source.
+ */
+export async function searchDailymotionDirect(
+  query: string,
+  signal?: AbortSignal,
+  limit = 10
+): Promise<{ videos: DailymotionVideo[]; error?: string }> {
+  return searchDailymotionLongVideos(query, signal, limit, {
+    minDurationSeconds: 0,
   });
 }

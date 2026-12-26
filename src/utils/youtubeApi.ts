@@ -1,7 +1,6 @@
 import type { YouTubeLongVideo } from '../types';
 import { getCached, hashKeyPart, setCached } from './cache';
 import { isTextFamilySafe } from './safeFilter';
-import { cleanRequestedTitle, isUnwantedCartoonResult, scoreTitleMatch } from './titleMatch';
 
 const YT_API_BASE = 'https://www.googleapis.com/youtube/v3';
 const YT_CACHE_TTL = 20 * 60 * 1000;
@@ -112,12 +111,6 @@ export function isMusicSearchQuery(query: string): boolean {
   return MUSIC_QUERY_REGEX.test(query.trim());
 }
 
-const ANTI_FAKE_QUERY_EXCLUSIONS =
-  '-cam -hdcam -print -fanmade -spoof -trailer -teaser -review -explained -status -shorts';
-
-const LOW_QUALITY_OR_FAKE_REGEX =
-  /\b(cam\s*rip|hdcam|hdts|ts\s*print|pre\s*dvd|dvdscr|hall\s*print|theatre\s*print|theater\s*print|fan\s*made|fanmade|spoof|trailer|teaser|review|explained|whatsapp\s*status|full\s*movie\s*fact|#shorts|reaction|slide\s*show|photo\s*gallery|movie\s*story\s*in\s*hindi|story\s*explained|audio\s*commentary|voiceover\s*review)\b/i;
-
 export const OFFICIAL_VERIFIED_STUDIOS: { name: string; pattern: RegExp }[] = [
   { name: 'Goldmines', pattern: /\bgoldmines\b/i },
   { name: 'Shemaroo Movies', pattern: /\bshemaroo\b/i },
@@ -150,11 +143,6 @@ function detectYouTubeDefinitionLabel(title: string, apiDefinition?: string): st
   return undefined;
 }
 
-interface ScoredYouTubeVideo extends YouTubeLongVideo {
-  _titleScore: number;
-  _exactPhrase: boolean;
-}
-
 async function fetchVideoDetailsBatch(
   videoIds: string[],
   apiKey: string,
@@ -167,7 +155,7 @@ async function fetchVideoDetailsBatch(
 
   try {
     const params = new URLSearchParams({
-      part: 'snippet,contentDetails,statistics,status',
+      part: 'contentDetails,statistics,status',
       id: uniqueIds.join(','),
       key: apiKey,
     });
@@ -185,40 +173,17 @@ async function fetchVideoDetailsBatch(
   }
 }
 
-function getDurationRankTier(durationSeconds: number, isMusic: boolean): number {
-  const mins = durationSeconds / 60;
-  if (isMusic) {
-    // Songs / Music / Naat / Qawwali: 2–10 min official uploads FIRST
-    if (mins >= 2 && mins <= 10) return 4;
-    if (mins >= 1 && mins <= 15) return 3;
-    if (durationSeconds === 0) return 2;
-    return 1;
-  }
-  // Movies & Dramas: 80+ min (1.3 to 4+ hours) FIRST, ahead of 20-30 min clips!
-  if (mins >= 80) return 4;
-  if (mins >= 40) return 3;
-  if (mins >= 18) return 2;
-  if (durationSeconds === 0) return 2;
-  return 1;
-}
-
 /**
- * Dual YouTube Discovery:
- * Queries YouTube Data API v3 (`maxResults=25`, WITHOUT `videoEmbeddable=true` or `videoDuration=long`)
- * and fetches `snippet,contentDetails,statistics,status` in one batched `videos` request so real
- * high-view uploads are discovered even when third-party embedding is restricted.
- *
- * Quality & Fake-Upload Guards:
- * 1. Spelling-tolerant title verification (e.g. "Pushpa" matches "Puspa", "2" matches "II").
- * 2. Blocks fake 60+ min slideshow/commentary uploads (< 100,000 views unless verified official studio).
- * 3. Movies & Dramas: Ranks 80+ min full-length uploads FIRST by highest `viewCount`.
- * 4. Songs & Music: Ranks 2–10 min official uploads FIRST by highest `viewCount`.
+ * Simple, direct YouTube Data API v3 search (`maxResults=20`, `type=video`, `safeSearch=strict`).
+ * Returns up to 20 playable family-safe videos WITHOUT over-strict view-count, duration, or
+ * title-rejection filters so every movie, drama, song, naat, qawwali, and cartoon plays smoothly.
+ * Fetches `contentDetails,statistics,status` solely to enrich duration/views/embed metadata.
  */
 export async function searchYouTubeLongVideos(
   query: string,
   apiKey: string,
   signal?: AbortSignal,
-  maxResults = 12,
+  maxResults = 20,
   options?: YouTubeSearchOptions
 ): Promise<{ videos: YouTubeLongVideo[]; error?: string }> {
   const cleanedKey = apiKey.trim();
@@ -234,36 +199,21 @@ export async function searchYouTubeLongVideos(
     };
   }
 
-  const prefer4K = Boolean(options?.prefer4K);
-  const isMusic = Boolean(options?.isMusic) || isMusicSearchQuery(baseQuery);
-  const videoCategoryId = options?.videoCategoryId ?? (isMusic ? '10' : undefined);
-  const strictExactTitle = options?.strictExactTitle !== false;
-  const targetTitle = cleanRequestedTitle(options?.expectedTitle || baseQuery);
-
-  const hasFormatWord =
-    /\b(full\s*movie|full\s*episode|episode|drama|cartoon|series|season|trailer)\b/i.test(
-      baseQuery
-    );
-  const qualitySuffix =
-    prefer4K && !/\b(4k|2160p|uhd|ultra\s*hd)\b/i.test(baseQuery) ? ' 4K Ultra HD' : '';
-  const contextSuffix = isMusic || hasFormatWord ? '' : ' full movie';
-  // Clean unquoted query lets YouTube return real top results even with spelling tweaks ("Puspa 2" <-> "Pushpa 2")
-  const effectiveQuery = `${targetTitle || baseQuery}${contextSuffix}${qualitySuffix} ${ANTI_FAKE_QUERY_EXCLUSIONS}`.trim();
-
-  const cacheKey = `yt:v8:${hashKeyPart(cleanedKey)}:${maxResults}:${videoCategoryId ?? 'all'}:${prefer4K ? '4k' : 'hd'}:${isMusic ? 'music' : 'movie'}:${strictExactTitle ? 'strict' : 'loose'}:${targetTitle.toLowerCase()}`;
+  const count = Math.min(Math.max(1, maxResults), 25);
+  const videoCategoryId = options?.videoCategoryId;
+  const cacheKey = `yt:v9:${hashKeyPart(cleanedKey)}:${count}:${videoCategoryId ?? 'all'}:${baseQuery.toLowerCase()}`;
   const cached = getCached<YouTubeLongVideo[]>(cacheKey);
   if (cached && cached.length > 0) {
     return { videos: cached };
   }
 
   try {
-    // 1) Dual Discovery: fetch Top 25 safe results WITHOUT forcing videoEmbeddable=true or videoDuration=long
     const params = new URLSearchParams({
       part: 'snippet',
       type: 'video',
       safeSearch: 'strict',
-      maxResults: '25',
-      q: effectiveQuery,
+      maxResults: String(count),
+      q: baseQuery,
       key: cleanedKey,
     });
     if (videoCategoryId) {
@@ -281,7 +231,7 @@ export async function searchYouTubeLongVideos(
     }
 
     const items = Array.isArray(data.items) ? data.items : [];
-    const byId = new Map<string, ScoredYouTubeVideo>();
+    const byId = new Map<string, YouTubeLongVideo>();
 
     for (const item of items) {
       const videoId = item.id?.videoId;
@@ -289,16 +239,7 @@ export async function searchYouTubeLongVideos(
       const desc = decodeHtmlEntities(item.snippet?.description ?? '');
       const channel = decodeHtmlEntities(item.snippet?.channelTitle ?? '');
       if (!videoId || !/^[a-zA-Z0-9_-]{11}$/.test(videoId)) continue;
-      if (LOW_QUALITY_OR_FAKE_REGEX.test(title)) continue;
       if (!isTextFamilySafe(title) || !isTextFamilySafe(desc) || !isTextFamilySafe(channel)) {
-        continue;
-      }
-      if (isUnwantedCartoonResult(targetTitle, title)) {
-        continue;
-      }
-
-      const match = scoreTitleMatch(targetTitle, title);
-      if (strictExactTitle && !match.matched) {
         continue;
       }
 
@@ -309,19 +250,17 @@ export async function searchYouTubeLongVideos(
         item.snippet?.thumbnails?.default?.url ||
         `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`;
 
-      const prev = byId.get(videoId);
-      if (!prev || match.score > prev._titleScore) {
+      if (!byId.has(videoId)) {
         byId.set(videoId, {
           videoId,
-          title,
-          channelTitle: channel,
+          title: title || baseQuery,
+          channelTitle: channel || 'YouTube',
           thumbnailUrl,
           publishedAt: item.snippet?.publishedAt ?? '',
           definitionLabel: detectYouTubeDefinitionLabel(title),
           isOfficialVerified: Boolean(officialStudio),
           officialStudio: officialStudio ?? undefined,
-          _titleScore: match.score,
-          _exactPhrase: match.exactPhrase,
+          embeddable: true,
         });
       }
     }
@@ -331,39 +270,23 @@ export async function searchYouTubeLongVideos(
       return { videos: [] };
     }
 
-    // 2) Fetch exact duration, viewCount, definition & embeddability in ONE batched videos API call
+    // Fetch optional duration, viewCount, definition & embeddability metadata (never blocks valid uploads)
     const detailsMap = await fetchVideoDetailsBatch(
       candidates.map((v) => v.videoId),
       cleanedKey,
       signal
     );
 
-    const enriched: ScoredYouTubeVideo[] = [];
+    const enriched: YouTubeLongVideo[] = [];
     for (const v of candidates) {
       const detail = detailsMap?.get(v.videoId);
-      let isEmbeddable = true;
-      if (detailsMap) {
-        if (!detail) continue;
-        const isPublic = detail.status?.privacyStatus === 'public';
-        const processed =
-          detail.status?.uploadStatus === undefined ||
-          detail.status?.uploadStatus === 'processed';
-        if (!isPublic || !processed) {
-          continue;
-        }
-        // Keep high-view uploads even when third-party embedding is restricted so the player
-        // can show the real YouTube thumbnail & 1-click watch button instead of a fake slideshow.
-        isEmbeddable = detail.status?.embeddable !== false;
-      }
-
-      const durationSeconds = parseIsoDurationSeconds(detail?.contentDetails?.duration);
-      const viewCount = Number(detail?.statistics?.viewCount ?? 0) || 0;
-
-      // Block fake 60+ min slideshow/commentary uploads under 100,000 views unless verified official studio
-      if (!isMusic && durationSeconds >= 3600 && !v.isOfficialVerified && viewCount < 100_000) {
+      if (detail && detail.status?.privacyStatus && detail.status.privacyStatus !== 'public') {
         continue;
       }
 
+      const isEmbeddable = detail?.status?.embeddable !== false;
+      const durationSeconds = parseIsoDurationSeconds(detail?.contentDetails?.duration);
+      const viewCount = Number(detail?.statistics?.viewCount ?? 0) || 0;
       const definitionLabel = detectYouTubeDefinitionLabel(
         v.title,
         detail?.contentDetails?.definition
@@ -380,46 +303,7 @@ export async function searchYouTubeLongVideos(
       });
     }
 
-    // 3) Smart Ranking:
-    //    - Movies & Dramas: 80+ min (1.5–4h) full-length uploads FIRST, ahead of 20-30 min clips!
-    //    - Songs & Music: 2–10 min official music uploads FIRST!
-    //    - Within the same duration tier, prioritize VERIFIED OFFICIAL STUDIOS (Goldmines,
-    //      Shemaroo, YRF, T-Series, Sony, Hum TV, ARY Digital, etc.) FIRST once main title words match,
-    //      then highest viewCount, then exact phrase/title score, then embeddability, then resolution.
-    const defRank = (v: YouTubeLongVideo) => {
-      if (v.definitionLabel === '4K UHD') return 3;
-      if (v.definitionLabel === '1080p FHD') return 2;
-      if (v.definitionLabel === 'HD') return 1;
-      return 0;
-    };
-
-    enriched.sort((a, b) => {
-      const aTier = getDurationRankTier(a.durationSeconds ?? 0, isMusic);
-      const bTier = getDurationRankTier(b.durationSeconds ?? 0, isMusic);
-      if (bTier !== aTier) return bTier - aTier;
-
-      const aOfficial = a.isOfficialVerified ? 1 : 0;
-      const bOfficial = b.isOfficialVerified ? 1 : 0;
-      if (bOfficial !== aOfficial) return bOfficial - aOfficial;
-
-      const aViews = a.viewCount ?? 0;
-      const bViews = b.viewCount ?? 0;
-      if (bViews !== aViews) return bViews - aViews;
-
-      if (b._exactPhrase !== a._exactPhrase) return b._exactPhrase ? 1 : -1;
-      if (b._titleScore !== a._titleScore) return b._titleScore - a._titleScore;
-
-      const aEmbed = a.embeddable !== false ? 1 : 0;
-      const bEmbed = b.embeddable !== false ? 1 : 0;
-      if (bEmbed !== aEmbed) return bEmbed - aEmbed;
-
-      return defRank(b) - defRank(a);
-    });
-
-    const finalVideos: YouTubeLongVideo[] = enriched
-      .slice(0, maxResults)
-      .map(({ _titleScore: _ts, _exactPhrase: _ep, ...rest }) => rest);
-
+    const finalVideos = enriched.slice(0, count);
     if (finalVideos.length > 0) {
       setCached(cacheKey, finalVideos, YT_CACHE_TTL);
     }
@@ -430,7 +314,7 @@ export async function searchYouTubeLongVideos(
     }
     return {
       videos: [],
-      error: 'Could not reach YouTube Data API v3. Using backup safe embed.',
+      error: 'Could not reach YouTube Data API v3. Switching to Dailymotion backup.',
     };
   }
 }
@@ -442,14 +326,12 @@ export async function verifyYouTubeApiKey(
   if (!key) {
     return { ok: false, message: 'Enter a YouTube Data API v3 key to verify.' };
   }
-  const result = await searchYouTubeLongVideos('Big Buck Bunny full movie', key, undefined, 2, {
-    expectedTitle: 'Big Buck Bunny',
-  });
+  const result = await searchYouTubeLongVideos('Pushpa full movie', key, undefined, 5);
   if (result.error) {
     return { ok: false, message: result.error };
   }
   return {
     ok: true,
-    message: `Connected to YouTube Data API v3 (Dual Discovery, 100K+ fake-upload filter, fuzzy title match & safeSearch=strict active). Found ${result.videos.length} verified matches.`,
+    message: `Connected to YouTube Data API v3 (Direct Top-20 search & safeSearch=strict active). Found ${result.videos.length} playable videos.`,
   };
 }

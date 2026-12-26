@@ -25,6 +25,7 @@ import type {
   UserPreferences,
   VaultEntry,
   VimeoVideo,
+  YouTubeLongVideo,
 } from './types';
 import { getActiveSession, logoutUser } from './utils/auth';
 import { getRegisteredUsers, isOwnerEmail, recordUserActivity } from './utils/ownerRegistry';
@@ -46,6 +47,12 @@ import { DownloadModal, type DownloadModalTarget } from './components/DownloadMo
 import { ExploreView } from './components/ExploreView';
 import { Footer } from './components/Footer';
 import { FreeArchiveSection } from './components/FreeArchiveSection';
+import {
+  GLOBAL_CATEGORY_TABS,
+  GlobalCategoryTabs,
+  type GlobalCategoryId,
+} from './components/GlobalCategoryTabs';
+import { GlobalCategoryFeed } from './components/GlobalCategoryFeed';
 import { Header } from './components/Header';
 import { HeroBanner } from './components/HeroBanner';
 import { JamendoMusicSection } from './components/JamendoMusicSection';
@@ -92,6 +99,7 @@ function readStorage<T>(key: string, fallback: T): T {
 export default function App() {
   const [currentUser, setCurrentUser] = useState<AuthUser | null>(() => getActiveSession());
   const [activeTab, setActiveTab] = useState<AppTab>('home');
+  const [globalCategory, setGlobalCategory] = useState<GlobalCategoryId>('all');
   const [exploreCategory, setExploreCategory] = useState<MediaCategory | 'all'>('all');
   const [preferences, setPreferences] = useState<UserPreferences>(() => {
     const stored = readStorage<UserPreferences>(STORAGE_KEYS.prefs, DEFAULT_PREFS);
@@ -553,11 +561,34 @@ export default function App() {
     setPlayerSession({
       title: cleaned,
       subtitle: musicIntent
-        ? 'Exact title match · Official music video / audio (3–6 min) · Family-Safe'
-        : 'Exact title match · Official full-length YouTube upload · Family-Safe',
+        ? 'Top matching music videos & audio · Family-Safe'
+        : 'Top matching Full HD / 4K uploads · Family-Safe',
       customSearchQuery: cleaned,
       isMusicSearch: musicIntent,
       initialMode: 'full',
+    });
+  };
+
+  const openCategoryYouTubePlayer = (
+    video: YouTubeLongVideo,
+    allMatches: YouTubeLongVideo[],
+    categoryQuery: string,
+    isMusic: boolean
+  ) => {
+    setSelectedMedia(null);
+    setPlayerQuality(preferences.defaultQuality);
+    setPlayerLanguage(preferences.defaultLanguage);
+    const meta = [video.durationLabel, video.viewCountLabel, video.channelTitle]
+      .filter(Boolean)
+      .join(' · ');
+    setPlayerSession({
+      title: video.title,
+      subtitle: meta || video.channelTitle,
+      youtubeId: video.videoId,
+      customSearchQuery: categoryQuery,
+      isMusicSearch: isMusic,
+      initialMode: 'full',
+      initialYtMatches: allMatches,
     });
   };
 
@@ -594,6 +625,9 @@ export default function App() {
   };
 
   const handleSelectTab = (tab: AppTab) => {
+    if (tab === 'home') {
+      setGlobalCategory('all');
+    }
     setActiveTab(tab);
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
@@ -662,16 +696,39 @@ export default function App() {
 
       <main className="min-h-[calc(100vh-140px)]">
         {activeTab === 'home' ? (
-          <div className="space-y-10 pb-6 sm:space-y-12">
-            <HeroBanner
-              item={featuredItem}
-              isSaved={savedIds.has(featuredItem.id)}
-              onPlay={(item) => openMediaPlayer(item)}
-              onToggleSave={toggleSaveMedia}
-              onOpenDetails={(item) => setSelectedMedia(item)}
+          <div className="pb-6">
+            <GlobalCategoryTabs
+              activeCategory={globalCategory}
+              onSelectCategory={(id) => {
+                setGlobalCategory(id);
+                window.scrollTo({ top: 0, behavior: 'smooth' });
+              }}
             />
 
-            <div className="mx-auto max-w-[1440px] space-y-10 sm:space-y-12">
+            {globalCategory !== 'all' ? (
+              <GlobalCategoryFeed
+                category={
+                  GLOBAL_CATEGORY_TABS.find((t) => t.id === globalCategory) ??
+                  GLOBAL_CATEGORY_TABS[1]
+                }
+                youtubeApiKey={getEffectiveYoutubeApiKey(preferences.youtubeApiKey)}
+                onPlayYouTubeVideo={openCategoryYouTubePlayer}
+                onPlayDailymotionVideo={openDailymotionPlayer}
+                onOpenSearchPlayer={(q, isMusic) =>
+                  openYouTubeSearchPlayer(q, { isMusic })
+                }
+              />
+            ) : (
+              <div className="space-y-10 sm:space-y-12">
+                <HeroBanner
+                  item={featuredItem}
+                  isSaved={savedIds.has(featuredItem.id)}
+                  onPlay={(item) => openMediaPlayer(item)}
+                  onToggleSave={toggleSaveMedia}
+                  onOpenDetails={(item) => setSelectedMedia(item)}
+                />
+
+                <div className="mx-auto max-w-[1440px] space-y-10 sm:space-y-12">
               <MediaRow
                 title="Watch Full Movies Free (2+ Hours)"
                 subtitle="Official full-length uploads from Goldmines, Shemaroo, Rajshri & Blender Open Cinema — click to play immediately"
@@ -877,6 +934,8 @@ export default function App() {
                 </div>
               </section>
             </div>
+              </div>
+            )}
           </div>
         ) : null}
 
