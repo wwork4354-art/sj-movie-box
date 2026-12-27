@@ -146,6 +146,8 @@ export function TVmazeShowModal({
                 src={poster}
                 alt=""
                 aria-hidden="true"
+                loading="lazy"
+                decoding="async"
                 className="pointer-events-none absolute inset-0 h-full w-full object-cover opacity-20 blur-xl"
               />
             ) : null}

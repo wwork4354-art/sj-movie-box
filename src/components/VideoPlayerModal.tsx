@@ -295,24 +295,24 @@ export function VideoPlayerModal({
       case 'zoom':
       case 'fit':
       case 'stretch':
-        return 'relative z-10 flex aspect-video w-full min-h-[360px] md:min-h-[480px] max-h-[82vh] items-center justify-center overflow-hidden bg-black';
+        return 'relative z-10 flex aspect-video w-full min-h-[380px] md:min-h-[500px] max-h-[82vh] items-center justify-center overflow-hidden bg-black';
       default:
-        return 'relative z-10 mx-auto flex aspect-video w-full max-w-[1360px] min-h-[360px] md:min-h-[480px] max-h-[78vh] items-center justify-center overflow-hidden bg-black';
+        return 'relative z-10 mx-auto flex aspect-video w-full max-w-[1360px] min-h-[380px] md:min-h-[500px] max-h-[80vh] items-center justify-center overflow-hidden bg-black';
     }
   })();
 
   const mediaScaleClass = (() => {
     switch (aspectMode) {
       case 'zoom':
-        return 'h-full w-full scale-[1.34] transition-transform duration-300';
+        return 'h-full w-full min-h-[380px] md:min-h-[500px] scale-[1.34] transition-transform duration-300';
       case '21:9':
-        return 'h-full w-full scale-[1.16] transition-transform duration-300';
+        return 'h-full w-full min-h-[300px] md:min-h-[420px] scale-[1.16] transition-transform duration-300';
       case '18:9':
-        return 'h-full w-full scale-[1.08] transition-transform duration-300';
+        return 'h-full w-full min-h-[320px] md:min-h-[440px] scale-[1.08] transition-transform duration-300';
       case 'stretch':
-        return 'h-full w-full scale-x-[1.12] scale-y-[1.12] transition-transform duration-300';
+        return 'h-full w-full min-h-[380px] md:min-h-[500px] scale-x-[1.12] scale-y-[1.12] transition-transform duration-300';
       default:
-        return 'h-full w-full transition-transform duration-300';
+        return 'h-full w-full min-h-[380px] md:min-h-[500px] transition-transform duration-300';
     }
   })();
 
@@ -1526,21 +1526,6 @@ export function VideoPlayerModal({
                   <Tv className="h-3.5 w-3.5" aria-hidden="true" />
                   <span>Switch to Dailymotion</span>
                 </button>
-                <a
-                  href={
-                    playMode === 'trailer' && activeYoutubeId
-                      ? `https://www.youtube.com/watch?v=${encodeURIComponent(activeYoutubeId)}`
-                      : `https://www.youtube.com/results?search_query=${encodeURIComponent(
-                          fullSearchQuery
-                        )}`
-                  }
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex min-h-[34px] shrink-0 items-center gap-1.5 rounded-lg border border-white/10 bg-zinc-900 px-3 text-xs font-medium text-zinc-200 transition-colors hover:bg-zinc-800 hover:text-white"
-                >
-                  <span>Open on YouTube</span>
-                  <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
-                </a>
               </div>
             ) : playMode === 'dailymotion' && activeDmId ? (
               <a
@@ -1755,32 +1740,15 @@ export function VideoPlayerModal({
               className="inline-flex min-h-[28px] cursor-pointer items-center gap-1.5 rounded-md border border-amber-400/40 bg-amber-500/15 px-2.5 text-[11px] font-semibold text-amber-200 transition-colors hover:bg-amber-500/25 hover:text-white"
             >
               <Tv className="h-3 w-3" aria-hidden="true" />
-              <span>Switch Server</span>
+              <span>Next Server</span>
             </button>
-            <a
-              href={
-                activeYtVideoId
-                  ? `https://www.youtube.com/watch?v=${encodeURIComponent(activeYtVideoId)}`
-                  : session.youtubeId
-                    ? `https://www.youtube.com/watch?v=${encodeURIComponent(session.youtubeId)}`
-                    : `https://www.youtube.com/results?search_query=${encodeURIComponent(
-                        requestedExactTitle || activeTitle
-                      )}`
-              }
-              target="_blank"
-              rel="noopener noreferrer"
-              className="inline-flex min-h-[28px] items-center gap-1 rounded-md border border-white/15 bg-zinc-900 px-2.5 text-[11px] font-semibold text-zinc-100 transition-colors hover:bg-zinc-800 hover:text-white"
-            >
-              <span>Watch Directly on YouTube</span>
-              <ExternalLink className="h-3 w-3" aria-hidden="true" />
-            </a>
           </div>
         </div>
       ) : null}
 
-      {/* Main Landscape Stage (Guaranteed full 16:9 height, never squished by rows below) */}
-      <div className="relative z-10 flex w-full shrink-0 flex-col bg-black lg:flex-row">
-        <div className="relative z-10 flex min-h-[360px] w-full flex-1 flex-col items-center justify-center bg-black md:min-h-[480px]">
+      {/* Main Landscape Stage (Guaranteed full 16:9 height, isolated stacking context) */}
+      <div className="relative z-10 isolate flex w-full shrink-0 flex-col bg-black lg:flex-row">
+        <div className="relative z-10 flex min-h-[380px] w-full flex-1 flex-col items-center justify-center bg-black md:min-h-[500px]">
           {playMode === 'vimeo' && vimeoLoading ? (
             <div className="flex flex-col items-center gap-3 px-6 text-center">
               <Loader2 className="h-7 w-7 animate-spin text-[#e50914]" aria-hidden="true" />
@@ -1924,104 +1892,41 @@ export function VideoPlayerModal({
                     <span>Official Trailer</span>
                   </button>
                 ) : null}
-                <a
-                  href={
-                    playMode === 'trailer' && activeYoutubeId
-                      ? `https://www.youtube.com/watch?v=${encodeURIComponent(activeYoutubeId)}`
-                      : `https://www.youtube.com/results?search_query=${encodeURIComponent(
-                          fullSearchQuery
-                        )}`
-                  }
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex min-h-[42px] items-center gap-1.5 rounded-lg border border-white/10 bg-zinc-950 px-3.5 text-xs font-medium text-zinc-300 transition-colors hover:bg-zinc-900 hover:text-white"
-                >
-                  <span>Open on YouTube</span>
-                  <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
-                </a>
               </div>
             </div>
           ) : isSelectedYtEmbedDisabled && activeYtLongMatch ? (
             <div className={stageFrameClass}>
               <div className="relative flex h-full w-full items-center justify-center overflow-hidden bg-black">
-                <img
-                  src={activeYtLongMatch.thumbnailUrl}
-                  alt={activeYtLongMatch.title}
-                  className="absolute inset-0 h-full w-full object-cover opacity-35 blur-[2px]"
-                />
-                <div className="absolute inset-0 bg-gradient-to-t from-black/95 via-black/75 to-black/65" />
-                <div className="relative z-10 mx-auto max-w-xl space-y-4 px-5 py-6 text-center">
-                  <div className="mx-auto flex flex-wrap items-center justify-center gap-2">
-                    {activeYtLongMatch.isOfficialVerified ? (
-                      <span className="inline-flex items-center gap-1 rounded border border-emerald-400/50 bg-emerald-500/20 px-2 py-0.5 text-[11px] font-bold text-emerald-200 uppercase">
-                        <BadgeCheck className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                        <span>Official Verified</span>
-                      </span>
-                    ) : null}
-                    {activeYtLongMatch.durationLabel ? (
-                      <span className="rounded border border-white/15 bg-black/70 px-2 py-0.5 font-mono text-[11px] font-semibold text-zinc-100">
-                        {activeYtLongMatch.durationLabel}
-                      </span>
-                    ) : null}
-                    {activeYtLongMatch.viewCountLabel ? (
-                      <span className="rounded border border-amber-400/40 bg-amber-500/20 px-2 py-0.5 font-mono text-[11px] font-semibold text-amber-200">
-                        {activeYtLongMatch.viewCountLabel}
-                      </span>
-                    ) : null}
+                <div className="relative z-10 mx-auto max-w-lg space-y-4 px-5 py-6 text-center">
+                  <div className="mx-auto flex h-11 w-11 items-center justify-center rounded-full bg-amber-500/15 text-amber-300">
+                    <AlertTriangle className="h-5 w-5" aria-hidden="true" />
                   </div>
-
                   <div className="space-y-1.5">
-                    <h3 className="font-display line-clamp-2 text-lg font-bold text-white sm:text-2xl">
-                      {activeYtLongMatch.title}
+                    <h3 className="font-display text-lg font-bold text-white sm:text-xl">
+                      Switching to Next Playable Stream
                     </h3>
-                    <p className="text-xs font-medium text-zinc-300">
-                      {activeYtLongMatch.channelTitle}
-                    </p>
-                    <p className="mx-auto max-w-md pt-1 text-xs leading-relaxed text-zinc-400 sm:text-sm">
-                      This genuine high-view upload restricts third-party iframe embeds on YouTube.
-                      Open it directly in 1 click or try Dailymotion inside this player.
+                    <p className="text-xs leading-relaxed text-zinc-400 sm:text-sm">
+                      This upload cannot be embedded inside web players. Pick another matching video
+                      below or switch instantly to Dailymotion inside SJ Movie Box.
                     </p>
                   </div>
-
-                  <div className="flex flex-wrap items-center justify-center gap-2.5 pt-2">
-                    <a
-                      href={`https://www.youtube.com/watch?v=${encodeURIComponent(activeYtLongMatch.videoId)}`}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="inline-flex min-h-[46px] cursor-pointer items-center gap-2 rounded-xl bg-[#e50914] px-5 text-sm font-bold text-white shadow-lg shadow-[#e50914]/30 transition-colors hover:bg-[#c80711]"
+                  <div className="flex flex-wrap items-center justify-center gap-2.5 pt-1">
+                    <button
+                      type="button"
+                      onClick={() => void handleManualSwitchServer()}
+                      className="inline-flex min-h-[42px] cursor-pointer items-center gap-2 rounded-lg bg-[#e50914] px-4 text-xs font-semibold text-white transition-colors hover:bg-[#c80711]"
                     >
                       <Play className="h-4 w-4 fill-current" aria-hidden="true" />
-                      <span>
-                        {isMusicSearch
-                          ? `Play Upload (${activeYtLongMatch.viewCountLabel || 'HD'})`
-                          : `Play Full Movie (${activeYtLongMatch.viewCountLabel || 'HD'})`}
-                      </span>
-                      <ExternalLink className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                    </a>
+                      <span>Play Next Matching Video</span>
+                    </button>
                     <button
                       type="button"
                       onClick={() => void handleWatchOnDailymotion()}
-                      className="inline-flex min-h-[44px] cursor-pointer items-center gap-2 rounded-xl border border-white/15 bg-zinc-900/90 px-4 text-xs font-semibold text-zinc-100 transition-colors hover:bg-zinc-800"
+                      className="inline-flex min-h-[42px] cursor-pointer items-center gap-2 rounded-lg border border-white/15 bg-zinc-900 px-4 text-xs font-semibold text-zinc-100 transition-colors hover:bg-zinc-800"
                     >
                       <Tv className="h-4 w-4" aria-hidden="true" />
                       <span>Try Dailymotion Inside Player</span>
                     </button>
-                    {getValidOfficialTrailerId() ? (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          const tid = getValidOfficialTrailerId();
-                          if (!tid) return;
-                          setActiveYoutubeId(tid);
-                          setYtEmbedError(null);
-                          setPlayMode('trailer');
-                        }}
-                        className="inline-flex min-h-[44px] cursor-pointer items-center gap-2 rounded-xl border border-white/15 bg-zinc-950/90 px-4 text-xs font-semibold text-zinc-200 transition-colors hover:bg-zinc-900 hover:text-white"
-                      >
-                        <Play className="h-3.5 w-3.5 fill-current" aria-hidden="true" />
-                        <span>Official Trailer</span>
-                      </button>
-                    ) : null}
                   </div>
                 </div>
               </div>
@@ -2050,7 +1955,7 @@ export function VideoPlayerModal({
                   allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
                   referrerPolicy="strict-origin-when-cross-origin"
                   allowFullScreen
-                  className="block h-full w-full min-h-[360px] border-0 bg-black md:min-h-[480px]"
+                  className="block h-full w-full min-h-[380px] border-0 bg-black md:min-h-[500px]"
                 />
               </div>
             </div>
@@ -2172,7 +2077,7 @@ export function VideoPlayerModal({
       {!session.isCustomStream && playMode === 'full' && ytLongMatches.length > 0 ? (
         <section
           aria-label="Matching videos"
-          className="relative z-0 w-full shrink-0 border-t border-white/10 bg-[#0d0d12] px-3 py-3 sm:px-5"
+          className="relative z-0 isolate mt-3 w-full shrink-0 border-t border-white/10 bg-[#0d0d12] px-3 py-3 sm:px-5"
         >
           <div className="mb-2 flex items-center justify-between gap-2">
             <span className="text-[11px] font-semibold tracking-wide text-zinc-200 uppercase">

@@ -1,10 +1,11 @@
 import type { DailymotionVideo } from '../types';
 import { getCached, setCached } from './cache';
+import { fetchWithTimeout } from './resilientFetch';
 import { isTextFamilySafe } from './safeFilter';
 import { cleanRequestedTitle, isUnwantedCartoonResult, scoreTitleMatch } from './titleMatch';
 
 const DM_API_BASE = 'https://api.dailymotion.com/videos';
-const DM_CACHE_TTL = 15 * 60 * 1000;
+const DM_CACHE_TTL = 30 * 60 * 1000;
 
 export type DailymotionCategoryFilter =
   | 'all'
@@ -107,20 +108,14 @@ export async function searchDailymotionLongVideos(
   }
 
   try {
-    const res = await fetch(`${DM_API_BASE}?${params.toString()}`, { signal });
+    const res = await fetchWithTimeout(`${DM_API_BASE}?${params.toString()}`, {}, 4000, signal);
     if (!res.ok) {
-      return {
-        videos: [],
-        error: `Dailymotion API returned status ${res.status}.`,
-      };
+      return { videos: [] };
     }
 
     const data = (await res.json()) as DailymotionApiResponse;
     if (data.error) {
-      return {
-        videos: [],
-        error: data.error.message || 'Dailymotion search returned an error.',
-      };
+      return { videos: [] };
     }
 
     const rawList = Array.isArray(data.list) ? data.list : [];
@@ -182,14 +177,8 @@ export async function searchDailymotionLongVideos(
       setCached(cacheKey, videos, DM_CACHE_TTL);
     }
     return { videos };
-  } catch (err) {
-    if ((err as Error)?.name === 'AbortError') {
-      return { videos: [] };
-    }
-    return {
-      videos: [],
-      error: 'Could not reach Dailymotion public API right now.',
-    };
+  } catch {
+    return { videos: [] };
   }
 }
 

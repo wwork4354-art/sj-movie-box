@@ -1,6 +1,17 @@
 import React, { useEffect, useState } from 'react';
-import { BadgeCheck, Loader2, Play, Search, Tv } from 'lucide-react';
-import type { DailymotionVideo, YouTubeLongVideo } from '../types';
+import { BadgeCheck, Film, Loader2, Music2, Play, Search, Tv } from 'lucide-react';
+import type {
+  ArchiveItem,
+  AudiusTrack,
+  DailymotionVideo,
+  YouTubeLongVideo,
+} from '../types';
+import {
+  CURATED_ARCHIVE_ITEMS,
+  resolveArchiveMp4Url,
+  searchArchiveOrgSafe,
+} from '../utils/archive';
+import { searchAudiusTracks } from '../utils/audius';
 import { searchDailymotionDirect } from '../utils/dailymotion';
 import { searchYouTubeLongVideos } from '../utils/youtubeApi';
 import type { GlobalCategoryDefinition } from './GlobalCategoryTabs';
@@ -16,6 +27,8 @@ interface GlobalCategoryFeedProps {
   ) => void;
   onPlayDailymotionVideo: (video: DailymotionVideo) => void;
   onOpenSearchPlayer: (query: string, isMusic: boolean) => void;
+  onPlayArchiveItem?: (item: ArchiveItem, resolvedMp4Url: string) => void;
+  onPlayAudiusTrack?: (track: AudiusTrack, queue: AudiusTrack[]) => void;
 }
 
 const SUB_CHIPS: Record<string, { label: string; query: string }[]> = {
@@ -78,12 +91,22 @@ const SUB_CHIPS: Record<string, { label: string; query: string }[]> = {
   ],
 };
 
+function buildShortBackupQuery(categoryId: string, fullQuery: string): string {
+  if (categoryId === 'cartoons' || categoryId === 'rhymes') return 'cartoon';
+  if (categoryId === 'dramas' || categoryId === 'tv_shows') return 'drama';
+  if (categoryId === 'movies') return 'classic';
+  const words = fullQuery.split(/\s+/).filter((w) => w.length > 3);
+  return words.slice(0, 2).join(' ') || 'classic';
+}
+
 export function GlobalCategoryFeed({
   category,
   youtubeApiKey,
   onPlayYouTubeVideo,
   onPlayDailymotionVideo,
   onOpenSearchPlayer,
+  onPlayArchiveItem,
+  onPlayAudiusTrack,
 }: GlobalCategoryFeedProps) {
   const chips = SUB_CHIPS[category.id] ?? [];
   const [activeChipQuery, setActiveChipQuery] = useState(category.query);
@@ -91,8 +114,9 @@ export function GlobalCategoryFeed({
   const [loading, setLoading] = useState(true);
   const [ytVideos, setYtVideos] = useState<YouTubeLongVideo[]>([]);
   const [dmVideos, setDmVideos] = useState<DailymotionVideo[]>([]);
-  const [sourceUsed, setSourceUsed] = useState<'youtube' | 'dailymotion'>('youtube');
-  const [notice, setNotice] = useState<string | null>(null);
+  const [archiveItems, setArchiveItems] = useState<ArchiveItem[]>([]);
+  const [audiusTracks, setAudiusTracks] = useState<AudiusTrack[]>([]);
+  const [resolvingArchiveId, setResolvingArchiveId] = useState<string | null>(null);
 
   useEffect(() => {
     setActiveChipQuery(category.query);
@@ -101,47 +125,79 @@ export function GlobalCategoryFeed({
 
   useEffect(() => {
     const controller = new AbortController();
+    let hasShownResults = false;
     setLoading(true);
-    setNotice(null);
+    setYtVideos([]);
+    setDmVideos([]);
+    setArchiveItems([]);
+    setAudiusTracks([]);
 
-    const run = async () => {
-      if (youtubeApiKey.trim()) {
-        const res = await searchYouTubeLongVideos(
-          activeChipQuery,
-          youtubeApiKey,
-          controller.signal,
-          20,
-          { isMusic: Boolean(category.isMusic) }
-        );
-        if (controller.signal.aborted) return;
-        if (!res.error && res.videos.length > 0) {
-          setYtVideos(res.videos);
-          setDmVideos([]);
-          setSourceUsed('youtube');
-          setLoading(false);
-          return;
-        }
-        if (res.error) {
-          setNotice(`${res.error} Showing Dailymotion results instead.`);
-        }
+    const markReady = () => {
+      if (!controller.signal.aborted && !hasShownResults) {
+        hasShownResults = true;
+        setLoading(false);
       }
-
-      const dmRes = await searchDailymotionDirect(activeChipQuery, controller.signal, 10);
-      if (controller.signal.aborted) return;
-      setYtVideos([]);
-      setDmVideos(dmRes.videos);
-      setSourceUsed('dailymotion');
-      if (dmRes.error) {
-        setNotice(dmRes.error);
-      } else if (!youtubeApiKey.trim()) {
-        setNotice('Showing instant keyless Dailymotion HD results. Add a YouTube API key in Settings for 20+ YouTube Full HD / 4K results per tab.');
-      }
-      setLoading(false);
     };
 
-    void run();
+    const archiveKind: 'all' | 'movie' | 'cartoon' =
+      category.id === 'cartoons' || category.id === 'rhymes'
+        ? 'cartoon'
+        : category.id === 'movies'
+          ? 'movie'
+          : 'all';
+    const backupQuery = buildShortBackupQuery(category.id, activeChipQuery);
+
+    const ytTask = youtubeApiKey.trim()
+      ? searchYouTubeLongVideos(activeChipQuery, youtubeApiKey, controller.signal, 20, {
+          isMusic: Boolean(category.isMusic),
+        }).then((res) => {
+          if (controller.signal.aborted) return;
+          if (res.videos.length > 0) {
+            setYtVideos(res.videos);
+            markReady();
+          }
+        })
+      : Promise.resolve();
+
+    const dmTask = searchDailymotionDirect(activeChipQuery, controller.signal, 12).then(
+      (dmRes) => {
+        if (controller.signal.aborted) return;
+        if (dmRes.videos.length > 0) {
+          setDmVideos(dmRes.videos);
+          markReady();
+        }
+      }
+    );
+
+    const archiveTask = searchArchiveOrgSafe(backupQuery, archiveKind, controller.signal).then(
+      (items) => {
+        if (controller.signal.aborted) return;
+        const resolved = items.length > 0 ? items : CURATED_ARCHIVE_ITEMS;
+        setArchiveItems(resolved.slice(0, 12));
+        if (items.length > 0) {
+          markReady();
+        }
+      }
+    );
+
+    const audiusTask = category.isMusic
+      ? searchAudiusTracks(backupQuery, controller.signal, 12).then((res) => {
+          if (controller.signal.aborted) return;
+          if (res.tracks.length > 0) {
+            setAudiusTracks(res.tracks);
+            markReady();
+          }
+        })
+      : Promise.resolve();
+
+    void Promise.allSettled([ytTask, dmTask, archiveTask, audiusTask]).finally(() => {
+      if (!controller.signal.aborted) {
+        setLoading(false);
+      }
+    });
+
     return () => controller.abort();
-  }, [activeChipQuery, category.isMusic, youtubeApiKey]);
+  }, [activeChipQuery, category.id, category.isMusic, youtubeApiKey]);
 
   const handleQuickSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -149,6 +205,35 @@ export function GlobalCategoryFeed({
     if (!cleaned) return;
     onOpenSearchPlayer(cleaned, Boolean(category.isMusic));
   };
+
+  const handleOpenArchiveItem = async (item: ArchiveItem) => {
+    if (!onPlayArchiveItem) {
+      onOpenSearchPlayer(item.title, Boolean(category.isMusic));
+      return;
+    }
+    setResolvingArchiveId(item.identifier);
+    try {
+      const mp4Url = await resolveArchiveMp4Url(item.identifier);
+      if (mp4Url) {
+        onPlayArchiveItem(item, mp4Url);
+      } else {
+        onOpenSearchPlayer(item.title, Boolean(category.isMusic));
+      }
+    } finally {
+      setResolvingArchiveId(null);
+    }
+  };
+
+  const displaySource: 'youtube' | 'dailymotion' | 'audius' | 'archive' | 'empty' =
+    ytVideos.length > 0
+      ? 'youtube'
+      : dmVideos.length > 0
+        ? 'dailymotion'
+        : category.isMusic && audiusTracks.length > 0
+          ? 'audius'
+          : archiveItems.length > 0
+            ? 'archive'
+            : 'empty';
 
   return (
     <section className="mx-auto max-w-[1440px] space-y-6 px-4 py-6 sm:px-6 sm:py-8 lg:px-10">
@@ -211,12 +296,6 @@ export function GlobalCategoryFeed({
         </div>
       ) : null}
 
-      {notice ? (
-        <div className="rounded-xl border border-amber-400/25 bg-amber-500/10 px-4 py-2.5 text-xs text-amber-100">
-          {notice}
-        </div>
-      ) : null}
-
       {loading ? (
         <div className="flex flex-col items-center justify-center gap-3 py-20 text-center">
           <Loader2 className="h-7 w-7 animate-spin text-[#e50914]" aria-hidden="true" />
@@ -224,7 +303,7 @@ export function GlobalCategoryFeed({
             Loading top Full HD / 4K results for {category.shortLabel}...
           </p>
         </div>
-      ) : sourceUsed === 'youtube' && ytVideos.length > 0 ? (
+      ) : displaySource === 'youtube' ? (
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
           {ytVideos.map((vid) => (
             <button
@@ -240,6 +319,7 @@ export function GlobalCategoryFeed({
                   src={vid.thumbnailUrl}
                   alt={vid.title}
                   loading="lazy"
+                  decoding="async"
                   className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-105"
                 />
                 <div className="absolute inset-0 flex items-center justify-center bg-black/25 opacity-0 transition-opacity group-hover:opacity-100">
@@ -285,7 +365,7 @@ export function GlobalCategoryFeed({
             </button>
           ))}
         </div>
-      ) : dmVideos.length > 0 ? (
+      ) : displaySource === 'dailymotion' ? (
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
           {dmVideos.map((vid) => (
             <button
@@ -300,6 +380,7 @@ export function GlobalCategoryFeed({
                     src={vid.thumbnailUrl}
                     alt={vid.title}
                     loading="lazy"
+                    decoding="async"
                     className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-105"
                   />
                 ) : (
@@ -322,6 +403,96 @@ export function GlobalCategoryFeed({
               </div>
             </button>
           ))}
+        </div>
+      ) : displaySource === 'audius' ? (
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+          {audiusTracks.map((track) => (
+            <button
+              key={track.id}
+              type="button"
+              onClick={() => {
+                if (onPlayAudiusTrack) {
+                  onPlayAudiusTrack(track, audiusTracks);
+                } else {
+                  onOpenSearchPlayer(track.title, true);
+                }
+              }}
+              className="group flex cursor-pointer flex-col overflow-hidden rounded-xl border border-white/10 bg-[#121216] text-left transition-all hover:border-purple-400/60 hover:bg-[#17171c]"
+            >
+              <div className="relative aspect-video w-full overflow-hidden bg-zinc-900">
+                {track.artworkUrl ? (
+                  <img
+                    src={track.artworkUrl}
+                    alt={track.title}
+                    loading="lazy"
+                    decoding="async"
+                    className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-105"
+                  />
+                ) : (
+                  <div className="flex h-full w-full items-center justify-center text-zinc-600">
+                    <Music2 className="h-8 w-8" aria-hidden="true" />
+                  </div>
+                )}
+                <span className="absolute left-2 top-2 rounded bg-purple-600/90 px-1.5 py-0.5 text-[10px] font-bold text-white uppercase">
+                  Audius Audio
+                </span>
+                <span className="absolute bottom-2 right-2 rounded bg-black/85 px-1.5 py-0.5 font-mono text-[11px] font-semibold text-white">
+                  {track.durationLabel}
+                </span>
+              </div>
+              <div className="flex flex-1 flex-col justify-between gap-1.5 p-3">
+                <h3 className="line-clamp-2 text-sm font-semibold leading-snug text-white">
+                  {track.title}
+                </h3>
+                <p className="truncate text-xs text-zinc-400">{track.artist}</p>
+              </div>
+            </button>
+          ))}
+        </div>
+      ) : displaySource === 'archive' ? (
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+          {archiveItems.map((item) => {
+            const isBusy = resolvingArchiveId === item.identifier;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                disabled={isBusy}
+                onClick={() => void handleOpenArchiveItem(item)}
+                className="group flex cursor-pointer flex-col overflow-hidden rounded-xl border border-white/10 bg-[#121216] text-left transition-all hover:border-emerald-400/60 hover:bg-[#17171c] disabled:opacity-70"
+              >
+                <div className="relative aspect-video w-full overflow-hidden bg-zinc-900">
+                  {item.thumbnailUrl ? (
+                    <img
+                      src={item.thumbnailUrl}
+                      alt={item.title}
+                      loading="lazy"
+                      decoding="async"
+                      className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-105"
+                    />
+                  ) : (
+                    <div className="flex h-full w-full items-center justify-center text-zinc-600">
+                      <Film className="h-8 w-8" aria-hidden="true" />
+                    </div>
+                  )}
+                  <span className="absolute left-2 top-2 rounded bg-emerald-600/90 px-1.5 py-0.5 text-[10px] font-bold text-white uppercase">
+                    Archive HD
+                  </span>
+                  {isBusy ? (
+                    <span className="absolute inset-0 flex items-center justify-center bg-black/50">
+                      <Loader2 className="h-6 w-6 animate-spin text-white" aria-hidden="true" />
+                    </span>
+                  ) : null}
+                </div>
+                <div className="flex flex-1 flex-col justify-between gap-1.5 p-3">
+                  <h3 className="line-clamp-2 text-sm font-semibold leading-snug text-white">
+                    {item.title}
+                  </h3>
+                  <p className="truncate text-xs text-zinc-400">{item.creator}</p>
+                </div>
+              </button>
+            );
+          })}
         </div>
       ) : (
         <div className="rounded-xl border border-white/10 bg-[#121216] px-6 py-12 text-center">

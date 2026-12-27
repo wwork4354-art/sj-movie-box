@@ -1,6 +1,7 @@
 import { DEFAULT_TMDB_API_KEY } from '../constants';
 import type { MediaCategory, MediaItem } from '../types';
 import { getCached, hashKeyPart, setCached } from './cache';
+import { resilientApiFetch } from './resilientFetch';
 import {
   filterMediaItems,
   isTextFamilySafe,
@@ -19,8 +20,8 @@ export function getEffectiveTmdbApiKey(customKey?: string): string {
   return fromPrefs || DEFAULT_TMDB_API_KEY;
 }
 
-const TMDB_CATALOG_TTL = 15 * 60 * 1000;
-const TMDB_SEARCH_TTL = 10 * 60 * 1000;
+const TMDB_CATALOG_TTL = 30 * 60 * 1000;
+const TMDB_SEARCH_TTL = 30 * 60 * 1000;
 const TMDB_DETAILS_TTL = 60 * 60 * 1000;
 
 const TMDB_BASE = 'https://api.themoviedb.org/3';
@@ -118,7 +119,7 @@ function mapTmdbRecord(
 }
 
 async function fetchTmdbJson<T>(url: string, signal?: AbortSignal): Promise<T> {
-  const res = await fetch(url, { signal });
+  const res = await resilientApiFetch('tmdb', url, {}, 4000, signal);
   if (!res.ok) {
     throw new Error(`TMDB responded with status ${res.status}`);
   }
@@ -288,36 +289,42 @@ export async function searchTmdbSafe(
     apiKey.trim()
   )}&include_adult=false&language=en-US&query=${encodeURIComponent(query.trim())}&page=1`;
 
-  const data = await fetchTmdbJson<{ results?: TmdbResult[] }>(url, signal);
-  const results = (data.results ?? [])
-    .filter((r) => (r.media_type === 'movie' || r.media_type === 'tv') && isTmdbRecordFamilySafe(r))
-    .slice(0, 18)
-    .map((r) => {
-      const lang = r.original_language;
-      const cat: MediaCategory = r.genre_ids?.includes(16)
-        ? 'cartoon'
-        : lang === 'tr'
-          ? 'turkish_drama'
-          : lang === 'ur'
-            ? 'pak_drama'
-            : lang === 'pa'
-              ? r.media_type === 'tv'
-                ? 'pak_drama'
-                : 'punjabi'
-              : lang === 'hi' && r.media_type === 'movie'
-                ? 'bollywood'
-                : (lang === 'ta' || lang === 'te' || lang === 'ml' || lang === 'kn') &&
-                    r.media_type === 'movie'
-                  ? 'south_indian'
-                  : r.media_type === 'tv'
-                    ? 'series'
-                    : 'movie';
-      return mapTmdbRecord(r, cat, r.media_type === 'tv' ? 'tv' : 'movie');
-    });
+  try {
+    const data = await fetchTmdbJson<{ results?: TmdbResult[] }>(url, signal);
+    const results = (data.results ?? [])
+      .filter((r) => (r.media_type === 'movie' || r.media_type === 'tv') && isTmdbRecordFamilySafe(r))
+      .slice(0, 18)
+      .map((r) => {
+        const lang = r.original_language;
+        const cat: MediaCategory = r.genre_ids?.includes(16)
+          ? 'cartoon'
+          : lang === 'tr'
+            ? 'turkish_drama'
+            : lang === 'ur'
+              ? 'pak_drama'
+              : lang === 'pa'
+                ? r.media_type === 'tv'
+                  ? 'pak_drama'
+                  : 'punjabi'
+                : lang === 'hi' && r.media_type === 'movie'
+                  ? 'bollywood'
+                  : (lang === 'ta' || lang === 'te' || lang === 'ml' || lang === 'kn') &&
+                      r.media_type === 'movie'
+                    ? 'south_indian'
+                    : r.media_type === 'tv'
+                      ? 'series'
+                      : 'movie';
+        return mapTmdbRecord(r, cat, r.media_type === 'tv' ? 'tv' : 'movie');
+      });
 
-  const filtered = filterMediaItems(results);
-  setCached(cacheKey, filtered, TMDB_SEARCH_TTL);
-  return filtered;
+    const filtered = filterMediaItems(results);
+    if (filtered.length > 0) {
+      setCached(cacheKey, filtered, TMDB_SEARCH_TTL);
+    }
+    return filtered;
+  } catch {
+    return [];
+  }
 }
 
 export async function fetchTmdbDetails(

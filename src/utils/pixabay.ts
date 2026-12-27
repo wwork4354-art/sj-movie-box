@@ -1,10 +1,11 @@
 import type { PixabayImage, PixabayVideo } from '../types';
 import { getCached, hashKeyPart, setCached } from './cache';
+import { resilientApiFetch } from './resilientFetch';
 import { isTextFamilySafe, sanitizeSearchQuery } from './safeFilter';
 
 const PIXABAY_VIDEO_API = 'https://pixabay.com/api/videos/';
 const PIXABAY_IMAGE_API = 'https://pixabay.com/api/';
-const PIXABAY_TTL = 20 * 60 * 1000;
+const PIXABAY_TTL = 30 * 60 * 1000;
 
 interface RawPixabayVideoVariant {
   url?: string;
@@ -95,15 +96,9 @@ export async function searchPixabayVideos(
 
   try {
     const url = `${PIXABAY_VIDEO_API}?key=${encodeURIComponent(key)}&q=${encodeURIComponent(q)}&safesearch=true&per_page=${perPage}`;
-    const res = await fetch(url, { signal });
+    const res = await resilientApiFetch('pixabay', url, {}, 4000, signal);
     if (!res.ok) {
-      return {
-        videos: [],
-        error:
-          res.status === 400 || res.status === 401
-            ? 'Invalid Pixabay API key. Please check Settings.'
-            : `Pixabay returned HTTP ${res.status}.`,
-      };
+      return { videos: [] };
     }
     const data = (await res.json()) as { hits?: RawPixabayVideoHit[] };
     const hits = Array.isArray(data.hits) ? data.hits : [];
@@ -149,11 +144,12 @@ export async function searchPixabayVideos(
       });
     }
 
-    setCached(cacheKey, videos, PIXABAY_TTL);
+    if (videos.length > 0) {
+      setCached(cacheKey, videos, PIXABAY_TTL);
+    }
     return { videos };
-  } catch (err) {
-    if ((err as DOMException)?.name === 'AbortError') return { videos: [] };
-    return { videos: [], error: 'Unable to reach Pixabay video API.' };
+  } catch {
+    return { videos: [] };
   }
 }
 
@@ -181,15 +177,9 @@ export async function searchPixabayImages(
 
   try {
     const url = `${PIXABAY_IMAGE_API}?key=${encodeURIComponent(key)}&q=${encodeURIComponent(q)}&safesearch=true&image_type=photo&orientation=horizontal&min_width=1280&per_page=${perPage}`;
-    const res = await fetch(url, { signal });
+    const res = await resilientApiFetch('pixabay', url, {}, 4000, signal);
     if (!res.ok) {
-      return {
-        images: [],
-        error:
-          res.status === 400 || res.status === 401
-            ? 'Invalid Pixabay API key. Please check Settings.'
-            : `Pixabay returned HTTP ${res.status}.`,
-      };
+      return { images: [] };
     }
     const data = (await res.json()) as { hits?: RawPixabayImageHit[] };
     const hits = Array.isArray(data.hits) ? data.hits : [];
@@ -216,11 +206,12 @@ export async function searchPixabayImages(
       });
     }
 
-    setCached(cacheKey, images, PIXABAY_TTL);
+    if (images.length > 0) {
+      setCached(cacheKey, images, PIXABAY_TTL);
+    }
     return { images };
-  } catch (err) {
-    if ((err as DOMException)?.name === 'AbortError') return { images: [] };
-    return { images: [], error: 'Unable to reach Pixabay image API.' };
+  } catch {
+    return { images: [] };
   }
 }
 

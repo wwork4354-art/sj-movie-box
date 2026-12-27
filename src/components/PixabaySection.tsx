@@ -374,6 +374,8 @@ export function PixabaySection({
             <img
               src={previewImage.largeUrl}
               alt={previewImage.tags}
+              loading="lazy"
+              decoding="async"
               className="max-h-[75vh] w-full bg-black object-contain"
             />
             <div className="flex flex-wrap items-center justify-between gap-3 border-t border-white/10 p-4">

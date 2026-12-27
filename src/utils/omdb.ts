@@ -1,11 +1,12 @@
 import { DEFAULT_OMDB_API_KEY } from '../constants';
 import type { MediaItem } from '../types';
 import { getCached, hashKeyPart, setCached } from './cache';
+import { resilientApiFetch } from './resilientFetch';
 import { isTextFamilySafe } from './safeFilter';
 import { cleanRequestedTitle } from './titleMatch';
 
 const OMDB_API_BASE = 'https://www.omdbapi.com/';
-const OMDB_CACHE_TTL = 60 * 60 * 1000;
+const OMDB_CACHE_TTL = 30 * 60 * 1000;
 
 export interface OmdbDetails {
   imdbId: string;
@@ -137,7 +138,13 @@ export async function fetchOmdbByTitle(
     if (withYear && yearStr.length === 4) {
       params.set('y', yearStr);
     }
-    const res = await fetch(`${OMDB_API_BASE}?${params.toString()}`, { signal });
+    const res = await resilientApiFetch(
+      'omdb',
+      `${OMDB_API_BASE}?${params.toString()}`,
+      {},
+      4000,
+      signal
+    );
     if (!res.ok) return null;
     const data = (await res.json()) as OmdbRawResponse;
     return parseOmdbDetails(data);
@@ -178,7 +185,13 @@ export async function searchOmdbFallback(
       s: cleaned,
       apikey: apiKey,
     });
-    const res = await fetch(`${OMDB_API_BASE}?${params.toString()}`, { signal });
+    const res = await resilientApiFetch(
+      'omdb',
+      `${OMDB_API_BASE}?${params.toString()}`,
+      {},
+      4000,
+      signal
+    );
     if (!res.ok) return [];
     const data = (await res.json()) as OmdbSearchRawResponse;
     if (data.Response !== 'True' || !Array.isArray(data.Search)) return [];
@@ -235,7 +248,12 @@ export async function verifyOmdbApiKey(
       y: '2010',
       apikey: key,
     });
-    const res = await fetch(`${OMDB_API_BASE}?${params.toString()}`);
+    const res = await resilientApiFetch(
+      'omdb',
+      `${OMDB_API_BASE}?${params.toString()}`,
+      {},
+      4000
+    );
     if (!res.ok) {
       return { ok: false, message: `OMDb API returned status ${res.status}.` };
     }

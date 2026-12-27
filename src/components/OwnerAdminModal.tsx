@@ -612,6 +612,8 @@ export function OwnerAdminDashboardModal({
                             <img
                               src={u.avatarUrl}
                               alt=""
+                              loading="lazy"
+                              decoding="async"
                               className="h-8 w-8 shrink-0 rounded-full object-cover"
                             />
                           ) : (

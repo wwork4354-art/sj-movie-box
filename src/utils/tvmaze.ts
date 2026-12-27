@@ -1,10 +1,11 @@
 import type { TvmazeEpisode, TvmazeShow } from '../types';
 import { getCached, hashKeyPart, setCached } from './cache';
+import { fetchWithTimeout } from './resilientFetch';
 import { isTextFamilySafe, sanitizeSearchQuery } from './safeFilter';
 
 const TVMAZE_BASE = 'https://api.tvmaze.com';
 const POPULAR_TTL = 30 * 60 * 1000;
-const SEARCH_TTL = 15 * 60 * 1000;
+const SEARCH_TTL = 30 * 60 * 1000;
 const DETAIL_TTL = 30 * 60 * 1000;
 
 interface RawTvmazeEpisode {
@@ -146,9 +147,9 @@ export async function fetchPopularTvmazeShows(
   }
 
   try {
-    const res = await fetch(`${TVMAZE_BASE}/shows?page=0`, { signal });
+    const res = await fetchWithTimeout(`${TVMAZE_BASE}/shows?page=0`, {}, 4000, signal);
     if (!res.ok) {
-      return { shows: [], error: `TVmaze returned HTTP ${res.status}.` };
+      return { shows: [] };
     }
     const rawList = (await res.json()) as RawTvmazeShow[];
     if (!Array.isArray(rawList)) return { shows: [] };
@@ -167,9 +168,8 @@ export async function fetchPopularTvmazeShows(
       setCached(cacheKey, shows, POPULAR_TTL);
     }
     return { shows };
-  } catch (err) {
-    if ((err as DOMException)?.name === 'AbortError') return { shows: [] };
-    return { shows: [], error: 'Unable to reach TVmaze right now. Please try again.' };
+  } catch {
+    return { shows: [] };
   }
 }
 
@@ -194,12 +194,14 @@ export async function searchTvmazeShows(
   }
 
   try {
-    const res = await fetch(
+    const res = await fetchWithTimeout(
       `${TVMAZE_BASE}/search/shows?q=${encodeURIComponent(check.cleaned)}`,
-      { signal }
+      {},
+      4000,
+      signal
     );
     if (!res.ok) {
-      return { shows: [], error: `TVmaze search returned HTTP ${res.status}.` };
+      return { shows: [] };
     }
     const data = (await res.json()) as Array<{ score?: number; show?: RawTvmazeShow }>;
     if (!Array.isArray(data)) return { shows: [] };
@@ -209,11 +211,12 @@ export async function searchTvmazeShows(
       .filter((s): s is TvmazeShow => s !== null)
       .slice(0, limit);
 
-    setCached(cacheKey, shows, SEARCH_TTL);
+    if (shows.length > 0) {
+      setCached(cacheKey, shows, SEARCH_TTL);
+    }
     return { shows };
-  } catch (err) {
-    if ((err as DOMException)?.name === 'AbortError') return { shows: [] };
-    return { shows: [], error: 'Unable to search TVmaze right now.' };
+  } catch {
+    return { shows: [] };
   }
 }
 
@@ -228,9 +231,14 @@ export async function fetchTvmazeShowWithEpisodes(
   }
 
   try {
-    const res = await fetch(`${TVMAZE_BASE}/shows/${showId}?embed=episodes`, { signal });
+    const res = await fetchWithTimeout(
+      `${TVMAZE_BASE}/shows/${showId}?embed=episodes`,
+      {},
+      4000,
+      signal
+    );
     if (!res.ok) {
-      return { show: null, error: `Could not load episodes (HTTP ${res.status}).` };
+      return { show: null };
     }
     const raw = (await res.json()) as RawTvmazeShow;
     const mapped = mapShow(raw);
@@ -238,8 +246,7 @@ export async function fetchTvmazeShowWithEpisodes(
       setCached(cacheKey, mapped, DETAIL_TTL);
     }
     return { show: mapped };
-  } catch (err) {
-    if ((err as DOMException)?.name === 'AbortError') return { show: null };
-    return { show: null, error: 'Unable to load seasons and episodes from TVmaze.' };
+  } catch {
+    return { show: null };
   }
 }

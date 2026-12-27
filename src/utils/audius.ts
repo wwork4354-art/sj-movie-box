@@ -1,11 +1,12 @@
 import type { AudiusTrack } from '../types';
 import { getCached, hashKeyPart, setCached } from './cache';
+import { fetchWithTimeout } from './resilientFetch';
 import { isTextFamilySafe, sanitizeSearchQuery } from './safeFilter';
 
 const APP_NAME = 'SJMovieBox';
 const DEFAULT_AUDIUS_HOST = 'https://discoveryprovider.audius.co';
 const AUDIUS_DISCOVERY_INDEX = 'https://api.audius.co';
-const AUDIUS_TTL = 15 * 60 * 1000;
+const AUDIUS_TTL = 30 * 60 * 1000;
 
 let resolvedHostCache: string | null = null;
 
@@ -61,7 +62,7 @@ export function buildAudiusStreamUrl(trackId: string, host?: string): string {
 async function resolveAudiusHost(signal?: AbortSignal): Promise<string> {
   if (resolvedHostCache) return resolvedHostCache;
   try {
-    const res = await fetch(AUDIUS_DISCOVERY_INDEX, { signal });
+    const res = await fetchWithTimeout(AUDIUS_DISCOVERY_INDEX, {}, 3500, signal);
     if (res.ok) {
       const json = (await res.json()) as { data?: string[] };
       const first = Array.isArray(json.data)
@@ -140,7 +141,7 @@ async function fetchAudiusEndpoint(
 
   for (const host of candidates) {
     try {
-      const res = await fetch(`${host}${path}`, { signal });
+      const res = await fetchWithTimeout(`${host}${path}`, {}, 4000, signal);
       if (!res.ok) continue;
       const json = (await res.json()) as { data?: RawAudiusTrack[] };
       if (Array.isArray(json.data)) {
@@ -157,7 +158,6 @@ async function fetchAudiusEndpoint(
   return {
     data: [],
     host: DEFAULT_AUDIUS_HOST,
-    error: 'Unable to reach Audius right now. Please try again in a moment.',
   };
 }
 

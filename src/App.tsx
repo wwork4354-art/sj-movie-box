@@ -790,6 +790,8 @@ export default function App() {
         catalog={catalog}
         tmdbApiKey={preferences.tmdbApiKey}
         omdbApiKey={getEffectiveOmdbApiKey(preferences.omdbApiKey)}
+        youtubeApiKey={getEffectiveYoutubeApiKey(preferences.youtubeApiKey)}
+        jamendoClientId={getEffectiveJamendoClientId(preferences.jamendoClientId)}
         user={currentUser}
         searchInputRef={searchInputRef}
         onSelectTab={handleSelectTab}
@@ -797,8 +799,10 @@ export default function App() {
         onSelectMedia={(item) => setSelectedMedia(item)}
         onPlayMedia={(item) => openMediaPlayer(item)}
         onPlayTrack={openTrackPlayer}
+        onPlayAudiusTrack={handlePlayAudiusTrack}
         onPlayArchive={openArchivePlayer}
         onPlayYouTubeSearch={openYouTubeSearchPlayer}
+        onPlayYouTubeVideo={openCategoryYouTubePlayer}
         onPlayDailymotionSearch={openDailymotionSearchPlayer}
         onSelectTvmazeShow={(show) => setSelectedTvmazeShow(show)}
         onOpenProfile={() => setProfileOpen(true)}
@@ -873,6 +877,8 @@ export default function App() {
                   onOpenSearchPlayer={(q, isMusic) =>
                     openYouTubeSearchPlayer(q, { isMusic })
                   }
+                  onPlayArchiveItem={openArchivePlayer}
+                  onPlayAudiusTrack={handlePlayAudiusTrack}
                 />
               </div>
             ) : globalCategory === 'music' ? (
@@ -898,6 +904,8 @@ export default function App() {
                   onOpenSearchPlayer={(q, isMusic) =>
                     openYouTubeSearchPlayer(q, { isMusic })
                   }
+                  onPlayArchiveItem={openArchivePlayer}
+                  onPlayAudiusTrack={handlePlayAudiusTrack}
                 />
               </div>
             ) : globalCategory === 'movies' ? (
@@ -913,6 +921,8 @@ export default function App() {
                   onOpenSearchPlayer={(q, isMusic) =>
                     openYouTubeSearchPlayer(q, { isMusic })
                   }
+                  onPlayArchiveItem={openArchivePlayer}
+                  onPlayAudiusTrack={handlePlayAudiusTrack}
                 />
                 <VimeoSection
                   vimeoToken={getEffectiveVimeoToken(preferences.vimeoToken)}
@@ -933,6 +943,8 @@ export default function App() {
                 onOpenSearchPlayer={(q, isMusic) =>
                   openYouTubeSearchPlayer(q, { isMusic })
                 }
+                onPlayArchiveItem={openArchivePlayer}
+                onPlayAudiusTrack={handlePlayAudiusTrack}
               />
             ) : (
               <div className="space-y-10 sm:space-y-12">

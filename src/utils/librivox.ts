@@ -1,5 +1,6 @@
 import type { LibriVoxBook, LibriVoxChapter } from '../types';
 import { getCached, hashKeyPart, setCached } from './cache';
+import { fetchWithTimeout } from './resilientFetch';
 import { isTextFamilySafe, sanitizeSearchQuery } from './safeFilter';
 
 const LIBRIVOX_API = 'https://librivox.org/api/feed/audiobooks/';
@@ -108,7 +109,7 @@ export async function searchLibriVoxBooks(
 
   for (const url of urlsToTry) {
     try {
-      const res = await fetch(url, { signal });
+      const res = await fetchWithTimeout(url, {}, 4000, signal);
       if (!res.ok) continue;
       const json = (await res.json()) as { books?: RawLibriVoxBook[] };
       if (!Array.isArray(json.books)) continue;
@@ -144,9 +145,12 @@ export async function resolveLibriVoxChapters(
   if (cached && cached.length > 0) return cached;
 
   try {
-    const res = await fetch(`https://archive.org/metadata/${encodeURIComponent(archiveId)}`, {
-      signal,
-    });
+    const res = await fetchWithTimeout(
+      `https://archive.org/metadata/${encodeURIComponent(archiveId)}`,
+      {},
+      4000,
+      signal
+    );
     if (!res.ok) return [];
     const data = (await res.json()) as {
       files?: Array<{ name?: string; title?: string; format?: string; length?: string }>;

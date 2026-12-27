@@ -2,11 +2,12 @@ import { DEFAULT_VIMEO_TOKEN } from '../constants';
 import type { VimeoVideo } from '../types';
 import { getCached, hashKeyPart, setCached } from './cache';
 import { formatDurationSeconds } from './dailymotion';
+import { resilientApiFetch } from './resilientFetch';
 import { isTextFamilySafe } from './safeFilter';
 import { cleanRequestedTitle, scoreTitleMatch } from './titleMatch';
 
 const VIMEO_API_BASE = 'https://api.vimeo.com/videos';
-const VIMEO_CACHE_TTL = 15 * 60 * 1000;
+const VIMEO_CACHE_TTL = 30 * 60 * 1000;
 
 export type VimeoCategoryFilter =
   | 'all'
@@ -138,24 +139,23 @@ export async function searchVimeoSafeVideos(
   });
 
   try {
-    const res = await fetch(`${VIMEO_API_BASE}?${params.toString()}`, {
-      signal,
-      headers: {
-        Authorization: `Bearer ${cleanedToken}`,
-        Accept: 'application/vnd.vimeo.*+json;version=3.4',
+    const res = await resilientApiFetch(
+      'vimeo',
+      `${VIMEO_API_BASE}?${params.toString()}`,
+      {
+        headers: {
+          Authorization: `Bearer ${cleanedToken}`,
+          Accept: 'application/vnd.vimeo.*+json;version=3.4',
+        },
       },
-    });
+      4000,
+      signal
+    );
 
     const data = (await res.json()) as VimeoApiResponse;
 
     if (!res.ok) {
-      return {
-        videos: [],
-        error:
-          data.error ||
-          data.developer_message ||
-          `Vimeo API returned status ${res.status}.`,
-      };
+      return { videos: [] };
     }
 
     const items = Array.isArray(data.data) ? data.data : [];
@@ -234,14 +234,8 @@ export async function searchVimeoSafeVideos(
       setCached(cacheKey, videos, VIMEO_CACHE_TTL);
     }
     return { videos };
-  } catch (err) {
-    if ((err as Error)?.name === 'AbortError') {
-      return { videos: [] };
-    }
-    return {
-      videos: [],
-      error: 'Could not reach Vimeo API. Check your access token and network connection.',
-    };
+  } catch {
+    return { videos: [] };
   }
 }
 

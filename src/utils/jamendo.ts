@@ -1,10 +1,11 @@
 import { DEFAULT_JAMENDO_CLIENT_ID } from '../constants';
 import type { JamendoTrack } from '../types';
 import { getCached, hashKeyPart, setCached } from './cache';
+import { resilientApiFetch } from './resilientFetch';
 import { isTextFamilySafe } from './safeFilter';
 
 const JAMENDO_API_BASE = 'https://api.jamendo.com/v3.0/tracks/';
-const JAMENDO_CACHE_TTL = 15 * 60 * 1000;
+const JAMENDO_CACHE_TTL = 30 * 60 * 1000;
 
 export type JamendoPresetId =
   | 'trending'
@@ -104,20 +105,20 @@ export async function searchJamendoTracks(
   });
 
   try {
-    const res = await fetch(`${JAMENDO_API_BASE}?${params.toString()}`, { signal });
+    const res = await resilientApiFetch(
+      'jamendo',
+      `${JAMENDO_API_BASE}?${params.toString()}`,
+      {},
+      4000,
+      signal
+    );
     if (!res.ok) {
-      return {
-        tracks: [],
-        error: `Jamendo API returned status ${res.status}.`,
-      };
+      return { tracks: [] };
     }
 
     const data = (await res.json()) as JamendoApiResponse;
     if (data.headers?.status && data.headers.status !== 'success') {
-      return {
-        tracks: [],
-        error: data.headers.error_message || 'Jamendo API returned an error.',
-      };
+      return { tracks: [] };
     }
 
     const results = Array.isArray(data.results) ? data.results : [];
@@ -165,14 +166,8 @@ export async function searchJamendoTracks(
       setCached(cacheKey, tracks, JAMENDO_CACHE_TTL);
     }
     return { tracks };
-  } catch (err) {
-    if ((err as Error)?.name === 'AbortError') {
-      return { tracks: [] };
-    }
-    return {
-      tracks: [],
-      error: 'Could not reach Jamendo Music API right now.',
-    };
+  } catch {
+    return { tracks: [] };
   }
 }
 

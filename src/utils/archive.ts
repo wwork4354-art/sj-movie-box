@@ -1,10 +1,11 @@
 import type { ArchiveItem, MediaCategory } from '../types';
 import { getCached, setCached } from './cache';
+import { fetchWithTimeout } from './resilientFetch';
 import { isTextFamilySafe } from './safeFilter';
 import { scoreTitleMatch } from './titleMatch';
 
 const ARCHIVE_MP4_TTL = 60 * 60 * 1000;
-const ARCHIVE_SEARCH_TTL = 20 * 60 * 1000;
+const ARCHIVE_SEARCH_TTL = 30 * 60 * 1000;
 
 /**
  * Curated verified public-domain, strictly family-friendly full-length movies & cartoons
@@ -178,7 +179,11 @@ export async function resolveArchiveMp4Url(
   if (cached) return cached;
 
   try {
-    const res = await fetch(`https://archive.org/metadata/${encodeURIComponent(identifier)}`);
+    const res = await fetchWithTimeout(
+      `https://archive.org/metadata/${encodeURIComponent(identifier)}`,
+      {},
+      4000
+    );
     if (!res.ok) return null;
     const data = (await res.json()) as { files?: ArchiveFileEntry[] };
     const files = Array.isArray(data.files) ? data.files : [];
@@ -292,7 +297,7 @@ export async function searchArchiveOrgSafe(
   )}&fl[]=identifier&fl[]=title&fl[]=description&fl[]=year&fl[]=creator&fl[]=collection&sort[]=downloads+desc&rows=20&page=1&output=json`;
 
   try {
-    const res = await fetch(url, { signal });
+    const res = await fetchWithTimeout(url, {}, 4000, signal);
     if (!res.ok) return [];
     const data = (await res.json()) as { response?: { docs?: ArchiveSearchDoc[] } };
     const docs = data.response?.docs ?? [];

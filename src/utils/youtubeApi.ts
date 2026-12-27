@@ -1,9 +1,10 @@
 import type { YouTubeLongVideo } from '../types';
 import { getCached, hashKeyPart, setCached } from './cache';
+import { resilientApiFetch } from './resilientFetch';
 import { isTextFamilySafe } from './safeFilter';
 
 const YT_API_BASE = 'https://www.googleapis.com/youtube/v3';
-const YT_CACHE_TTL = 20 * 60 * 1000;
+const YT_CACHE_TTL = 30 * 60 * 1000;
 
 export function getEffectiveYoutubeApiKey(customKey?: string): string {
   const fromPrefs = customKey?.trim();
@@ -159,7 +160,13 @@ async function fetchVideoDetailsBatch(
       id: uniqueIds.join(','),
       key: apiKey,
     });
-    const res = await fetch(`${YT_API_BASE}/videos?${params.toString()}`, { signal });
+    const res = await resilientApiFetch(
+      'youtube',
+      `${YT_API_BASE}/videos?${params.toString()}`,
+      {},
+      4000,
+      signal
+    );
     if (!res.ok) return null;
     const data = (await res.json()) as YouTubeVideosDetailsResponse;
     const items = Array.isArray(data.items) ? data.items : [];
@@ -201,7 +208,7 @@ export async function searchYouTubeLongVideos(
 
   const count = Math.min(Math.max(1, maxResults), 25);
   const videoCategoryId = options?.videoCategoryId;
-  const cacheKey = `yt:v9:${hashKeyPart(cleanedKey)}:${count}:${videoCategoryId ?? 'all'}:${baseQuery.toLowerCase()}`;
+  const cacheKey = `yt:v10:${hashKeyPart(cleanedKey)}:${count}:${videoCategoryId ?? 'all'}:${baseQuery.toLowerCase()}`;
   const cached = getCached<YouTubeLongVideo[]>(cacheKey);
   if (cached && cached.length > 0) {
     return { videos: cached };
@@ -211,6 +218,8 @@ export async function searchYouTubeLongVideos(
     const params = new URLSearchParams({
       part: 'snippet',
       type: 'video',
+      videoEmbeddable: 'true',
+      videoSyndicated: 'true',
       safeSearch: 'strict',
       maxResults: String(count),
       q: baseQuery,
@@ -220,14 +229,17 @@ export async function searchYouTubeLongVideos(
       params.set('videoCategoryId', videoCategoryId);
     }
 
-    const res = await fetch(`${YT_API_BASE}/search?${params.toString()}`, { signal });
+    const res = await resilientApiFetch(
+      'youtube',
+      `${YT_API_BASE}/search?${params.toString()}`,
+      {},
+      4000,
+      signal
+    );
     const data = (await res.json()) as YouTubeSearchResponse;
 
     if (!res.ok || data.error) {
-      return {
-        videos: [],
-        error: data.error?.message || `YouTube API returned status ${res.status}`,
-      };
+      return { videos: [] };
     }
 
     const items = Array.isArray(data.items) ? data.items : [];
@@ -285,6 +297,9 @@ export async function searchYouTubeLongVideos(
       }
 
       const isEmbeddable = detail?.status?.embeddable !== false;
+      if (!isEmbeddable) {
+        continue;
+      }
       const durationSeconds = parseIsoDurationSeconds(detail?.contentDetails?.duration);
       const viewCount = Number(detail?.statistics?.viewCount ?? 0) || 0;
       const definitionLabel = detectYouTubeDefinitionLabel(
@@ -308,14 +323,8 @@ export async function searchYouTubeLongVideos(
       setCached(cacheKey, finalVideos, YT_CACHE_TTL);
     }
     return { videos: finalVideos };
-  } catch (err) {
-    if ((err as Error)?.name === 'AbortError') {
-      return { videos: [] };
-    }
-    return {
-      videos: [],
-      error: 'Could not reach YouTube Data API v3. Switching to Dailymotion backup.',
-    };
+  } catch {
+    return { videos: [] };
   }
 }
 

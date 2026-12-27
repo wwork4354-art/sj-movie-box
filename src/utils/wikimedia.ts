@@ -1,9 +1,10 @@
 import type { WikimediaVideo } from '../types';
 import { getCached, hashKeyPart, setCached } from './cache';
+import { fetchWithTimeout } from './resilientFetch';
 import { isTextFamilySafe, sanitizeSearchQuery } from './safeFilter';
 
 const WIKIMEDIA_API = 'https://commons.wikimedia.org/w/api.php';
-const WIKI_TTL = 20 * 60 * 1000;
+const WIKI_TTL = 30 * 60 * 1000;
 
 interface RawWikiInfo {
   url?: string;
@@ -90,9 +91,9 @@ export async function searchWikimediaVideos(
       searchParam
     )}&gsrnamespace=6&prop=videoinfo|imageinfo&iiprop=url|size|mime|extmetadata&viprop=url|size|mime|derivatives&iiurlwidth=640&gsrlimit=${limit}&format=json&origin=*`;
 
-    const res = await fetch(url, { signal });
+    const res = await fetchWithTimeout(url, {}, 4000, signal);
     if (!res.ok) {
-      return { videos: [], error: `Wikimedia Commons returned HTTP ${res.status}.` };
+      return { videos: [] };
     }
     const json = (await res.json()) as {
       query?: { pages?: Record<string, RawWikiPage> };
@@ -137,8 +138,7 @@ export async function searchWikimediaVideos(
       setCached(cacheKey, videos, WIKI_TTL);
     }
     return { videos };
-  } catch (err) {
-    if ((err as DOMException)?.name === 'AbortError') return { videos: [] };
-    return { videos: [], error: 'Unable to reach Wikimedia Commons right now.' };
+  } catch {
+    return { videos: [] };
   }
 }

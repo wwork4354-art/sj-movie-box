@@ -1,9 +1,10 @@
 import type { FreesoundClip } from '../types';
 import { getCached, hashKeyPart, setCached } from './cache';
+import { resilientApiFetch } from './resilientFetch';
 import { isTextFamilySafe, sanitizeSearchQuery } from './safeFilter';
 
 const FREESOUND_API = 'https://freesound.org/apiv2/search/text/';
-const FS_TTL = 20 * 60 * 1000;
+const FS_TTL = 30 * 60 * 1000;
 
 interface RawFreesoundItem {
   id?: number;
@@ -73,15 +74,9 @@ export async function searchFreesoundClips(
     const url = `${FREESOUND_API}?query=${encodeURIComponent(q)}&token=${encodeURIComponent(
       key
     )}&fields=id,name,previews,duration,username,tags,url&page_size=${pageSize}`;
-    const res = await fetch(url, { signal });
+    const res = await resilientApiFetch('freesound', url, {}, 4000, signal);
     if (!res.ok) {
-      return {
-        clips: [],
-        error:
-          res.status === 401 || res.status === 403
-            ? 'Invalid Freesound API token. Please check Settings.'
-            : `Freesound returned HTTP ${res.status}.`,
-      };
+      return { clips: [] };
     }
     const data = (await res.json()) as { results?: RawFreesoundItem[] };
     const results = Array.isArray(data.results) ? data.results : [];
@@ -113,9 +108,8 @@ export async function searchFreesoundClips(
       setCached(cacheKey, clips, FS_TTL);
     }
     return { clips };
-  } catch (err) {
-    if ((err as DOMException)?.name === 'AbortError') return { clips: [] };
-    return { clips: [], error: 'Unable to reach Freesound API right now.' };
+  } catch {
+    return { clips: [] };
   }
 }
 

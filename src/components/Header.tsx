@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Archive,
   Film,
   Link2,
   Loader2,
@@ -18,17 +19,26 @@ import { CATEGORY_LABELS, CURATED_MUSIC } from '../constants';
 import type {
   AppTab,
   ArchiveItem,
+  AudiusTrack,
   AuthUser,
+  JamendoTrack,
   MediaItem,
   MusicTrack,
   TvmazeShow,
+  YouTubeLongVideo,
 } from '../types';
-import { CURATED_ARCHIVE_ITEMS, resolveArchiveMp4Url } from '../utils/archive';
+import {
+  CURATED_ARCHIVE_ITEMS,
+  resolveArchiveMp4Url,
+  searchArchiveOrgSafe,
+} from '../utils/archive';
+import { searchAudiusTracks } from '../utils/audius';
+import { searchJamendoTracks } from '../utils/jamendo';
 import { searchOmdbFallback } from '../utils/omdb';
 import { sanitizeSearchQuery } from '../utils/safeFilter';
 import { searchTmdbSafe } from '../utils/tmdb';
 import { searchTvmazeShows } from '../utils/tvmaze';
-import { isMusicSearchQuery } from '../utils/youtubeApi';
+import { isMusicSearchQuery, searchYouTubeLongVideos } from '../utils/youtubeApi';
 import { PosterArtwork } from './PosterArtwork';
 import { PWAInstallButton } from './PWAInstallButton';
 import { SJLogoMark } from './SJLogo';
@@ -59,6 +69,8 @@ interface HeaderProps {
   catalog: MediaItem[];
   tmdbApiKey: string;
   omdbApiKey?: string;
+  youtubeApiKey?: string;
+  jamendoClientId?: string;
   user: AuthUser;
   searchInputRef?: React.RefObject<HTMLInputElement | null>;
   onSelectTab: (tab: AppTab) => void;
@@ -66,13 +78,54 @@ interface HeaderProps {
   onSelectMedia: (item: MediaItem) => void;
   onPlayMedia: (item: MediaItem) => void;
   onPlayTrack: (track: MusicTrack) => void;
+  onPlayAudiusTrack?: (track: AudiusTrack, queue: AudiusTrack[]) => void;
   onPlayArchive: (item: ArchiveItem, mp4Url: string) => void;
   onPlayYouTubeSearch: (query: string) => void;
+  onPlayYouTubeVideo?: (
+    video: YouTubeLongVideo,
+    allMatches: YouTubeLongVideo[],
+    query: string,
+    isMusic: boolean
+  ) => void;
   onPlayDailymotionSearch?: (query: string) => void;
   onSelectTvmazeShow?: (show: TvmazeShow) => void;
   onOpenProfile: () => void;
   onSecretOwnerTrigger: () => void;
   onLogout: () => void;
+}
+
+function buildSmartYouTubeQuery(raw: string): string {
+  const cleaned = raw.trim();
+  if (!cleaned) return '';
+  if (isMusicSearchQuery(cleaned)) return cleaned;
+  if (
+    /\b(full\s*movie|full\s*episode|trailer|teaser|cartoon|rhymes?|nursery|poem|song|music|naat|qawwali|nasheed|surah|quran|lyrics?|documentary|highlights?)\b/i.test(
+      cleaned
+    )
+  ) {
+    return cleaned;
+  }
+  if (/\b(drama|season|episode|ep\s*\d+|serial|hum\s*tv|ary|geo\s*tv|green\s*tv|show)\b/i.test(cleaned)) {
+    return `${cleaned} full episode`;
+  }
+  return `${cleaned} full movie`;
+}
+
+function mapJamendoToAudiusTrack(t: JamendoTrack): AudiusTrack {
+  return {
+    id: `jamendo-${t.id}`,
+    title: t.title,
+    artist: t.artist,
+    handle: 'jamendo',
+    genre: t.albumName || 'Jamendo MP3',
+    durationSeconds: t.durationSeconds,
+    durationLabel: t.durationLabel,
+    playCount: 0,
+    playCountLabel: 'MP3',
+    artworkUrl: t.imageUrl || '',
+    streamUrl: t.audioUrl,
+    permalink: t.shareUrl,
+  };
 }
 
 const NAV_ITEMS: { id: AppTab; label: string }[] = [
@@ -88,6 +141,8 @@ export function Header({
   catalog,
   tmdbApiKey,
   omdbApiKey,
+  youtubeApiKey = '',
+  jamendoClientId = '',
   user,
   searchInputRef,
   onSelectTab,
@@ -95,8 +150,10 @@ export function Header({
   onSelectMedia,
   onPlayMedia,
   onPlayTrack,
+  onPlayAudiusTrack,
   onPlayArchive,
   onPlayYouTubeSearch,
+  onPlayYouTubeVideo,
   onPlayDailymotionSearch,
   onSelectTvmazeShow,
   onOpenProfile,
@@ -106,10 +163,16 @@ export function Header({
   const [query, setQuery] = useState('');
   const [isOpen, setIsOpen] = useState(false);
   const [tmdbHits, setTmdbHits] = useState<MediaItem[]>([]);
+  const [youtubeHits, setYoutubeHits] = useState<YouTubeLongVideo[]>([]);
   const [tvmazeHits, setTvmazeHits] = useState<TvmazeShow[]>([]);
+  const [archiveHits, setArchiveHits] = useState<ArchiveItem[]>([]);
+  const [audiusHits, setAudiusHits] = useState<AudiusTrack[]>([]);
+  const [jamendoHits, setJamendoHits] = useState<JamendoTrack[]>([]);
   const [searching, setSearching] = useState(false);
+  const [instantNonce, setInstantNonce] = useState(0);
   const [isListening, setIsListening] = useState(false);
   const [voiceNote, setVoiceNote] = useState<string | null>(null);
+  const activeSearchAbortRef = useRef<AbortController | null>(null);
 
   const desktopContainerRef = useRef<HTMLDivElement>(null);
   const mobileContainerRef = useRef<HTMLDivElement>(null);
@@ -193,53 +256,114 @@ export function Header({
     return () => window.clearTimeout(t);
   }, [voiceNote]);
 
-  // Debounced live TMDB + TVmaze search (strict include_adult=false) with OMDb fallback if TMDB misses a title
+  // Live 6-source global search: TMDB (+ OMDb fallback), YouTube, TVmaze, Internet Archive, Audius, Jamendo
   useEffect(() => {
     if (!safetyCheck.safe || !safetyCheck.cleaned) {
+      activeSearchAbortRef.current?.abort();
       setTmdbHits([]);
+      setYoutubeHits([]);
       setTvmazeHits([]);
+      setArchiveHits([]);
+      setAudiusHits([]);
+      setJamendoHits([]);
       setSearching(false);
       return;
     }
 
+    const cleanedQuery = safetyCheck.cleaned;
+    const isInstant = instantNonce > 0;
+    const delayMs = isInstant ? 0 : 500;
     const controller = new AbortController();
+    activeSearchAbortRef.current?.abort();
+    activeSearchAbortRef.current = controller;
+
     const timer = window.setTimeout(() => {
       setSearching(true);
-      const tmdbPromise = tmdbApiKey.trim()
-        ? searchTmdbSafe(tmdbApiKey, safetyCheck.cleaned, controller.signal).catch(() => [])
-        : Promise.resolve<MediaItem[]>([]);
-      const tvmazePromise = searchTvmazeShows(safetyCheck.cleaned, controller.signal, 5)
-        .then((res) => res.shows)
-        .catch(() => [] as TvmazeShow[]);
+      const ytQuery = buildSmartYouTubeQuery(cleanedQuery);
 
-      void Promise.all([
-        tmdbPromise.then(async (res) => {
-          if (res.length > 0) return res;
-          return searchOmdbFallback(safetyCheck.cleaned, omdbApiKey, controller.signal);
-        }),
-        tvmazePromise,
-      ])
-        .then(([mediaRes, mazeRes]) => {
-          if (controller.signal.aborted) return;
-          setTmdbHits(mediaRes);
-          setTvmazeHits(mazeRes);
+      const tmdbPromise = (
+        tmdbApiKey.trim()
+          ? searchTmdbSafe(tmdbApiKey, cleanedQuery, controller.signal).then(async (res) => {
+              if (res.length > 0) return res;
+              return searchOmdbFallback(cleanedQuery, omdbApiKey, controller.signal);
+            })
+          : searchOmdbFallback(cleanedQuery, omdbApiKey, controller.signal)
+      )
+        .then((mediaRes) => {
+          if (!controller.signal.aborted) setTmdbHits(mediaRes);
         })
         .catch(() => {
-          if (!controller.signal.aborted) {
-            setTmdbHits([]);
-            setTvmazeHits([]);
-          }
-        })
-        .finally(() => {
-          if (!controller.signal.aborted) setSearching(false);
+          if (!controller.signal.aborted) setTmdbHits([]);
         });
-    }, 280);
+
+      const ytPromise = (
+        youtubeApiKey.trim()
+          ? searchYouTubeLongVideos(ytQuery, youtubeApiKey, controller.signal, 8).then(
+              (res) => res.videos
+            )
+          : Promise.resolve<YouTubeLongVideo[]>([])
+      )
+        .then((ytRes) => {
+          if (!controller.signal.aborted) setYoutubeHits(ytRes);
+        })
+        .catch(() => {
+          if (!controller.signal.aborted) setYoutubeHits([]);
+        });
+
+      const tvmazePromise = searchTvmazeShows(cleanedQuery, controller.signal, 6)
+        .then((res) => {
+          if (!controller.signal.aborted) setTvmazeHits(res.shows);
+        })
+        .catch(() => {
+          if (!controller.signal.aborted) setTvmazeHits([]);
+        });
+
+      const archivePromise = searchArchiveOrgSafe(cleanedQuery, 'all', controller.signal)
+        .then((arcRes) => {
+          if (!controller.signal.aborted) setArchiveHits(arcRes);
+        })
+        .catch(() => {
+          if (!controller.signal.aborted) setArchiveHits([]);
+        });
+
+      const audiusPromise = searchAudiusTracks(cleanedQuery, controller.signal, 6)
+        .then((res) => {
+          if (!controller.signal.aborted) setAudiusHits(res.tracks);
+        })
+        .catch(() => {
+          if (!controller.signal.aborted) setAudiusHits([]);
+        });
+
+      const jamendoPromise = searchJamendoTracks(
+        cleanedQuery,
+        jamendoClientId,
+        controller.signal,
+        6
+      )
+        .then((res) => {
+          if (!controller.signal.aborted) setJamendoHits(res.tracks);
+        })
+        .catch(() => {
+          if (!controller.signal.aborted) setJamendoHits([]);
+        });
+
+      void Promise.allSettled([
+        tmdbPromise,
+        ytPromise,
+        tvmazePromise,
+        archivePromise,
+        audiusPromise,
+        jamendoPromise,
+      ]).finally(() => {
+        if (!controller.signal.aborted) setSearching(false);
+      });
+    }, delayMs);
 
     return () => {
       window.clearTimeout(timer);
       controller.abort();
     };
-  }, [safetyCheck, tmdbApiKey, omdbApiKey]);
+  }, [safetyCheck, tmdbApiKey, omdbApiKey, youtubeApiKey, jamendoClientId, instantNonce]);
 
   const { mediaResults, archiveResults, musicResults } = useMemo(() => {
     if (!safetyCheck.safe || !safetyCheck.cleaned) {
@@ -264,13 +388,16 @@ export function Header({
     for (const item of tmdbHits) merged.set(item.id, item);
     for (const item of localMedia) merged.set(item.id, item);
 
-    const archive = CURATED_ARCHIVE_ITEMS.filter(
+    const localArchive = CURATED_ARCHIVE_ITEMS.filter(
       (a) =>
         a.title.toLowerCase().includes(q) ||
         a.description.toLowerCase().includes(q) ||
         a.creator.toLowerCase().includes(q) ||
         a.kind.toLowerCase().includes(q)
     );
+    const mergedArchive = new Map<string, ArchiveItem>();
+    for (const a of archiveHits) mergedArchive.set(a.identifier, a);
+    for (const a of localArchive) mergedArchive.set(a.identifier, a);
 
     const music = CURATED_MUSIC.filter(
       (t) =>
@@ -282,10 +409,10 @@ export function Header({
 
     return {
       mediaResults: Array.from(merged.values()).slice(0, 7),
-      archiveResults: archive.slice(0, 4),
-      musicResults: music.slice(0, 5),
+      archiveResults: Array.from(mergedArchive.values()).slice(0, 6),
+      musicResults: music.slice(0, 4),
     };
-  }, [safetyCheck, catalog, tmdbHits]);
+  }, [safetyCheck, catalog, tmdbHits, archiveHits]);
 
   const handleToggleVoice = () => {
     if (isListening) {
@@ -347,6 +474,12 @@ export function Header({
   const handleClear = () => {
     setQuery('');
     setTmdbHits([]);
+    setYoutubeHits([]);
+    setTvmazeHits([]);
+    setArchiveHits([]);
+    setAudiusHits([]);
+    setJamendoHits([]);
+    setInstantNonce(0);
     setVoiceNote(null);
     if (window.matchMedia('(min-width: 768px)').matches) {
       desktopInputRef.current?.focus();
@@ -365,9 +498,10 @@ export function Header({
   const handleSubmitSearch = (e: React.FormEvent) => {
     e.preventDefault();
     if (!safetyCheck.safe || !safetyCheck.cleaned) return;
-    // Keep dropdown open so user sees BOTH the "Instant Play Matching Videos" row
-    // (YouTube / Dailymotion / Jamendo) AND matching TMDB movies/shows.
+    // Trigger immediate live search across all 6 APIs on Enter (skipping debounce wait)
     setIsOpen(true);
+    setSearching(true);
+    setInstantNonce((n) => n + 1);
   };
 
   const showDropdown =
@@ -394,6 +528,7 @@ export function Header({
           onFocus={() => setIsOpen(true)}
           onChange={(e) => {
             setQuery(e.target.value);
+            setInstantNonce(0);
             setIsOpen(true);
           }}
           placeholder={
@@ -545,6 +680,76 @@ export function Header({
                 ) : null}
               </div>
 
+              {/* Live Search Status Banner */}
+              {searching ? (
+                <div className="flex items-center gap-2 rounded-lg border border-white/10 bg-zinc-900/80 px-3 py-2 text-xs text-zinc-200">
+                  <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-[#e50914]" aria-hidden="true" />
+                  <span>Searching TMDB, YouTube, TVmaze, Archive, Audius &amp; Jamendo...</span>
+                </div>
+              ) : null}
+
+              {/* Live YouTube Video Results */}
+              {youtubeHits.length > 0 ? (
+                <div className="space-y-1.5 border-t border-white/5 pt-2.5">
+                  <div className="flex items-center justify-between px-1.5">
+                    <span className="flex items-center gap-1.5 text-[11px] font-semibold text-[#e50914]">
+                      <Play className="h-3.5 w-3.5 fill-current" aria-hidden="true" />
+                      YouTube Live Results ({youtubeHits.length})
+                    </span>
+                    <span className="text-[11px] text-zinc-500">1-click play</span>
+                  </div>
+                  <div className="space-y-1">
+                    {youtubeHits.slice(0, 6).map((vid) => (
+                      <button
+                        key={`yt-live-${vid.videoId}`}
+                        type="button"
+                        onClick={() => {
+                          setIsOpen(false);
+                          if (onPlayYouTubeVideo) {
+                            onPlayYouTubeVideo(
+                              vid,
+                              youtubeHits,
+                              buildSmartYouTubeQuery(safetyCheck.cleaned),
+                              isMusicIntent
+                            );
+                          } else {
+                            onPlayYouTubeSearch(vid.title);
+                          }
+                        }}
+                        className="group flex w-full cursor-pointer items-center gap-3 rounded-xl p-1.5 text-left transition-colors hover:bg-white/5"
+                      >
+                        <div className="relative h-10 w-16 shrink-0 overflow-hidden rounded-md bg-black">
+                          <img
+                            src={vid.thumbnailUrl}
+                            alt={vid.title}
+                            loading="lazy"
+                            className="h-full w-full object-cover"
+                          />
+                          {vid.durationLabel ? (
+                            <span className="absolute bottom-0.5 right-0.5 rounded bg-black/85 px-1 font-mono text-[9px] font-semibold text-white">
+                              {vid.durationLabel}
+                            </span>
+                          ) : null}
+                        </div>
+                        <div className="min-w-0 flex-1">
+                          <p className="line-clamp-1 text-xs font-semibold text-zinc-100 group-hover:text-white sm:text-sm">
+                            {vid.title}
+                          </p>
+                          <p className="truncate text-[11px] text-zinc-400">
+                            {vid.channelTitle}
+                            {vid.viewCountLabel ? ` · ${vid.viewCountLabel}` : ''}
+                            {vid.definitionLabel ? ` · ${vid.definitionLabel}` : ''}
+                          </p>
+                        </div>
+                        <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[#e50914] text-white">
+                          <Play className="h-3.5 w-3.5 translate-x-0.5 fill-current" aria-hidden="true" />
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              ) : null}
+
               {/* Movies / Dramas / Series / Cartoons */}
               {mediaResults.length > 0 ? (
                 <div className="space-y-1.5">
@@ -641,13 +846,116 @@ export function Header({
                 </div>
               ) : null}
 
+              {/* Live Audius & Jamendo MP3 Tracks */}
+              {audiusHits.length > 0 || jamendoHits.length > 0 ? (
+                <div className="space-y-1.5 border-t border-white/5 pt-2.5">
+                  <div className="flex items-center justify-between px-1.5">
+                    <span className="flex items-center gap-1.5 text-[11px] font-semibold text-emerald-400">
+                      <Music2 className="h-3.5 w-3.5" aria-hidden="true" />
+                      Live Songs &amp; Audio (Audius &amp; Jamendo)
+                    </span>
+                    <span className="text-[11px] text-zinc-500">Stream &amp; MP3</span>
+                  </div>
+                  <div className="space-y-1">
+                    {audiusHits.slice(0, 4).map((track) => (
+                      <button
+                        key={`aud-live-${track.id}`}
+                        type="button"
+                        onClick={() => {
+                          setIsOpen(false);
+                          if (onPlayAudiusTrack) {
+                            onPlayAudiusTrack(track, audiusHits);
+                          } else {
+                            onSelectTab('music');
+                          }
+                        }}
+                        className="flex w-full cursor-pointer items-center gap-3 rounded-xl p-1.5 text-left transition-colors hover:bg-white/5"
+                      >
+                        <div className="h-9 w-9 shrink-0 overflow-hidden rounded-md bg-zinc-900">
+                          {track.artworkUrl ? (
+                            <img
+                              src={track.artworkUrl}
+                              alt={track.title}
+                              loading="lazy"
+                              decoding="async"
+                              className="h-full w-full object-cover"
+                            />
+                          ) : (
+                            <span className="flex h-full w-full items-center justify-center text-emerald-400">
+                              <Music2 className="h-4 w-4" aria-hidden="true" />
+                            </span>
+                          )}
+                        </div>
+                        <div className="min-w-0 flex-1">
+                          <p className="truncate text-sm font-medium text-zinc-100">
+                            {track.title}
+                          </p>
+                          <p className="truncate text-xs text-zinc-400">
+                            Audius · {track.artist} · {track.durationLabel}
+                          </p>
+                        </div>
+                        <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-emerald-600 text-white">
+                          <Play className="h-3.5 w-3.5 translate-x-0.5 fill-current" aria-hidden="true" />
+                        </span>
+                      </button>
+                    ))}
+                    {jamendoHits.slice(0, 4).map((jt) => (
+                      <button
+                        key={`jam-live-${jt.id}`}
+                        type="button"
+                        onClick={() => {
+                          setIsOpen(false);
+                          if (onPlayAudiusTrack) {
+                            const mapped = mapJamendoToAudiusTrack(jt);
+                            onPlayAudiusTrack(
+                              mapped,
+                              jamendoHits.map(mapJamendoToAudiusTrack)
+                            );
+                          } else {
+                            onSelectTab('music');
+                          }
+                        }}
+                        className="flex w-full cursor-pointer items-center gap-3 rounded-xl p-1.5 text-left transition-colors hover:bg-white/5"
+                      >
+                        <div className="h-9 w-9 shrink-0 overflow-hidden rounded-md bg-zinc-900">
+                          {jt.imageUrl ? (
+                            <img
+                              src={jt.imageUrl}
+                              alt={jt.title}
+                              loading="lazy"
+                              decoding="async"
+                              className="h-full w-full object-cover"
+                            />
+                          ) : (
+                            <span className="flex h-full w-full items-center justify-center text-amber-400">
+                              <Music2 className="h-4 w-4" aria-hidden="true" />
+                            </span>
+                          )}
+                        </div>
+                        <div className="min-w-0 flex-1">
+                          <p className="truncate text-sm font-medium text-zinc-100">
+                            {jt.title}
+                          </p>
+                          <p className="truncate text-xs text-zinc-400">
+                            Jamendo MP3 · {jt.artist} · {jt.durationLabel}
+                          </p>
+                        </div>
+                        <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-amber-600 text-white">
+                          <Play className="h-3.5 w-3.5 translate-x-0.5 fill-current" aria-hidden="true" />
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              ) : null}
+
               {/* Free Full MP4 (Internet Archive) */}
               {archiveResults.length > 0 ? (
                 <div className="space-y-1.5 border-t border-white/5 pt-2.5">
                   <div className="px-1.5">
                     <span className="flex items-center gap-1.5 text-[11px] font-semibold text-emerald-400">
-                      <Film className="h-3.5 w-3.5" aria-hidden="true" />
-                      Free Full Movies &amp; Cartoons (MP4)
+                      <Archive className="h-3.5 w-3.5" aria-hidden="true" />
+                      Internet Archive (Public Domain MP4)
                     </span>
                   </div>
                   <div className="space-y-1">
@@ -762,19 +1070,22 @@ export function Header({
               ) : null}
 
               {!searching &&
+              youtubeHits.length === 0 &&
               mediaResults.length === 0 &&
               tvmazeHits.length === 0 &&
               archiveResults.length === 0 &&
+              audiusHits.length === 0 &&
+              jamendoHits.length === 0 &&
               musicResults.length === 0 ? (
                 <p className="px-2 pb-1 text-center text-xs text-zinc-400">
-                  No exact TMDB/TVmaze poster match — click above or press Enter to play full-length official uploads directly.
+                  No direct matches found — click above to play &ldquo;{safetyCheck.cleaned}&rdquo; on YouTube or Dailymotion.
                 </p>
               ) : (
                 <button
                   type="button"
                   onClick={() => {
                     setIsOpen(false);
-                    onPlayYouTubeSearch(safetyCheck.cleaned);
+                    onPlayYouTubeSearch(buildSmartYouTubeQuery(safetyCheck.cleaned));
                   }}
                   className="flex w-full cursor-pointer items-center justify-center gap-2 rounded-lg border border-white/10 bg-zinc-900 px-3 py-2 text-xs font-medium text-zinc-200 transition-colors hover:bg-zinc-800 hover:text-white"
                 >
@@ -782,16 +1093,6 @@ export function Header({
                   <span>Play &ldquo;{safetyCheck.cleaned}&rdquo; Full Length in Theater Player</span>
                 </button>
               )}
-
-              {searching &&
-              mediaResults.length === 0 &&
-              tvmazeHits.length === 0 &&
-              archiveResults.length === 0 &&
-              musicResults.length === 0 ? (
-                <p className="py-4 text-center text-xs text-zinc-400">
-                  Searching TMDB, TVmaze, Archive MP4 &amp; Music safely...
-                </p>
-              ) : null}
             </div>
           ) : null}
         </div>
@@ -878,6 +1179,8 @@ export function Header({
                 <img
                   src={user.avatarUrl}
                   alt=""
+                  loading="lazy"
+                  decoding="async"
                   className="h-6 w-6 shrink-0 rounded-full object-cover"
                 />
               ) : (

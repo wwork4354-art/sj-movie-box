@@ -108,6 +108,8 @@ export function UserProfileModal({
               <img
                 src={user.avatarUrl}
                 alt={user.name}
+                loading="lazy"
+                decoding="async"
                 className="h-20 w-20 rounded-full border-2 border-amber-400/40 object-cover shadow-lg"
               />
             ) : (

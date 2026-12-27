@@ -87,10 +87,12 @@ function pruneLocalStorage(): void {
   }
 }
 
+export const DEFAULT_CACHE_TTL = 30 * 60 * 1000; // 30 minutes
+
 export function getCached<T>(key: string): T | null {
   const now = Date.now();
 
-  // 1. Check fast in-memory cache first
+  // 1. Check fast in-memory cache first (0ms)
   const mem = memoryCache.get(key);
   if (mem) {
     if (mem.expiresAt > now) {
@@ -102,8 +104,25 @@ export function getCached<T>(key: string): T | null {
     memoryCache.delete(key);
   }
 
-  // 2. Fall back to persistent localStorage cache
   if (typeof window === 'undefined') return null;
+
+  // 2. Check sessionStorage tier for instant tab switches / reloads
+  try {
+    const sRaw = window.sessionStorage.getItem(CACHE_PREFIX + key);
+    if (sRaw) {
+      const sParsed = JSON.parse(sRaw) as CacheEntry<T>;
+      if (sParsed && typeof sParsed.expiresAt === 'number' && sParsed.expiresAt > now) {
+        memoryCache.set(key, sParsed);
+        pruneMemoryCache();
+        return sParsed.value;
+      }
+      window.sessionStorage.removeItem(CACHE_PREFIX + key);
+    }
+  } catch {
+    // Ignore sessionStorage restrictions
+  }
+
+  // 3. Fall back to persistent localStorage cache (30-min default TTL)
   try {
     const raw = window.localStorage.getItem(CACHE_PREFIX + key);
     if (!raw) return null;
@@ -112,16 +131,21 @@ export function getCached<T>(key: string): T | null {
       window.localStorage.removeItem(CACHE_PREFIX + key);
       return null;
     }
-    // Warm in-memory tier within strict size cap
+    // Warm memory & sessionStorage tiers within strict size cap
     memoryCache.set(key, parsed);
     pruneMemoryCache();
+    try {
+      window.sessionStorage.setItem(CACHE_PREFIX + key, raw);
+    } catch {
+      // Ignore sessionStorage quota limits
+    }
     return parsed.value;
   } catch {
     return null;
   }
 }
 
-export function setCached<T>(key: string, value: T, ttlMs: number): void {
+export function setCached<T>(key: string, value: T, ttlMs = DEFAULT_CACHE_TTL): void {
   const entry: CacheEntry<T> = {
     value,
     expiresAt: Date.now() + ttlMs,
@@ -137,6 +161,11 @@ export function setCached<T>(key: string, value: T, ttlMs: number): void {
     // Skip persisting oversized single payloads on low-memory devices
     if (serialized.length * 2 > maxLocalBytes / 2) {
       return;
+    }
+    try {
+      window.sessionStorage.setItem(CACHE_PREFIX + key, serialized);
+    } catch {
+      // Ignore sessionStorage quota errors
     }
     window.localStorage.setItem(CACHE_PREFIX + key, serialized);
     pruneLocalStorage();
@@ -155,13 +184,21 @@ export function clearApiCache(): void {
   memoryCache.clear();
   if (typeof window === 'undefined') return;
   try {
-    const toRemove: string[] = [];
+    const toRemoveLocal: string[] = [];
     for (let i = 0; i < window.localStorage.length; i++) {
       const k = window.localStorage.key(i);
-      if (k && k.startsWith(CACHE_PREFIX)) toRemove.push(k);
+      if (k && k.startsWith(CACHE_PREFIX)) toRemoveLocal.push(k);
     }
-    for (const k of toRemove) {
+    for (const k of toRemoveLocal) {
       window.localStorage.removeItem(k);
+    }
+    const toRemoveSession: string[] = [];
+    for (let i = 0; i < window.sessionStorage.length; i++) {
+      const k = window.sessionStorage.key(i);
+      if (k && k.startsWith(CACHE_PREFIX)) toRemoveSession.push(k);
+    }
+    for (const k of toRemoveSession) {
+      window.sessionStorage.removeItem(k);
     }
   } catch {
     // Ignore storage errors
