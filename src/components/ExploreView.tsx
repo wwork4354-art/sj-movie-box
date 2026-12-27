@@ -23,10 +23,10 @@ const FILTER_TABS: { id: MediaCategory | 'all'; label: string }[] = [
   { id: 'bollywood', label: 'Bollywood' },
   { id: 'punjabi', label: 'Punjabi' },
   { id: 'south_indian', label: 'South Indian' },
-  { id: 'series', label: 'Web Series' },
+  { id: 'series', label: 'TV & Web Series' },
   { id: 'pak_drama', label: 'Pakistani Dramas' },
   { id: 'turkish_drama', label: 'Turkish Dramas' },
-  { id: 'cartoon', label: 'Cartoons' },
+  { id: 'cartoon', label: 'Cartoons & Rhymes' },
 ];
 
 export function ExploreView({
@@ -137,7 +137,7 @@ export function ExploreView({
           type="search"
           value={query}
           onChange={(e) => setQuery(e.target.value)}
-          placeholder="Search movies, Pakistani or Turkish dramas, cartoons, cast..."
+          placeholder="Search movies, TV shows, dramas, songs, cartoons, rhymes, cast..."
           className="min-h-[46px] w-full rounded-xl border border-white/10 bg-[#141418] pl-10 pr-10 text-sm text-white placeholder-zinc-500 transition-colors focus:border-[#e50914] focus:outline-none"
         />
         {query ? (
@@ -232,12 +232,12 @@ export function ExploreView({
           <p className="font-display text-base font-semibold text-white">
             {check.cleaned
               ? `Ready to play “${check.cleaned}” full-length`
-              : 'Browse full movies, dramas, and cartoons'}
+              : 'Browse movies, TV shows, dramas, songs, cartoons & rhymes'}
           </p>
           <p className="mx-auto max-w-md text-xs text-zinc-400">
             {check.cleaned
               ? 'No exact TMDB card matched, so you can play official full-length YouTube uploads immediately inside the Theater Player.'
-              : 'Use the search bar to find any movie, Pakistani or Turkish drama episode, song, or cartoon.'}
+              : 'Use the search bar to find any movie, TV show, Pakistani or Turkish drama episode, song, cartoon, or kids rhyme in 144p–8K.'}
           </p>
           {check.cleaned ? (
             <button

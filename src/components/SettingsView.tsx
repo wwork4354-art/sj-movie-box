@@ -709,9 +709,13 @@ export function SettingsView({
                     isAuto ? 'col-span-2' : ''
                   } ${
                     active
-                      ? q.tier === '4k'
-                        ? 'border-amber-400/70 bg-amber-500/20 text-amber-100'
-                        : 'border-[#e50914] bg-[#e50914]/15 text-white'
+                      ? q.tier === '8k'
+                        ? 'border-fuchsia-400/70 bg-fuchsia-500/20 text-fuchsia-100'
+                        : q.tier === '4k'
+                          ? 'border-amber-400/70 bg-amber-500/20 text-amber-100'
+                          : q.tier === '2k'
+                            ? 'border-indigo-400/70 bg-indigo-500/20 text-indigo-100'
+                            : 'border-[#e50914] bg-[#e50914]/15 text-white'
                       : 'border-white/10 bg-zinc-900 text-zinc-300 hover:bg-zinc-800'
                   }`}
                 >

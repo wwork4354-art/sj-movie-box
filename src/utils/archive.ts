@@ -127,17 +127,31 @@ interface ArchiveFileEntry {
   height?: string | number;
 }
 
-export type ArchiveQualityTier = 'auto' | '4k' | '1080p' | '720p' | '480p' | '360p';
+export type ArchiveQualityTier =
+  | 'auto'
+  | '8k'
+  | '4k'
+  | '2k'
+  | '1080p'
+  | '720p'
+  | '480p'
+  | '360p'
+  | '240p'
+  | '144p';
 
 function filePixels(file: ArchiveFileEntry): number {
   const w = Number(file.width || 0);
   const h = Number(file.height || 0);
   if (w > 0 && h > 0) return w * h;
+  if (/4320|8k/i.test(file.name)) return 7680 * 4320;
   if (/2160|4k|uhd/i.test(file.name)) return 3840 * 2160;
+  if (/1440|2k|qhd/i.test(file.name)) return 2560 * 1440;
   if (/1080/i.test(file.name)) return 1920 * 1080;
   if (/720/i.test(file.name)) return 1280 * 720;
   if (/480|512kb/i.test(file.name)) return 854 * 480;
   if (/360/i.test(file.name)) return 640 * 360;
+  if (/240/i.test(file.name)) return 426 * 240;
+  if (/144/i.test(file.name)) return 256 * 144;
   return 0;
 }
 
@@ -153,7 +167,7 @@ function formatQualityScore(file: ArchiveFileEntry): number {
 /**
  * Resolves a real, direct playable & downloadable MP4 URL from Internet Archive metadata JSON,
  * filtering strictly to verified MPEG4 / h.264 files and choosing the highest-bitrate stream
- * for Auto/4K/1080p (or smaller derivatives for 480p/360p data saver).
+ * for Auto/8K/4K/2K/1080p (or smaller derivatives for 480p/360p/240p/144p data saver).
  */
 export async function resolveArchiveMp4Url(
   identifier: string,
@@ -184,7 +198,12 @@ export async function resolveArchiveMp4Url(
 
     let chosen: ArchiveFileEntry;
 
-    if (qualityTier === '360p' || qualityTier === '480p') {
+    if (
+      qualityTier === '144p' ||
+      qualityTier === '240p' ||
+      qualityTier === '360p' ||
+      qualityTier === '480p'
+    ) {
       // Pick the smallest playable MP4 (>= 5 MB when available) for data saver playback
       const sortedSmall = [...mp4Files].sort(
         (a, b) => Number(a.size || 0) - Number(b.size || 0)

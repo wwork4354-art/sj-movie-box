@@ -5,16 +5,20 @@ import {
   Film,
   LayoutGrid,
   Music,
+  Music2,
   Sparkles,
+  Tv,
 } from 'lucide-react';
 
 export type GlobalCategoryId =
   | 'all'
   | 'movies'
+  | 'tv_shows'
   | 'dramas'
   | 'music'
   | 'naat_qawwali'
-  | 'cartoons';
+  | 'cartoons'
+  | 'rhymes';
 
 export interface GlobalCategoryDefinition {
   id: GlobalCategoryId;
@@ -32,48 +36,64 @@ export const GLOBAL_CATEGORY_TABS: GlobalCategoryDefinition[] = [
     label: 'All',
     shortLabel: 'All',
     query: '',
-    subtitle: 'Full global entertainment catalog across every source',
+    subtitle: 'Full global entertainment catalog in 8K, 4K & Full HD across every source',
     Icon: LayoutGrid,
   },
   {
     id: 'movies',
-    label: 'Full Movies (Bollywood / Hollywood / South)',
-    shortLabel: 'Full Movies',
-    query: 'Bollywood Hollywood South Indian full movie Hindi dubbed HD 4K',
-    subtitle: 'Top playable Bollywood, Hollywood & South Indian full movies in HD / 4K',
+    label: 'Full Movies',
+    shortLabel: 'Movies',
+    query: 'Bollywood Hollywood South Indian full movie Hindi dubbed 4K Full HD',
+    subtitle: 'Bollywood, Hollywood, South Indian, Punjabi, Korean & world full movies in 4K / Full HD',
     Icon: Film,
   },
   {
+    id: 'tv_shows',
+    label: 'TV Shows',
+    shortLabel: 'TV Shows',
+    query: 'popular TV show web series full episode 4K Full HD',
+    subtitle: 'Global TV shows, web series, comedy, sci-fi, anime & documentaries in Full HD / 4K',
+    Icon: Tv,
+  },
+  {
     id: 'dramas',
-    label: 'Pakistani & World Dramas',
+    label: 'Dramas',
     shortLabel: 'Dramas',
-    query: 'Pakistani Turkish drama full episode HD',
-    subtitle: 'Popular Pakistani, Turkish & world drama full episodes in Full HD',
+    query: 'Pakistani Turkish Korean drama full episode HD 4K',
+    subtitle: 'Pakistani, Turkish, Korean, Indian & world drama full episodes in Full HD',
     Icon: Clapperboard,
   },
   {
     id: 'music',
     label: 'Songs & Music',
-    shortLabel: 'Songs & Music',
+    shortLabel: 'Music',
     query: 'latest Hindi Punjabi Urdu English hit songs official 4K',
-    subtitle: 'Top official Bollywood, Punjabi, Urdu & global music videos in HD / 4K',
+    subtitle: 'Official Bollywood, Punjabi, Urdu, English, Arabic & world music videos in 4K / HD',
     Icon: Music,
   },
   {
     id: 'naat_qawwali',
     label: 'Naat & Qawwali',
     shortLabel: 'Naat & Qawwali',
-    query: 'beautiful Naat Sharif Qawwali official HD',
-    subtitle: 'Soulful Naat Sharif, Hamd, Nasheed & classic Qawwali recitations in HD',
+    query: 'beautiful Naat Sharif Qawwali official HD 4K',
+    subtitle: 'Soulful Naat Sharif, Hamd, Nasheed, Quran recitation & classic Qawwali in HD',
     Icon: Sparkles,
   },
   {
     id: 'cartoons',
     label: 'Cartoons & Kids',
-    shortLabel: 'Cartoons & Kids',
-    query: 'kids cartoon full episodes animated movie family HD',
-    subtitle: 'Family-safe cartoons, animation & kids full episodes in Full HD / 4K',
+    shortLabel: 'Cartoons',
+    query: 'kids cartoon full episodes animated movie family 4K HD',
+    subtitle: 'Family-safe cartoons, animated movies & kids series in 4K / Full HD',
     Icon: Baby,
+  },
+  {
+    id: 'rhymes',
+    label: 'Kids Rhymes',
+    shortLabel: 'Rhymes',
+    query: 'kids nursery rhymes baby songs ABC 123 animation 4K HD',
+    subtitle: 'English nursery rhymes, Urdu & Hindi poems, ABC/123 learning & bedtime stories in HD / 4K',
+    Icon: Music2,
   },
 ];
 
@@ -89,9 +109,9 @@ export function GlobalCategoryTabs({
   return (
     <nav
       aria-label="Global categories"
-      className="sticky top-[57px] z-30 border-b border-white/10 bg-[#09090b]/95 backdrop-blur-md sm:top-[61px]"
+      className="sticky top-[57px] z-30 border-b border-white/10 bg-[#09090b]/92 backdrop-blur-xl sm:top-[61px]"
     >
-      <div className="cinema-scroll mx-auto flex max-w-[1440px] items-center gap-2 overflow-x-auto px-4 py-2.5 sm:px-6 lg:px-10">
+      <div className="cinema-scroll mx-auto flex max-w-[1440px] items-center gap-1 overflow-x-auto px-4 sm:px-6 lg:px-10">
         {GLOBAL_CATEGORY_TABS.map((tab) => {
           const active = tab.id === activeCategory;
           const Icon = tab.Icon;
@@ -101,14 +121,25 @@ export function GlobalCategoryTabs({
               type="button"
               onClick={() => onSelectCategory(tab.id)}
               aria-pressed={active}
-              className={`inline-flex min-h-[36px] shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-full border px-3.5 text-xs font-semibold transition-all sm:px-4 sm:text-[13px] ${
+              className={`relative inline-flex min-h-[44px] shrink-0 cursor-pointer items-center gap-2 whitespace-nowrap px-3.5 text-xs font-semibold transition-colors sm:px-4 sm:text-[13px] ${
                 active
-                  ? 'border-[#e50914] bg-[#e50914] text-white shadow-md shadow-[#e50914]/25'
-                  : 'border-white/10 bg-[#141418] text-zinc-300 hover:border-white/25 hover:bg-zinc-800 hover:text-white'
+                  ? 'text-white'
+                  : 'text-zinc-400 hover:text-zinc-100'
               }`}
             >
-              <Icon className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              <Icon
+                className={`h-3.5 w-3.5 shrink-0 transition-colors ${
+                  active ? 'text-[#e50914]' : 'text-zinc-500'
+                }`}
+                aria-hidden="true"
+              />
               <span>{tab.label}</span>
+              {active ? (
+                <span
+                  aria-hidden="true"
+                  className="absolute inset-x-2.5 bottom-0 h-[2px] rounded-full bg-[#e50914]"
+                />
+              ) : null}
             </button>
           );
         })}

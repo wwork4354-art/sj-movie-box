@@ -96,7 +96,7 @@ export function MediaRow({
                 key={item.id}
                 className="group/card flex w-[148px] shrink-0 flex-col gap-2 sm:w-[172px] lg:w-[196px]"
               >
-                <div className="relative aspect-[3/4] w-full overflow-hidden rounded-xl bg-zinc-900">
+                <div className="relative aspect-[3/4] w-full overflow-hidden rounded-xl border border-white/[0.06] bg-zinc-900 transition-colors group-hover/card:border-white/25">
                   <button
                     type="button"
                     onClick={() => onSelect(item)}

@@ -20,37 +20,61 @@ interface GlobalCategoryFeedProps {
 
 const SUB_CHIPS: Record<string, { label: string; query: string }[]> = {
   movies: [
-    { label: 'All Movies', query: 'Bollywood Hollywood South Indian full movie Hindi dubbed HD 4K' },
-    { label: 'Bollywood', query: 'Bollywood full movie Hindi HD 4K' },
-    { label: 'Hollywood', query: 'Hollywood full movie English Hindi dubbed HD 4K' },
-    { label: 'South Indian', query: 'South Indian Hindi dubbed full movie HD 4K' },
-    { label: 'Punjabi', query: 'Punjabi full movie HD 4K' },
+    { label: 'All Movies', query: 'Bollywood Hollywood South Indian full movie Hindi dubbed 4K Full HD' },
+    { label: 'Bollywood', query: 'Bollywood full movie Hindi 4K Full HD' },
+    { label: 'Hollywood', query: 'Hollywood full movie English Hindi dubbed 4K Full HD' },
+    { label: 'South Indian', query: 'South Indian Hindi dubbed full movie 4K Full HD' },
+    { label: 'Punjabi', query: 'Punjabi full movie 4K Full HD' },
+    { label: 'Korean', query: 'Korean full movie Hindi Urdu dubbed HD 4K' },
+    { label: 'Animated Movies', query: 'family animated full movie 4K Full HD' },
+    { label: 'Documentaries', query: 'world documentary full movie 4K Ultra HD' },
+  ],
+  tv_shows: [
+    { label: 'All TV Shows', query: 'popular TV show web series full episode 4K Full HD' },
+    { label: 'Web Series', query: 'Hindi Urdu English web series full episode HD 4K' },
+    { label: 'Comedy & Reality', query: 'comedy TV show full episode HD' },
+    { label: 'Action & Sci-Fi', query: 'action sci-fi TV series full episode HD 4K' },
+    { label: 'Anime Series', query: 'anime full episodes English Hindi dubbed HD 4K' },
+    { label: 'Nature & Science', query: 'nature science documentary 4K 8K Ultra HD' },
   ],
   dramas: [
-    { label: 'All Dramas', query: 'Pakistani Turkish drama full episode HD' },
+    { label: 'All Dramas', query: 'Pakistani Turkish Korean drama full episode HD 4K' },
     { label: 'Pakistani Dramas', query: 'Pakistani drama latest full episode HD' },
     { label: 'Turkish Dramas', query: 'Turkish drama Urdu dubbed full episode HD' },
-    { label: 'K-Dramas / World', query: 'Korean drama Hindi Urdu dubbed full episode HD' },
+    { label: 'K-Dramas', query: 'Korean drama Hindi Urdu dubbed full episode HD' },
+    { label: 'Indian Serials', query: 'Indian Hindi TV drama serial full episode HD' },
+    { label: 'Arabic / World', query: 'Arabic Persian drama full episode HD' },
   ],
   music: [
     { label: 'Top Hits', query: 'latest Hindi Punjabi Urdu English hit songs official 4K' },
-    { label: 'Bollywood Songs', query: 'Bollywood songs official video 4K' },
-    { label: 'Punjabi Songs', query: 'Punjabi songs latest official video 4K' },
-    { label: 'English Hits', query: 'English pop songs official music video 4K' },
-    { label: 'Urdu / Coke Studio', query: 'Coke Studio Pakistan Urdu songs official HD' },
+    { label: 'Bollywood', query: 'Bollywood songs official video 4K' },
+    { label: 'Punjabi', query: 'Punjabi songs latest official video 4K' },
+    { label: 'Urdu / Coke Studio', query: 'Coke Studio Pakistan Urdu songs official HD 4K' },
+    { label: 'English', query: 'English pop songs official music video 4K' },
+    { label: 'Arabic', query: 'Arabic hit songs official music video 4K' },
+    { label: 'Lo-Fi / Relax', query: 'lofi chill instrumental music 4K' },
   ],
   naat_qawwali: [
-    { label: 'All Spiritual', query: 'beautiful Naat Sharif Qawwali official HD' },
+    { label: 'All Spiritual', query: 'beautiful Naat Sharif Qawwali official HD 4K' },
     { label: 'Naat Sharif', query: 'latest Naat Sharif Urdu official HD' },
     { label: 'Classic Qawwali', query: 'Nusrat Fateh Ali Khan Rahat Qawwali full HD' },
     { label: 'Hamd & Nasheed', query: 'Hamd Nasheed Islamic vocals HD' },
-    { label: 'Quran Recitation', query: 'Surah Yaseen Rahman full recitation HD' },
+    { label: 'Quran Recitation', query: 'Surah Yaseen Rahman full recitation HD 4K' },
   ],
   cartoons: [
-    { label: 'All Cartoons', query: 'kids cartoon full episodes animated movie family HD' },
-    { label: 'Animated Movies', query: 'family animated full movie kids HD' },
+    { label: 'All Cartoons', query: 'kids cartoon full episodes animated movie family 4K HD' },
+    { label: 'Animated Movies', query: 'family animated full movie kids 4K HD' },
     { label: 'Classic Cartoons', query: 'classic cartoon full episodes HD' },
-    { label: 'Kids Learning', query: 'kids nursery rhymes stories cartoon HD' },
+    { label: 'Kids Learning', query: 'kids educational cartoon stories HD 4K' },
+    { label: 'Urdu / Hindi Cartoons', query: 'Hindi Urdu cartoon full episode kids HD' },
+  ],
+  rhymes: [
+    { label: 'All Rhymes', query: 'kids nursery rhymes baby songs ABC 123 animation 4K HD' },
+    { label: 'English Nursery Rhymes', query: 'English nursery rhymes for kids 3D animation 4K HD' },
+    { label: 'Urdu & Hindi Poems', query: 'Urdu Hindi kids poems balgeet nursery rhymes HD' },
+    { label: 'ABC & 123 Learning', query: 'ABC phonics 123 numbers song for kids HD' },
+    { label: 'Bedtime Stories', query: 'kids bedtime moral stories cartoon HD' },
+    { label: 'Kids Dance Songs', query: 'kids baby dance songs animated 4K HD' },
   ],
 };
 
@@ -129,13 +153,13 @@ export function GlobalCategoryFeed({
   return (
     <section className="mx-auto max-w-[1440px] space-y-6 px-4 py-6 sm:px-6 sm:py-8 lg:px-10">
       <div className="flex flex-col gap-4 md:flex-row md:items-end md:justify-between">
-        <div className="space-y-1">
-          <div className="flex flex-wrap items-center gap-2">
+        <div className="space-y-1.5">
+          <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
             <h1 className="font-display text-2xl font-bold tracking-tight text-white sm:text-3xl">
               {category.label}
             </h1>
-            <span className="rounded-md border border-[#e50914]/40 bg-[#e50914]/15 px-2 py-0.5 text-[10px] font-bold tracking-wide text-red-200 uppercase">
-              Full HD / 4K
+            <span className="font-mono text-[11px] font-semibold tracking-wider text-amber-300/90 uppercase">
+              8K · 4K · Full HD
             </span>
           </div>
           <p className="text-xs text-zinc-400 sm:text-sm">{category.subtitle}</p>
@@ -234,11 +258,11 @@ export function GlobalCategoryFeed({
                   </span>
                 ) : null}
               </div>
-              <div className="flex flex-1 flex-col justify-between gap-1.5 p-3">
-                <h3 className="line-clamp-2 text-sm font-semibold leading-snug text-white group-hover:text-red-100">
+              <div className="flex flex-1 flex-col justify-between gap-1.5 p-3.5">
+                <h3 className="line-clamp-2 text-sm font-semibold leading-snug text-zinc-100 transition-colors group-hover:text-white">
                   {vid.title}
                 </h3>
-                <div className="flex items-center justify-between gap-2 text-xs text-zinc-400">
+                <div className="flex items-center gap-1.5 text-xs text-zinc-400">
                   <span className="inline-flex min-w-0 items-center gap-1 truncate">
                     {vid.isOfficialVerified ? (
                       <BadgeCheck
@@ -249,9 +273,12 @@ export function GlobalCategoryFeed({
                     <span className="truncate">{vid.channelTitle}</span>
                   </span>
                   {vid.viewCountLabel ? (
-                    <span className="shrink-0 font-mono text-[11px] text-zinc-500">
-                      {vid.viewCountLabel}
-                    </span>
+                    <>
+                      <span aria-hidden="true" className="text-zinc-600">·</span>
+                      <span className="shrink-0 font-mono text-[11px] tabular-nums text-zinc-500">
+                        {vid.viewCountLabel}
+                      </span>
+                    </>
                   ) : null}
                 </div>
               </div>

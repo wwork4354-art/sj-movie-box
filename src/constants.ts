@@ -495,7 +495,17 @@ export const ULTRA_HD_MOVIES: MediaItem[] = [
   },
 ];
 
-export type QualityTier = 'auto' | '4k' | '1080p' | '720p' | '480p' | '360p';
+export type QualityTier =
+  | 'auto'
+  | '8k'
+  | '4k'
+  | '2k'
+  | '1080p'
+  | '720p'
+  | '480p'
+  | '360p'
+  | '240p'
+  | '144p';
 
 export const QUALITY_OPTIONS: {
   id: QualityOption;
@@ -518,6 +528,16 @@ export const QUALITY_OPTIONS: {
     ytVq: 'hd1080',
   },
   {
+    id: '8K Ultra HD (4320p)',
+    label: '8K Ultra HD (4320p)',
+    shortLabel: '8K 4320p',
+    badge: '8K ULTRA HD',
+    bitrate: '80–100 Mbps',
+    res: '7680×4320',
+    tier: '8k',
+    ytVq: 'highres',
+  },
+  {
     id: '4K Ultra HD (2160p)',
     label: '4K Ultra HD (2160p)',
     shortLabel: '4K 2160p',
@@ -526,6 +546,16 @@ export const QUALITY_OPTIONS: {
     res: '3840×2160',
     tier: '4k',
     ytVq: 'hd2160',
+  },
+  {
+    id: '2K QHD (1440p)',
+    label: '2K QHD (1440p)',
+    shortLabel: '2K 1440p',
+    badge: '2K QHD',
+    bitrate: '16–24 Mbps',
+    res: '2560×1440',
+    tier: '2k',
+    ytVq: 'hd1440',
   },
   {
     id: '1080p Full HD',
@@ -549,7 +579,7 @@ export const QUALITY_OPTIONS: {
   },
   {
     id: '480p Data Saver',
-    label: '480p',
+    label: '480p SD',
     shortLabel: '480p',
     badge: '480P SD',
     bitrate: '2.2 Mbps',
@@ -566,6 +596,26 @@ export const QUALITY_OPTIONS: {
     res: '640×360',
     tier: '360p',
     ytVq: 'medium',
+  },
+  {
+    id: '240p',
+    label: '240p',
+    shortLabel: '240p',
+    badge: '240P SAVER',
+    bitrate: '0.5 Mbps',
+    res: '426×240',
+    tier: '240p',
+    ytVq: 'small',
+  },
+  {
+    id: '144p',
+    label: '144p',
+    shortLabel: '144p',
+    badge: '144P ULTRA SAVER',
+    bitrate: '0.2 Mbps',
+    res: '256×144',
+    tier: '144p',
+    ytVq: 'tiny',
   },
 ];
 
@@ -596,29 +646,57 @@ export const AUDIO_QUALITY_OPTIONS: {
 ];
 
 export const ASPECT_RATIO_OPTIONS: {
-  id: '16:9' | '21:9' | '4:3' | 'fit' | 'zoom';
+  id:
+    | '16:9'
+    | '21:9'
+    | '18:9'
+    | '4:3'
+    | '3:2'
+    | '1:1'
+    | '9:16'
+    | 'fit'
+    | 'stretch'
+    | 'zoom';
   label: string;
   shortLabel: string;
 }[] = [
   { id: '16:9', label: '16:9 Widescreen', shortLabel: '16:9' },
-  { id: '21:9', label: '21:9 IMAX Cinema', shortLabel: '21:9 IMAX' },
-  { id: '4:3', label: '4:3 Classic', shortLabel: '4:3' },
+  { id: '21:9', label: '21:9 CinemaScope', shortLabel: '21:9' },
+  { id: '18:9', label: '18:9 Univisium', shortLabel: '18:9' },
+  { id: '4:3', label: '4:3 Classic TV', shortLabel: '4:3' },
+  { id: '3:2', label: '3:2 Photo', shortLabel: '3:2' },
+  { id: '1:1', label: '1:1 Square', shortLabel: '1:1' },
+  { id: '9:16', label: '9:16 Vertical', shortLabel: '9:16' },
   { id: 'fit', label: 'Fit Screen', shortLabel: 'Fit' },
-  { id: 'zoom', label: 'Zoom Full', shortLabel: 'Zoom Full' },
+  { id: 'stretch', label: 'Stretch Fill', shortLabel: 'Stretch' },
+  { id: 'zoom', label: 'Zoom Full', shortLabel: 'Zoom' },
 ];
 
 export function normalizeQualityOption(raw?: string | null): QualityOption {
   switch (raw) {
     case 'Auto (Best)':
+    case '8K Ultra HD (4320p)':
     case '4K Ultra HD (2160p)':
+    case '2K QHD (1440p)':
     case '1080p Full HD':
     case '720p HD':
     case '480p Data Saver':
     case '360p':
+    case '240p':
+    case '144p':
       return raw;
+    case '8K':
+    case '4320p':
+      return '8K Ultra HD (4320p)';
     case '4K IMAX':
+    case '4K':
+    case '2160p':
       return '4K Ultra HD (2160p)';
+    case '2K':
+    case '1440p':
+      return '2K QHD (1440p)';
     case '1080p HD':
+    case '1080p':
       return '1080p Full HD';
     case '720p':
       return '720p HD';
@@ -631,7 +709,7 @@ export function normalizeQualityOption(raw?: string | null): QualityOption {
 
 export function getQualityMeta(q: QualityOption) {
   const normalized = normalizeQualityOption(q);
-  return QUALITY_OPTIONS.find((opt) => opt.id === normalized) ?? QUALITY_OPTIONS[2];
+  return QUALITY_OPTIONS.find((opt) => opt.id === normalized) ?? QUALITY_OPTIONS[4];
 }
 
 export const LANGUAGES_13: LanguageOption[] = [

@@ -10,11 +10,15 @@ export type MediaCategory =
 
 export type QualityOption =
   | 'Auto (Best)'
+  | '8K Ultra HD (4320p)'
   | '4K Ultra HD (2160p)'
+  | '2K QHD (1440p)'
   | '1080p Full HD'
   | '720p HD'
   | '480p Data Saver'
-  | '360p';
+  | '360p'
+  | '240p'
+  | '144p';
 
 export type AudioQualityMode =
   | 'original'
@@ -24,8 +28,13 @@ export type AudioQualityMode =
 export type AspectRatioMode =
   | '16:9'
   | '21:9'
+  | '18:9'
   | '4:3'
+  | '3:2'
+  | '1:1'
+  | '9:16'
   | 'fit'
+  | 'stretch'
   | 'zoom';
 
 export type MusicCategory =

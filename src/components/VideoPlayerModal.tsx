@@ -225,17 +225,24 @@ export function VideoPlayerModal({
 
   const selectedLang = LANGUAGES_13.find((l) => l.code === languageCode) ?? LANGUAGES_13[0];
   const selectedQuality = getQualityMeta(quality);
-  const is4KSelected = selectedQuality.tier === '4k';
+  const is4KSelected = selectedQuality.tier === '4k' || selectedQuality.tier === '8k';
   const qualityBadgeClass =
-    selectedQuality.tier === '4k'
-      ? 'border-amber-400/50 bg-amber-500/20 text-amber-200'
-      : selectedQuality.tier === '1080p'
-        ? 'border-[#e50914]/50 bg-[#e50914]/20 text-red-100'
-        : selectedQuality.tier === '720p'
-          ? 'border-sky-400/40 bg-sky-500/15 text-sky-200'
-          : selectedQuality.tier === '480p' || selectedQuality.tier === '360p'
-            ? 'border-emerald-400/40 bg-emerald-500/15 text-emerald-200'
-            : 'border-white/20 bg-white/10 text-zinc-100';
+    selectedQuality.tier === '8k'
+      ? 'border-fuchsia-400/50 bg-fuchsia-500/20 text-fuchsia-100'
+      : selectedQuality.tier === '4k'
+        ? 'border-amber-400/50 bg-amber-500/20 text-amber-200'
+        : selectedQuality.tier === '2k'
+          ? 'border-indigo-400/50 bg-indigo-500/20 text-indigo-100'
+          : selectedQuality.tier === '1080p'
+            ? 'border-[#e50914]/50 bg-[#e50914]/20 text-red-100'
+            : selectedQuality.tier === '720p'
+              ? 'border-sky-400/40 bg-sky-500/15 text-sky-200'
+              : selectedQuality.tier === '480p' ||
+                  selectedQuality.tier === '360p' ||
+                  selectedQuality.tier === '240p' ||
+                  selectedQuality.tier === '144p'
+                ? 'border-emerald-400/40 bg-emerald-500/15 text-emerald-200'
+                : 'border-white/20 bg-white/10 text-zinc-100';
 
   const activeYtMatch = ytLongMatches.find((v) => v.videoId === selectedYtLongId) ?? null;
   const isCuratedOfficial = Boolean(
@@ -271,21 +278,43 @@ export function VideoPlayerModal({
       })()
   );
 
-  const stageFrameClass =
-    aspectMode === '21:9'
-      ? 'relative flex aspect-[21/9] w-full max-h-full items-center justify-center overflow-hidden bg-black'
-      : aspectMode === '4:3'
-        ? 'relative flex aspect-[4/3] h-full max-w-full max-h-full items-center justify-center overflow-hidden bg-black'
-        : aspectMode === 'zoom' || aspectMode === 'fit'
-          ? 'relative flex h-full w-full items-center justify-center overflow-hidden bg-black'
-          : 'relative flex aspect-video w-full max-h-full max-w-full items-center justify-center overflow-hidden bg-black';
+  const stageFrameClass = (() => {
+    switch (aspectMode) {
+      case '21:9':
+        return 'relative flex aspect-[21/9] w-full max-h-full items-center justify-center overflow-hidden bg-black';
+      case '18:9':
+        return 'relative flex aspect-[2/1] w-full max-h-full max-w-full items-center justify-center overflow-hidden bg-black';
+      case '4:3':
+        return 'relative flex aspect-[4/3] h-full max-w-full max-h-full items-center justify-center overflow-hidden bg-black';
+      case '3:2':
+        return 'relative flex aspect-[3/2] h-full max-w-full max-h-full items-center justify-center overflow-hidden bg-black';
+      case '1:1':
+        return 'relative flex aspect-square h-full max-w-full max-h-full items-center justify-center overflow-hidden bg-black';
+      case '9:16':
+        return 'relative flex aspect-[9/16] h-full max-w-full max-h-full items-center justify-center overflow-hidden bg-black';
+      case 'zoom':
+      case 'fit':
+      case 'stretch':
+        return 'relative flex h-full w-full items-center justify-center overflow-hidden bg-black';
+      default:
+        return 'relative flex aspect-video w-full max-h-full max-w-full items-center justify-center overflow-hidden bg-black';
+    }
+  })();
 
-  const mediaScaleClass =
-    aspectMode === 'zoom'
-      ? 'h-full w-full scale-[1.34] transition-transform duration-300'
-      : aspectMode === '21:9'
-        ? 'h-full w-full scale-[1.16] transition-transform duration-300'
-        : 'h-full w-full transition-transform duration-300';
+  const mediaScaleClass = (() => {
+    switch (aspectMode) {
+      case 'zoom':
+        return 'h-full w-full scale-[1.34] transition-transform duration-300';
+      case '21:9':
+        return 'h-full w-full scale-[1.16] transition-transform duration-300';
+      case '18:9':
+        return 'h-full w-full scale-[1.08] transition-transform duration-300';
+      case 'stretch':
+        return 'h-full w-full scale-x-[1.12] scale-y-[1.12] transition-transform duration-300';
+      default:
+        return 'h-full w-full transition-transform duration-300';
+    }
+  })();
 
   // Sync asynchronously loaded TMDB trailer ID into the open player
   useEffect(() => {
@@ -1821,11 +1850,15 @@ export function VideoPlayerModal({
                 playsInline
                 crossOrigin={isCorsEqSafe ? 'anonymous' : undefined}
                 className={`h-full w-full bg-black transition-transform duration-300 ${
-                  aspectMode === 'zoom'
-                    ? 'object-cover'
-                    : aspectMode === '21:9'
-                      ? 'scale-[1.12] object-cover'
-                      : 'object-contain'
+                  aspectMode === 'stretch'
+                    ? 'object-fill'
+                    : aspectMode === 'zoom'
+                      ? 'object-cover'
+                      : aspectMode === '21:9'
+                        ? 'scale-[1.12] object-cover'
+                        : aspectMode === '18:9'
+                          ? 'scale-[1.06] object-cover'
+                          : 'object-contain'
                 }`}
               />
             </div>
@@ -2227,11 +2260,11 @@ export function VideoPlayerModal({
       {/* Complete Video Quality, Audio Quality & Aspect Ratio Control Bar below the video */}
       <div className="shrink-0 space-y-2 border-t border-white/10 bg-[#0b0b10] px-3 py-2 sm:px-5">
         {/* Video Quality + Gear Tip */}
-        <div className="cinema-scroll flex items-center justify-between gap-3 overflow-x-auto">
+        <div className="cinema-scroll flex items-center justify-between gap-3 overflow-x-auto pb-0.5">
           <div className="flex items-center gap-1.5">
             <span className="mr-0.5 inline-flex shrink-0 items-center gap-1 text-[11px] font-semibold text-zinc-400">
               <Settings2 className="h-3.5 w-3.5 text-zinc-500" aria-hidden="true" />
-              Video:
+              Quality:
             </span>
             {QUALITY_OPTIONS.map((q) => {
               const active = q.id === selectedQuality.id;
@@ -2241,28 +2274,33 @@ export function VideoPlayerModal({
                   type="button"
                   onClick={() => onChangeQuality(q.id)}
                   aria-pressed={active}
-                  className={`min-h-[28px] shrink-0 cursor-pointer whitespace-nowrap rounded-md border px-2.5 text-[11px] font-semibold transition-colors ${
+                  title={`${q.label} — ${q.res} (${q.bitrate})`}
+                  className={`min-h-[30px] shrink-0 cursor-pointer whitespace-nowrap rounded-md border px-2.5 text-[11px] font-semibold transition-colors ${
                     active
-                      ? q.tier === '4k'
-                        ? 'border-amber-400/70 bg-amber-500/20 text-amber-100'
-                        : 'border-[#e50914] bg-[#e50914]/20 text-white'
+                      ? q.tier === '8k'
+                        ? 'border-fuchsia-400/70 bg-fuchsia-500/20 text-fuchsia-100'
+                        : q.tier === '4k'
+                          ? 'border-amber-400/70 bg-amber-500/20 text-amber-100'
+                          : q.tier === '2k'
+                            ? 'border-indigo-400/70 bg-indigo-500/20 text-indigo-100'
+                            : 'border-[#e50914] bg-[#e50914]/20 text-white'
                       : 'border-white/10 bg-zinc-900/80 text-zinc-400 hover:bg-zinc-800 hover:text-zinc-200'
                   }`}
                 >
-                  {q.label}
+                  {q.shortLabel}
                 </button>
               );
             })}
           </div>
 
-          <span className="hidden shrink-0 items-center gap-1.5 text-[11px] text-zinc-400 xl:inline-flex">
-            Tip: Use the player&apos;s <span className="font-semibold text-zinc-200">⚙️ Settings</span> gear to switch exact 1080p / 2160p
+          <span className="hidden shrink-0 items-center gap-1.5 text-[11px] text-zinc-400 2xl:inline-flex">
+            Tip: Use the player&apos;s <span className="font-semibold text-zinc-200">Settings</span> gear for exact 144p–8K switching
           </span>
         </div>
 
-        {/* Audio Quality / Mode + Aspect Ratio Switcher */}
-        <div className="cinema-scroll flex flex-wrap items-center justify-between gap-x-4 gap-y-1.5 overflow-x-auto">
-          <div className="flex items-center gap-1.5">
+        {/* Audio Quality / Mode + All Aspect Ratios Switcher */}
+        <div className="cinema-scroll flex items-center justify-between gap-4 overflow-x-auto pb-0.5">
+          <div className="flex shrink-0 items-center gap-1.5">
             <span className="mr-0.5 inline-flex shrink-0 items-center gap-1 text-[11px] font-semibold text-zinc-400">
               <Volume2 className="h-3.5 w-3.5 text-zinc-500" aria-hidden="true" />
               Audio:
@@ -2280,22 +2318,22 @@ export function VideoPlayerModal({
                       ? `${opt.label} — ${opt.detail}`
                       : `${opt.label} (native studio audio active on embedded players; live EQ applies to direct MP4/HLS)`
                   }
-                  className={`min-h-[28px] shrink-0 cursor-pointer whitespace-nowrap rounded-md border px-2.5 text-[11px] font-medium transition-colors ${
+                  className={`min-h-[30px] shrink-0 cursor-pointer whitespace-nowrap rounded-md border px-2.5 text-[11px] font-medium transition-colors ${
                     active
                       ? 'border-sky-400/60 bg-sky-500/20 text-sky-100'
                       : 'border-white/10 bg-zinc-900/80 text-zinc-400 hover:bg-zinc-800 hover:text-zinc-200'
                   }`}
                 >
-                  {opt.label}
+                  {opt.shortLabel}
                 </button>
               );
             })}
           </div>
 
-          <div className="flex items-center gap-1.5">
+          <div className="flex shrink-0 items-center gap-1.5">
             <span className="mr-0.5 inline-flex shrink-0 items-center gap-1 text-[11px] font-semibold text-zinc-400">
               <Ratio className="h-3.5 w-3.5 text-zinc-500" aria-hidden="true" />
-              Aspect:
+              Ratio:
             </span>
             {ASPECT_RATIO_OPTIONS.map((opt) => {
               const active = aspectMode === opt.id;
@@ -2305,13 +2343,14 @@ export function VideoPlayerModal({
                   type="button"
                   onClick={() => setAspectMode(opt.id)}
                   aria-pressed={active}
-                  className={`min-h-[28px] shrink-0 cursor-pointer whitespace-nowrap rounded-md border px-2.5 text-[11px] font-medium transition-colors ${
+                  title={opt.label}
+                  className={`min-h-[30px] shrink-0 cursor-pointer whitespace-nowrap rounded-md border px-2.5 text-[11px] font-medium transition-colors ${
                     active
                       ? 'border-amber-400/60 bg-amber-500/20 text-amber-100'
                       : 'border-white/10 bg-zinc-900/80 text-zinc-400 hover:bg-zinc-800 hover:text-zinc-200'
                   }`}
                 >
-                  {opt.label}
+                  {opt.shortLabel}
                 </button>
               );
             })}
@@ -2333,7 +2372,7 @@ export function VideoPlayerModal({
                 Done
               </button>
             </div>
-            <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-6">
+            <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-5">
               {QUALITY_OPTIONS.map((q) => {
                 const active = q.id === selectedQuality.id;
                 return (
@@ -2344,11 +2383,15 @@ export function VideoPlayerModal({
                       onChangeQuality(q.id);
                       setShowSettingsMenu('none');
                     }}
-                    className={`flex min-h-[44px] cursor-pointer flex-col items-start justify-center rounded-lg border px-3 py-2 text-left transition-colors ${
+                    className={`flex min-h-[46px] cursor-pointer flex-col items-start justify-center rounded-lg border px-3 py-2 text-left transition-colors ${
                       active
-                        ? q.tier === '4k'
-                          ? 'border-amber-400/70 bg-amber-500/20 text-amber-100'
-                          : 'border-[#e50914] bg-[#e50914]/15 text-white'
+                        ? q.tier === '8k'
+                          ? 'border-fuchsia-400/70 bg-fuchsia-500/20 text-fuchsia-100'
+                          : q.tier === '4k'
+                            ? 'border-amber-400/70 bg-amber-500/20 text-amber-100'
+                            : q.tier === '2k'
+                              ? 'border-indigo-400/70 bg-indigo-500/20 text-indigo-100'
+                              : 'border-[#e50914] bg-[#e50914]/15 text-white'
                         : 'border-white/10 bg-zinc-900/70 text-zinc-300 hover:bg-zinc-800'
                     }`}
                   >
