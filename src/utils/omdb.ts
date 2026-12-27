@@ -67,9 +67,10 @@ function cleanField(val?: string): string | undefined {
 
 export function getEffectiveOmdbApiKey(customKey?: string): string {
   const fromPrefs = customKey?.trim();
-  if (fromPrefs) return fromPrefs;
   const fromEnv = (import.meta.env.VITE_OMDB_API_KEY as string | undefined)?.trim();
-  return fromEnv || DEFAULT_OMDB_API_KEY;
+  if (fromPrefs && fromPrefs !== DEFAULT_OMDB_API_KEY) return fromPrefs;
+  if (fromEnv) return fromEnv;
+  return fromPrefs || DEFAULT_OMDB_API_KEY;
 }
 
 export function hasEnvOmdbApiKey(): boolean {

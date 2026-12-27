@@ -1,9 +1,10 @@
 import { useEffect, useState } from 'react';
-import { Play, Search, ShieldCheck, X } from 'lucide-react';
+import { Play, Search, ShieldCheck, Star, Tv, X } from 'lucide-react';
 import { CATEGORY_LABELS } from '../constants';
-import type { MediaCategory, MediaItem } from '../types';
+import type { MediaCategory, MediaItem, TvmazeShow } from '../types';
 import { sanitizeSearchQuery } from '../utils/safeFilter';
 import { searchTmdbSafe } from '../utils/tmdb';
+import { searchTvmazeShows } from '../utils/tvmaze';
 import { PosterArtwork } from './PosterArtwork';
 
 interface ExploreViewProps {
@@ -15,6 +16,7 @@ interface ExploreViewProps {
   onSelect: (item: MediaItem) => void;
   onPlay: (item: MediaItem) => void;
   onPlayYouTubeSearch: (query: string) => void;
+  onSelectTvmazeShow?: (show: TvmazeShow) => void;
 }
 
 const FILTER_TABS: { id: MediaCategory | 'all'; label: string }[] = [
@@ -37,30 +39,34 @@ export function ExploreView({
   onSelect,
   onPlay,
   onPlayYouTubeSearch,
+  onSelectTvmazeShow,
 }: ExploreViewProps) {
   const [category, setCategory] = useState<MediaCategory | 'all'>(initialCategory);
   const [query, setQuery] = useState('');
   const [blockedMsg, setBlockedMsg] = useState<string | null>(null);
   const [tmdbResults, setTmdbResults] = useState<MediaItem[]>([]);
+  const [tvmazeResults, setTvmazeResults] = useState<TvmazeShow[]>([]);
   const [searching, setSearching] = useState(false);
 
   useEffect(() => {
     setCategory(initialCategory);
   }, [initialCategory]);
 
-  // Debounced safe TMDB live search
+  // Debounced safe TMDB + TVmaze live search
   useEffect(() => {
     const check = sanitizeSearchQuery(query);
     if (!check.safe) {
       setBlockedMsg(check.reason ?? 'Blocked by safe filter.');
       setTmdbResults([]);
+      setTvmazeResults([]);
       setSearching(false);
       return;
     }
     setBlockedMsg(null);
 
-    if (!check.cleaned || !tmdbApiKey.trim()) {
+    if (!check.cleaned) {
       setTmdbResults([]);
+      setTvmazeResults([]);
       setSearching(false);
       return;
     }
@@ -68,10 +74,22 @@ export function ExploreView({
     const controller = new AbortController();
     const timer = window.setTimeout(() => {
       setSearching(true);
-      void searchTmdbSafe(tmdbApiKey, check.cleaned, controller.signal)
-        .then((res) => setTmdbResults(res))
-        .catch(() => setTmdbResults([]))
-        .finally(() => setSearching(false));
+      const tmdbPromise = tmdbApiKey.trim()
+        ? searchTmdbSafe(tmdbApiKey, check.cleaned, controller.signal).catch(() => [])
+        : Promise.resolve<MediaItem[]>([]);
+      const tvmazePromise = searchTvmazeShows(check.cleaned, controller.signal, 12)
+        .then((res) => res.shows)
+        .catch(() => [] as TvmazeShow[]);
+
+      void Promise.all([tmdbPromise, tvmazePromise])
+        .then(([tmdbRes, mazeRes]) => {
+          if (controller.signal.aborted) return;
+          setTmdbResults(tmdbRes);
+          setTvmazeResults(mazeRes);
+        })
+        .finally(() => {
+          if (!controller.signal.aborted) setSearching(false);
+        });
     }, 350);
 
     return () => {
@@ -250,6 +268,59 @@ export function ExploreView({
             </button>
           ) : null}
         </div>
+      ) : null}
+
+      {tvmazeResults.length > 0 && onSelectTvmazeShow ? (
+        <section className="space-y-4 border-t border-white/10 pt-6">
+          <div className="flex items-center gap-2">
+            <Tv className="h-4 w-4 text-sky-400" aria-hidden="true" />
+            <h2 className="font-display text-lg font-semibold text-white">
+              TV Shows &amp; Dramas (TVmaze)
+            </h2>
+            <span className="font-mono text-[11px] text-zinc-500">
+              {tvmazeResults.length} results
+            </span>
+          </div>
+          <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6">
+            {tvmazeResults.map((show) => (
+              <article key={`explore-tvmaze-${show.id}`} className="group flex flex-col gap-2">
+                <div className="relative aspect-[2/3] w-full overflow-hidden rounded-xl border border-white/[0.06] bg-zinc-900 transition-colors group-hover:border-white/25">
+                  <button
+                    type="button"
+                    onClick={() => onSelectTvmazeShow(show)}
+                    className="block h-full w-full cursor-pointer text-left"
+                  >
+                    <PosterArtwork
+                      src={show.posterUrl}
+                      alt={show.name}
+                      title={show.name}
+                      subtitle={show.genres[0] || show.network || 'TVmaze'}
+                      tone="indigo"
+                      className="transition-transform duration-300 group-hover:scale-105"
+                    />
+                  </button>
+                  {show.rating !== null && show.rating !== undefined ? (
+                    <span className="pointer-events-none absolute left-2 top-2 inline-flex items-center gap-0.5 rounded bg-black/80 px-1.5 py-0.5 font-mono text-[10px] font-bold text-amber-300 tabular-nums">
+                      <Star className="h-2.5 w-2.5 fill-amber-300" aria-hidden="true" />
+                      {show.rating.toFixed(1)}
+                    </span>
+                  ) : null}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => onSelectTvmazeShow(show)}
+                  className="cursor-pointer space-y-0.5 text-left"
+                >
+                  <h3 className="truncate text-sm font-medium text-zinc-100">{show.name}</h3>
+                  <p className="truncate text-xs text-zinc-400 tabular-nums">
+                    {show.premiered ? `${show.premiered.slice(0, 4)} · ` : ''}
+                    {show.genres[0] || show.network || 'TV Show'}
+                  </p>
+                </button>
+              </article>
+            ))}
+          </div>
+        </section>
       ) : null}
     </div>
   );

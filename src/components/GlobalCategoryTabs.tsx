@@ -1,6 +1,8 @@
 import React from 'react';
 import {
+  Archive,
   Baby,
+  BookOpen,
   Clapperboard,
   Film,
   LayoutGrid,
@@ -8,6 +10,8 @@ import {
   Music2,
   Sparkles,
   Tv,
+  Video,
+  Volume2,
 } from 'lucide-react';
 
 export type GlobalCategoryId =
@@ -15,7 +19,11 @@ export type GlobalCategoryId =
   | 'movies'
   | 'tv_shows'
   | 'dramas'
+  | 'archive_vault'
   | 'music'
+  | 'audiobooks'
+  | 'hd_clips'
+  | 'sound_effects'
   | 'naat_qawwali'
   | 'cartoons'
   | 'rhymes';
@@ -41,7 +49,7 @@ export const GLOBAL_CATEGORY_TABS: GlobalCategoryDefinition[] = [
   },
   {
     id: 'movies',
-    label: 'Full Movies',
+    label: 'Movies',
     shortLabel: 'Movies',
     query: 'Bollywood Hollywood South Indian full movie Hindi dubbed 4K Full HD',
     subtitle: 'Bollywood, Hollywood, South Indian, Punjabi, Korean & world full movies in 4K / Full HD',
@@ -52,7 +60,7 @@ export const GLOBAL_CATEGORY_TABS: GlobalCategoryDefinition[] = [
     label: 'TV Shows',
     shortLabel: 'TV Shows',
     query: 'popular TV show web series full episode 4K Full HD',
-    subtitle: 'Global TV shows, web series, comedy, sci-fi, anime & documentaries in Full HD / 4K',
+    subtitle: 'TVmaze episode guides, web series, comedy, sci-fi, anime & documentaries in Full HD / 4K',
     Icon: Tv,
   },
   {
@@ -64,12 +72,44 @@ export const GLOBAL_CATEGORY_TABS: GlobalCategoryDefinition[] = [
     Icon: Clapperboard,
   },
   {
+    id: 'archive_vault',
+    label: 'Archive Vault',
+    shortLabel: 'Archive',
+    query: '',
+    subtitle: 'Free public-domain full movies, classic cartoons & MP3 audio from Internet Archive',
+    Icon: Archive,
+  },
+  {
     id: 'music',
-    label: 'Songs & Music',
+    label: 'Music & Audio',
     shortLabel: 'Music',
     query: 'latest Hindi Punjabi Urdu English hit songs official 4K',
-    subtitle: 'Official Bollywood, Punjabi, Urdu, English, Arabic & world music videos in 4K / HD',
+    subtitle: 'Audius, Jamendo MP3 & official global music videos in 4K / HD',
     Icon: Music,
+  },
+  {
+    id: 'audiobooks',
+    label: 'Audiobooks',
+    shortLabel: 'Audiobooks',
+    query: '',
+    subtitle: 'Free public-domain audiobooks & classic stories from LibriVox',
+    Icon: BookOpen,
+  },
+  {
+    id: 'hd_clips',
+    label: 'HD Clips',
+    shortLabel: 'HD Clips',
+    query: '',
+    subtitle: 'Public-domain Wikimedia Commons videos & royalty-free Pixabay 4K clips/wallpapers',
+    Icon: Video,
+  },
+  {
+    id: 'sound_effects',
+    label: 'Sound Effects',
+    shortLabel: 'SFX',
+    query: '',
+    subtitle: 'Search, preview & download sound effects and ambient audio clips from Freesound',
+    Icon: Volume2,
   },
   {
     id: 'naat_qawwali',

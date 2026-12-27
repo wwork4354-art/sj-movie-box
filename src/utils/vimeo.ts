@@ -29,9 +29,10 @@ export const VIMEO_FILTER_PRESETS: {
 
 export function getEffectiveVimeoToken(customToken?: string): string {
   const fromPrefs = customToken?.trim();
-  if (fromPrefs) return fromPrefs;
   const fromEnv = (import.meta.env.VITE_VIMEO_TOKEN as string | undefined)?.trim();
-  return fromEnv || DEFAULT_VIMEO_TOKEN;
+  if (fromPrefs && fromPrefs !== DEFAULT_VIMEO_TOKEN) return fromPrefs;
+  if (fromEnv) return fromEnv;
+  return fromPrefs || DEFAULT_VIMEO_TOKEN;
 }
 
 export function hasEnvVimeoToken(): boolean {

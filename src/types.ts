@@ -158,6 +158,131 @@ export interface JamendoTrack {
   releaseDate: string;
 }
 
+export interface AudiusTrack {
+  id: string;
+  title: string;
+  artist: string;
+  handle: string;
+  genre: string;
+  mood?: string;
+  durationSeconds: number;
+  durationLabel: string;
+  playCount: number;
+  playCountLabel: string;
+  artworkUrl: string;
+  streamUrl: string;
+  permalink: string;
+}
+
+export interface TvmazeEpisode {
+  id: number;
+  name: string;
+  season: number;
+  number: number | null;
+  airdate?: string;
+  runtime?: number | null;
+  rating?: number | null;
+  summary: string;
+  imageUrl?: string;
+  url?: string;
+}
+
+export interface TvmazeShow {
+  id: number;
+  name: string;
+  type: string;
+  language: string;
+  genres: string[];
+  status: string;
+  runtime?: number | null;
+  premiered?: string;
+  ended?: string | null;
+  rating?: number | null;
+  weight?: number;
+  network?: string;
+  scheduleLabel?: string;
+  posterUrl?: string;
+  originalPosterUrl?: string;
+  summary: string;
+  officialSite?: string | null;
+  url: string;
+  episodes?: TvmazeEpisode[];
+}
+
+export interface PixabayVideo {
+  id: number;
+  tags: string;
+  durationSeconds: number;
+  durationLabel: string;
+  thumbnailUrl: string;
+  mp4Url: string;
+  qualityLabel: string;
+  width: number;
+  height: number;
+  views: number;
+  likes: number;
+  user: string;
+  pageUrl: string;
+}
+
+export interface PixabayImage {
+  id: number;
+  tags: string;
+  previewUrl: string;
+  largeUrl: string;
+  width: number;
+  height: number;
+  views: number;
+  likes: number;
+  user: string;
+  pageUrl: string;
+}
+
+export interface WikimediaVideo {
+  pageId: number;
+  title: string;
+  description: string;
+  videoUrl: string;
+  thumbUrl: string;
+  mime: string;
+  width: number;
+  height: number;
+  durationSeconds?: number;
+  durationLabel: string;
+  pageUrl: string;
+}
+
+export interface LibriVoxChapter {
+  title: string;
+  mp3Url: string;
+  durationLabel?: string;
+}
+
+export interface LibriVoxBook {
+  id: string;
+  title: string;
+  author: string;
+  description: string;
+  language: string;
+  totalTime: string;
+  numSections: number;
+  zipUrl?: string;
+  archiveId?: string;
+  librivoxUrl: string;
+  coverUrl?: string;
+}
+
+export interface FreesoundClip {
+  id: number;
+  name: string;
+  username: string;
+  durationSeconds: number;
+  durationLabel: string;
+  previewUrl: string;
+  tags: string[];
+  pageUrl: string;
+}
+
 export interface MusicTrack {
   id: string;
   title: string;
@@ -224,6 +349,8 @@ export interface UserPreferences {
   vimeoToken: string;
   jamendoClientId: string;
   omdbApiKey?: string;
+  pixabayApiKey?: string;
+  freesoundApiKey?: string;
   sjDownloaderUrl?: string;
   defaultQuality: QualityOption;
   defaultLanguage: string;

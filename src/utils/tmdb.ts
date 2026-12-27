@@ -1,3 +1,4 @@
+import { DEFAULT_TMDB_API_KEY } from '../constants';
 import type { MediaCategory, MediaItem } from '../types';
 import { getCached, hashKeyPart, setCached } from './cache';
 import {
@@ -5,6 +6,18 @@ import {
   isTextFamilySafe,
   isTmdbRecordFamilySafe,
 } from './safeFilter';
+
+export function hasEnvTmdbApiKey(): boolean {
+  return Boolean((import.meta.env.VITE_TMDB_API_KEY as string | undefined)?.trim());
+}
+
+export function getEffectiveTmdbApiKey(customKey?: string): string {
+  const fromPrefs = customKey?.trim();
+  const fromEnv = (import.meta.env.VITE_TMDB_API_KEY as string | undefined)?.trim();
+  if (fromPrefs && fromPrefs !== DEFAULT_TMDB_API_KEY) return fromPrefs;
+  if (fromEnv) return fromEnv;
+  return fromPrefs || DEFAULT_TMDB_API_KEY;
+}
 
 const TMDB_CATALOG_TTL = 15 * 60 * 1000;
 const TMDB_SEARCH_TTL = 10 * 60 * 1000;

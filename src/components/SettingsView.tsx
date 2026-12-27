@@ -3,6 +3,7 @@ import {
   CheckCircle2,
   ExternalLink,
   Film,
+  Image as ImageIcon,
   KeyRound,
   Link2,
   Music2,
@@ -10,6 +11,7 @@ import {
   ShieldCheck,
   Star,
   Tv,
+  Volume2,
 } from 'lucide-react';
 import {
   DEFAULT_JAMENDO_CLIENT_ID,
@@ -30,7 +32,21 @@ import {
   hasEnvOmdbApiKey,
   verifyOmdbApiKey,
 } from '../utils/omdb';
-import { verifyTmdbKey } from '../utils/tmdb';
+import {
+  getEffectivePixabayApiKey,
+  hasEnvPixabayApiKey,
+  verifyPixabayApiKey,
+} from '../utils/pixabay';
+import {
+  getEffectiveFreesoundApiKey,
+  hasEnvFreesoundApiKey,
+  verifyFreesoundApiKey,
+} from '../utils/freesound';
+import {
+  getEffectiveTmdbApiKey,
+  hasEnvTmdbApiKey,
+  verifyTmdbKey,
+} from '../utils/tmdb';
 import {
   getEffectiveVimeoToken,
   hasEnvVimeoToken,
@@ -102,6 +118,26 @@ export function SettingsView({
   const envHasOmdbKey = hasEnvOmdbApiKey();
   const effectiveOmdbKey = getEffectiveOmdbApiKey(preferences.omdbApiKey);
 
+  const [pixabayKeyDraft, setPixabayKeyDraft] = useState(preferences.pixabayApiKey ?? '');
+  const [pixabayTesting, setPixabayTesting] = useState(false);
+  const [pixabayTestResult, setPixabayTestResult] = useState<{
+    ok: boolean;
+    message: string;
+  } | null>(null);
+  const envHasPixabayKey = hasEnvPixabayApiKey();
+  const effectivePixabayKey = getEffectivePixabayApiKey(preferences.pixabayApiKey);
+
+  const [freesoundKeyDraft, setFreesoundKeyDraft] = useState(
+    preferences.freesoundApiKey ?? ''
+  );
+  const [freesoundTesting, setFreesoundTesting] = useState(false);
+  const [freesoundTestResult, setFreesoundTestResult] = useState<{
+    ok: boolean;
+    message: string;
+  } | null>(null);
+  const envHasFreesoundKey = hasEnvFreesoundApiKey();
+  const effectiveFreesoundKey = getEffectiveFreesoundApiKey(preferences.freesoundApiKey);
+
   const [downloaderUrlDraft, setDownloaderUrlDraft] = useState(
     preferences.sjDownloaderUrl ?? ''
   );
@@ -140,7 +176,7 @@ export function SettingsView({
 
   const handleSaveAndTest = async (e: React.FormEvent) => {
     e.preventDefault();
-    const cleaned = keyDraft.trim() || DEFAULT_TMDB_API_KEY;
+    const cleaned = keyDraft.trim() || getEffectiveTmdbApiKey();
     setKeyDraft(cleaned);
     onUpdatePreferences({ ...preferences, tmdbApiKey: cleaned });
     setTesting(true);
@@ -151,7 +187,9 @@ export function SettingsView({
         : {
             ok: res.ok,
             message: res.ok
-              ? 'Restored built-in default TMDB API key. Live catalog is active.'
+              ? hasEnvTmdbApiKey()
+                ? 'Active via VITE_TMDB_API_KEY. Live catalog is synced.'
+                : 'Restored built-in default TMDB API key. Live catalog is active.'
               : res.message,
           }
     );
@@ -243,6 +281,42 @@ export function SettingsView({
     setOmdbTesting(false);
   };
 
+  const handleSaveAndTestPixabay = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleaned = pixabayKeyDraft.trim();
+    onUpdatePreferences({ ...preferences, pixabayApiKey: cleaned });
+    const keyToVerify = getEffectivePixabayApiKey(cleaned);
+    if (!keyToVerify) {
+      setPixabayTestResult({
+        ok: true,
+        message: 'Cleared custom Pixabay API key.',
+      });
+      return;
+    }
+    setPixabayTesting(true);
+    const res = await verifyPixabayApiKey(keyToVerify);
+    setPixabayTestResult(res);
+    setPixabayTesting(false);
+  };
+
+  const handleSaveAndTestFreesound = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleaned = freesoundKeyDraft.trim();
+    onUpdatePreferences({ ...preferences, freesoundApiKey: cleaned });
+    const keyToVerify = getEffectiveFreesoundApiKey(cleaned);
+    if (!keyToVerify) {
+      setFreesoundTestResult({
+        ok: true,
+        message: 'Cleared custom Freesound API token.',
+      });
+      return;
+    }
+    setFreesoundTesting(true);
+    const res = await verifyFreesoundApiKey(keyToVerify);
+    setFreesoundTestResult(res);
+    setFreesoundTesting(false);
+  };
+
   return (
     <div className="mx-auto max-w-4xl space-y-8 px-4 pb-12 pt-30 sm:px-6 md:pt-24 lg:px-8">
       <div className="space-y-1">
@@ -327,7 +401,9 @@ export function SettingsView({
             Active catalog source:{' '}
             <span className="font-medium text-zinc-200">
               {tmdbStatus === 'live'
-                ? `TMDB Live (${liveCount} safe titles loaded)`
+                ? hasEnvTmdbApiKey() && preferences.tmdbApiKey === getEffectiveTmdbApiKey()
+                  ? `Active via VITE_TMDB_API_KEY (${liveCount} safe titles loaded)`
+                  : `TMDB Live (${liveCount} safe titles loaded)`
                 : tmdbStatus === 'loading'
                   ? 'Syncing TMDB catalog...'
                   : 'Built-in Curated SJ Movie Box Catalog'}
@@ -681,6 +757,168 @@ export function SettingsView({
             }`}
           >
             {omdbTestResult.message}
+          </p>
+        ) : null}
+      </section>
+
+      {/* Pixabay API Key Configuration (Free HD Video Clips & Wallpapers) */}
+      <section className="space-y-4 rounded-2xl border border-white/10 bg-[#121216] p-5 sm:p-6">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="space-y-1">
+            <h2 className="font-display flex items-center gap-2 text-lg font-semibold text-white">
+              <ImageIcon className="h-5 w-5 text-emerald-400" aria-hidden="true" />
+              Pixabay API (HD Video Clips &amp; Wallpapers)
+            </h2>
+            <p className="max-w-xl text-sm text-zinc-400">
+              Unlocks royalty-free HD stock video clips and downloadable 4K widescreen wallpapers inside SJ Movie Box. Reads <code className="font-mono text-zinc-200">VITE_PIXABAY_API_KEY</code> automatically if configured.
+            </p>
+          </div>
+          <a
+            href="https://pixabay.com/api/docs/"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="inline-flex min-h-[38px] shrink-0 items-center gap-1.5 rounded-lg border border-white/15 bg-zinc-900 px-3 text-xs font-medium text-zinc-200 transition-colors hover:bg-zinc-800"
+          >
+            <span>Get Pixabay Key</span>
+            <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+          </a>
+        </div>
+
+        <form onSubmit={(e) => void handleSaveAndTestPixabay(e)} className="space-y-3">
+          <label htmlFor="pixabay-key" className="block text-xs font-medium text-zinc-300">
+            Pixabay API Key (Optional)
+          </label>
+          <div className="flex flex-col gap-2.5 sm:flex-row">
+            <input
+              id="pixabay-key"
+              type="password"
+              autoComplete="off"
+              value={pixabayKeyDraft}
+              onChange={(e) => setPixabayKeyDraft(e.target.value)}
+              placeholder={
+                envHasPixabayKey
+                  ? 'Loaded from VITE_PIXABAY_API_KEY'
+                  : 'Paste free Pixabay API key...'
+              }
+              className="min-h-[44px] flex-1 rounded-lg border border-white/10 bg-zinc-950 px-3.5 font-mono text-sm text-white placeholder-zinc-500 focus:border-emerald-400 focus:outline-none"
+            />
+            <button
+              type="submit"
+              disabled={pixabayTesting}
+              className="inline-flex min-h-[44px] shrink-0 cursor-pointer items-center justify-center gap-2 rounded-lg bg-[#e50914] px-5 text-sm font-semibold text-white transition-colors hover:bg-[#c80711] disabled:opacity-60"
+            >
+              {pixabayTesting ? (
+                <RefreshCw className="h-4 w-4 animate-spin" aria-hidden="true" />
+              ) : null}
+              <span>{pixabayTesting ? 'Checking...' : 'Save & Verify'}</span>
+            </button>
+          </div>
+        </form>
+
+        <p className="border-t border-white/5 pt-3 text-xs text-zinc-400">
+          Status:{' '}
+          <span className="font-medium text-zinc-200">
+            {effectivePixabayKey
+              ? envHasPixabayKey && !preferences.pixabayApiKey
+                ? 'Active via VITE_PIXABAY_API_KEY'
+                : 'Active via custom Pixabay API key'
+              : 'Not configured (optional)'}
+          </span>
+          {effectivePixabayKey ? (
+            <span className="ml-2 font-mono text-[11px] text-zinc-500">
+              ({maskApiKey(effectivePixabayKey)})
+            </span>
+          ) : null}
+        </p>
+
+        {pixabayTestResult ? (
+          <p
+            className={`text-xs ${
+              pixabayTestResult.ok ? 'text-emerald-400' : 'text-amber-300'
+            }`}
+          >
+            {pixabayTestResult.message}
+          </p>
+        ) : null}
+      </section>
+
+      {/* Freesound API Token Configuration (Sound Effects & Audio Clips) */}
+      <section className="space-y-4 rounded-2xl border border-white/10 bg-[#121216] p-5 sm:p-6">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="space-y-1">
+            <h2 className="font-display flex items-center gap-2 text-lg font-semibold text-white">
+              <Volume2 className="h-5 w-5 text-rose-400" aria-hidden="true" />
+              Freesound API (Sound Effects &amp; Audio Clips)
+            </h2>
+            <p className="max-w-xl text-sm text-zinc-400">
+              Unlocks searchable sound effects and ambient audio clip previews. Reads <code className="font-mono text-zinc-200">VITE_FREESOUND_API_KEY</code> automatically if configured.
+            </p>
+          </div>
+          <a
+            href="https://freesound.org/apiv2/apply/"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="inline-flex min-h-[38px] shrink-0 items-center gap-1.5 rounded-lg border border-white/15 bg-zinc-900 px-3 text-xs font-medium text-zinc-200 transition-colors hover:bg-zinc-800"
+          >
+            <span>Get Freesound Token</span>
+            <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+          </a>
+        </div>
+
+        <form onSubmit={(e) => void handleSaveAndTestFreesound(e)} className="space-y-3">
+          <label htmlFor="freesound-key" className="block text-xs font-medium text-zinc-300">
+            Freesound API Token (Optional)
+          </label>
+          <div className="flex flex-col gap-2.5 sm:flex-row">
+            <input
+              id="freesound-key"
+              type="password"
+              autoComplete="off"
+              value={freesoundKeyDraft}
+              onChange={(e) => setFreesoundKeyDraft(e.target.value)}
+              placeholder={
+                envHasFreesoundKey
+                  ? 'Loaded from VITE_FREESOUND_API_KEY'
+                  : 'Paste free Freesound API token...'
+              }
+              className="min-h-[44px] flex-1 rounded-lg border border-white/10 bg-zinc-950 px-3.5 font-mono text-sm text-white placeholder-zinc-500 focus:border-rose-400 focus:outline-none"
+            />
+            <button
+              type="submit"
+              disabled={freesoundTesting}
+              className="inline-flex min-h-[44px] shrink-0 cursor-pointer items-center justify-center gap-2 rounded-lg bg-[#e50914] px-5 text-sm font-semibold text-white transition-colors hover:bg-[#c80711] disabled:opacity-60"
+            >
+              {freesoundTesting ? (
+                <RefreshCw className="h-4 w-4 animate-spin" aria-hidden="true" />
+              ) : null}
+              <span>{freesoundTesting ? 'Checking...' : 'Save & Verify'}</span>
+            </button>
+          </div>
+        </form>
+
+        <p className="border-t border-white/5 pt-3 text-xs text-zinc-400">
+          Status:{' '}
+          <span className="font-medium text-zinc-200">
+            {effectiveFreesoundKey
+              ? envHasFreesoundKey && !preferences.freesoundApiKey
+                ? 'Active via VITE_FREESOUND_API_KEY'
+                : 'Active via custom Freesound token'
+              : 'Not configured (optional)'}
+          </span>
+          {effectiveFreesoundKey ? (
+            <span className="ml-2 font-mono text-[11px] text-zinc-500">
+              ({maskApiKey(effectiveFreesoundKey)})
+            </span>
+          ) : null}
+        </p>
+
+        {freesoundTestResult ? (
+          <p
+            className={`text-xs ${
+              freesoundTestResult.ok ? 'text-emerald-400' : 'text-amber-300'
+            }`}
+          >
+            {freesoundTestResult.message}
           </p>
         ) : null}
       </section>

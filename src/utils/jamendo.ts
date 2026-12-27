@@ -29,9 +29,10 @@ export const JAMENDO_PRESETS: {
 
 export function getEffectiveJamendoClientId(customId?: string): string {
   const fromPrefs = customId?.trim();
-  if (fromPrefs) return fromPrefs;
   const fromEnv = (import.meta.env.VITE_JAMENDO_CLIENT_ID as string | undefined)?.trim();
-  return fromEnv || DEFAULT_JAMENDO_CLIENT_ID;
+  if (fromPrefs && fromPrefs !== DEFAULT_JAMENDO_CLIENT_ID) return fromPrefs;
+  if (fromEnv) return fromEnv;
+  return fromPrefs || DEFAULT_JAMENDO_CLIENT_ID;
 }
 
 export function hasEnvJamendoClientId(): boolean {

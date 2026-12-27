@@ -10,14 +10,24 @@ import {
   Play,
   Search,
   ShieldCheck,
+  Star,
+  Tv,
   X,
 } from 'lucide-react';
 import { CATEGORY_LABELS, CURATED_MUSIC } from '../constants';
-import type { AppTab, ArchiveItem, AuthUser, MediaItem, MusicTrack } from '../types';
+import type {
+  AppTab,
+  ArchiveItem,
+  AuthUser,
+  MediaItem,
+  MusicTrack,
+  TvmazeShow,
+} from '../types';
 import { CURATED_ARCHIVE_ITEMS, resolveArchiveMp4Url } from '../utils/archive';
 import { searchOmdbFallback } from '../utils/omdb';
 import { sanitizeSearchQuery } from '../utils/safeFilter';
 import { searchTmdbSafe } from '../utils/tmdb';
+import { searchTvmazeShows } from '../utils/tvmaze';
 import { isMusicSearchQuery } from '../utils/youtubeApi';
 import { PosterArtwork } from './PosterArtwork';
 import { PWAInstallButton } from './PWAInstallButton';
@@ -59,6 +69,7 @@ interface HeaderProps {
   onPlayArchive: (item: ArchiveItem, mp4Url: string) => void;
   onPlayYouTubeSearch: (query: string) => void;
   onPlayDailymotionSearch?: (query: string) => void;
+  onSelectTvmazeShow?: (show: TvmazeShow) => void;
   onOpenProfile: () => void;
   onSecretOwnerTrigger: () => void;
   onLogout: () => void;
@@ -87,6 +98,7 @@ export function Header({
   onPlayArchive,
   onPlayYouTubeSearch,
   onPlayDailymotionSearch,
+  onSelectTvmazeShow,
   onOpenProfile,
   onSecretOwnerTrigger,
   onLogout,
@@ -94,6 +106,7 @@ export function Header({
   const [query, setQuery] = useState('');
   const [isOpen, setIsOpen] = useState(false);
   const [tmdbHits, setTmdbHits] = useState<MediaItem[]>([]);
+  const [tvmazeHits, setTvmazeHits] = useState<TvmazeShow[]>([]);
   const [searching, setSearching] = useState(false);
   const [isListening, setIsListening] = useState(false);
   const [voiceNote, setVoiceNote] = useState<string | null>(null);
@@ -180,10 +193,11 @@ export function Header({
     return () => window.clearTimeout(t);
   }, [voiceNote]);
 
-  // Debounced live TMDB search (strict include_adult=false) with OMDb fallback if TMDB misses a title
+  // Debounced live TMDB + TVmaze search (strict include_adult=false) with OMDb fallback if TMDB misses a title
   useEffect(() => {
     if (!safetyCheck.safe || !safetyCheck.cleaned) {
       setTmdbHits([]);
+      setTvmazeHits([]);
       setSearching(false);
       return;
     }
@@ -194,25 +208,28 @@ export function Header({
       const tmdbPromise = tmdbApiKey.trim()
         ? searchTmdbSafe(tmdbApiKey, safetyCheck.cleaned, controller.signal).catch(() => [])
         : Promise.resolve<MediaItem[]>([]);
+      const tvmazePromise = searchTvmazeShows(safetyCheck.cleaned, controller.signal, 5)
+        .then((res) => res.shows)
+        .catch(() => [] as TvmazeShow[]);
 
-      void tmdbPromise
-        .then(async (res) => {
+      void Promise.all([
+        tmdbPromise.then(async (res) => {
+          if (res.length > 0) return res;
+          return searchOmdbFallback(safetyCheck.cleaned, omdbApiKey, controller.signal);
+        }),
+        tvmazePromise,
+      ])
+        .then(([mediaRes, mazeRes]) => {
           if (controller.signal.aborted) return;
-          if (res.length > 0) {
-            setTmdbHits(res);
-            return;
-          }
-          // Fallback to OMDb search when TMDB misses a title
-          const omdbRes = await searchOmdbFallback(
-            safetyCheck.cleaned,
-            omdbApiKey,
-            controller.signal
-          );
+          setTmdbHits(mediaRes);
+          setTvmazeHits(mazeRes);
+        })
+        .catch(() => {
           if (!controller.signal.aborted) {
-            setTmdbHits(omdbRes);
+            setTmdbHits([]);
+            setTvmazeHits([]);
           }
         })
-        .catch(() => setTmdbHits([]))
         .finally(() => {
           if (!controller.signal.aborted) setSearching(false);
         });
@@ -671,12 +688,86 @@ export function Header({
                 </div>
               ) : null}
 
+              {/* TV Shows & Dramas (TVmaze) */}
+              {tvmazeHits.length > 0 && onSelectTvmazeShow ? (
+                <div className="space-y-1.5 border-t border-white/5 pt-2.5">
+                  <div className="flex items-center justify-between px-1.5">
+                    <span className="flex items-center gap-1.5 text-[11px] font-semibold text-sky-400">
+                      <Tv className="h-3.5 w-3.5" aria-hidden="true" />
+                      TV Shows &amp; Dramas (TVmaze)
+                    </span>
+                    <span className="text-[11px] text-zinc-500">Episodes</span>
+                  </div>
+                  <div className="space-y-1">
+                    {tvmazeHits.map((show) => (
+                      <div
+                        key={`tvmaze-hit-${show.id}`}
+                        className="group flex items-center gap-3 rounded-xl p-1.5 transition-colors hover:bg-white/5"
+                      >
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setIsOpen(false);
+                            onSelectTvmazeShow(show);
+                          }}
+                          className="flex min-w-0 flex-1 cursor-pointer items-center gap-3 text-left"
+                        >
+                          <div className="h-12 w-9 shrink-0 overflow-hidden rounded-md bg-zinc-900">
+                            <PosterArtwork
+                              src={show.posterUrl}
+                              alt={show.name}
+                              title={show.name}
+                              tone="indigo"
+                            />
+                          </div>
+                          <div className="min-w-0 flex-1">
+                            <p className="truncate text-sm font-medium text-zinc-100 group-hover:text-white">
+                              {show.name}
+                            </p>
+                            <p className="flex items-center gap-1 truncate text-xs text-zinc-400 tabular-nums">
+                              {show.premiered ? <span>{show.premiered.slice(0, 4)}</span> : null}
+                              {show.rating !== null && show.rating !== undefined ? (
+                                <>
+                                  {show.premiered ? <span aria-hidden="true">·</span> : null}
+                                  <span className="inline-flex items-center gap-0.5 text-amber-300">
+                                    <Star className="h-2.5 w-2.5 fill-amber-300" aria-hidden="true" />
+                                    {show.rating.toFixed(1)}
+                                  </span>
+                                </>
+                              ) : null}
+                              {show.network || show.genres[0] ? (
+                                <>
+                                  <span aria-hidden="true">·</span>
+                                  <span className="truncate">{show.network || show.genres[0]}</span>
+                                </>
+                              ) : null}
+                            </p>
+                          </div>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setIsOpen(false);
+                            onPlayYouTubeSearch(`${show.name} trailer full episode`);
+                          }}
+                          aria-label={`Play ${show.name}`}
+                          className="flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-lg bg-[#e50914] text-white transition-colors hover:bg-[#c80711]"
+                        >
+                          <Play className="h-3.5 w-3.5 translate-x-0.5 fill-current" aria-hidden="true" />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              ) : null}
+
               {!searching &&
               mediaResults.length === 0 &&
+              tvmazeHits.length === 0 &&
               archiveResults.length === 0 &&
               musicResults.length === 0 ? (
                 <p className="px-2 pb-1 text-center text-xs text-zinc-400">
-                  No exact TMDB poster match — click above or press Enter to play full-length official uploads directly.
+                  No exact TMDB/TVmaze poster match — click above or press Enter to play full-length official uploads directly.
                 </p>
               ) : (
                 <button
@@ -694,10 +785,11 @@ export function Header({
 
               {searching &&
               mediaResults.length === 0 &&
+              tvmazeHits.length === 0 &&
               archiveResults.length === 0 &&
               musicResults.length === 0 ? (
                 <p className="py-4 text-center text-xs text-zinc-400">
-                  Searching TMDB, Archive MP4 &amp; Music safely (include_adult=false)...
+                  Searching TMDB, TVmaze, Archive MP4 &amp; Music safely...
                 </p>
               ) : null}
             </div>

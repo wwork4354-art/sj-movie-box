@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Award, Bookmark, Check, Download, Globe, Loader2, Play, Star, X } from 'lucide-react';
+import { Award, Bookmark, Check, Download, Globe, Loader2, Play, Sparkles, Star, X } from 'lucide-react';
 import { CATEGORY_LABELS, LANGUAGES_13 } from '../constants';
 import type { MediaItem } from '../types';
 import { fetchOmdbByTitle, type OmdbDetails } from '../utils/omdb';
@@ -16,7 +16,15 @@ interface MediaDetailModalProps {
   onToggleSave: (item: MediaItem) => void;
   onSaveOffline: (item: MediaItem) => void;
   onDirectDownload?: (item: MediaItem, overrideYoutubeId?: string) => Promise<void> | void;
+  onPlaySimilar?: (query: string) => void;
   onClose: () => void;
+}
+
+interface SmartGuideResult {
+  tagline: string;
+  whyWatch: string;
+  mood: string;
+  similarTitles: string[];
 }
 
 export function MediaDetailModal({
@@ -29,6 +37,7 @@ export function MediaDetailModal({
   onToggleSave,
   onSaveOffline,
   onDirectDownload,
+  onPlaySimilar,
   onClose,
 }: MediaDetailModalProps) {
   const [cast, setCast] = useState<string[]>(item.cast);
@@ -36,6 +45,9 @@ export function MediaDetailModal({
   const [loadingDetails, setLoadingDetails] = useState(false);
   const [downloading, setDownloading] = useState(false);
   const [omdb, setOmdb] = useState<OmdbDetails | null>(null);
+  const [smartGuide, setSmartGuide] = useState<SmartGuideResult | null>(null);
+  const [guideLoading, setGuideLoading] = useState(false);
+  const [guideError, setGuideError] = useState<string | null>(null);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -58,6 +70,8 @@ export function MediaDetailModal({
 
     const controller = new AbortController();
     setOmdb(null);
+    setSmartGuide(null);
+    setGuideError(null);
     void fetchOmdbByTitle(item.title, item.year, omdbApiKey, controller.signal).then((info) => {
       if (!controller.signal.aborted && info) {
         setOmdb(info);
@@ -65,6 +79,41 @@ export function MediaDetailModal({
     });
     return () => controller.abort();
   }, [item, tmdbApiKey, omdbApiKey]);
+
+  const handleFetchSmartGuide = async () => {
+    setGuideLoading(true);
+    setGuideError(null);
+    try {
+      const res = await fetch('/api/gemini/recommend', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          title: item.title,
+          year: omdb?.year || item.year,
+          genre: omdb?.genre || item.genre,
+          category: CATEGORY_LABELS[item.category],
+          overview: omdb?.plot || item.overview,
+        }),
+      });
+      const data = (await res.json()) as Partial<SmartGuideResult> & { error?: string };
+      if (!res.ok) {
+        setGuideError(data.error || 'Could not load smart picks right now.');
+        return;
+      }
+      if (data.tagline && data.whyWatch) {
+        setSmartGuide({
+          tagline: data.tagline,
+          whyWatch: data.whyWatch,
+          mood: data.mood || 'Featured Pick',
+          similarTitles: Array.isArray(data.similarTitles) ? data.similarTitles : [],
+        });
+      }
+    } catch {
+      setGuideError('Could not connect to the smart picks service right now.');
+    } finally {
+      setGuideLoading(false);
+    }
+  };
 
   return (
     <div
@@ -233,6 +282,67 @@ export function MediaDetailModal({
               ) : null}
             </div>
           ) : null}
+
+          <div className="space-y-3 rounded-xl border border-white/10 bg-zinc-950/70 p-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2 text-xs font-semibold text-zinc-200">
+                <Sparkles className="h-4 w-4 text-[#e50914]" aria-hidden="true" />
+                <span>Smart Guide &amp; Similar Picks</span>
+                {smartGuide?.mood ? (
+                  <span className="rounded bg-white/10 px-2 py-0.5 font-mono text-[10px] font-medium text-zinc-200">
+                    {smartGuide.mood}
+                  </span>
+                ) : null}
+              </div>
+              {!smartGuide ? (
+                <button
+                  type="button"
+                  disabled={guideLoading}
+                  onClick={() => void handleFetchSmartGuide()}
+                  className="inline-flex min-h-[34px] cursor-pointer items-center gap-1.5 rounded-lg border border-white/15 bg-zinc-900 px-3 text-xs font-medium text-zinc-100 transition-colors hover:bg-zinc-800 disabled:opacity-60"
+                >
+                  {guideLoading ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                  ) : (
+                    <Sparkles className="h-3.5 w-3.5 text-[#e50914]" aria-hidden="true" />
+                  )}
+                  <span>{guideLoading ? 'Loading...' : 'Get Similar Picks'}</span>
+                </button>
+              ) : null}
+            </div>
+
+            {guideError ? (
+              <p className="text-xs text-amber-300">{guideError}</p>
+            ) : null}
+
+            {smartGuide ? (
+              <div className="space-y-3">
+                <p className="text-sm font-semibold text-white">{smartGuide.tagline}</p>
+                <p className="text-xs leading-relaxed text-zinc-300">{smartGuide.whyWatch}</p>
+                {smartGuide.similarTitles.length > 0 ? (
+                  <div className="flex flex-wrap gap-2 pt-0.5">
+                    {smartGuide.similarTitles.map((sim) => (
+                      <button
+                        key={sim}
+                        type="button"
+                        onClick={() =>
+                          onPlaySimilar ? onPlaySimilar(sim) : onPlay(item, undefined, 'full')
+                        }
+                        className="inline-flex min-h-[32px] cursor-pointer items-center gap-1.5 rounded-lg border border-white/10 bg-zinc-900 px-2.5 text-xs font-medium text-zinc-200 transition-colors hover:border-[#e50914]/60 hover:text-white"
+                      >
+                        <Play className="h-3 w-3 text-[#e50914]" aria-hidden="true" />
+                        <span>{sim}</span>
+                      </button>
+                    ))}
+                  </div>
+                ) : null}
+              </div>
+            ) : !guideError && !guideLoading ? (
+              <p className="text-xs text-zinc-400">
+                Get a quick family-friendly overview, mood label, and 4 similar titles to watch next.
+              </p>
+            ) : null}
+          </div>
 
           <div className="grid gap-5 border-t border-white/10 pt-5 sm:grid-cols-2">
             <div>

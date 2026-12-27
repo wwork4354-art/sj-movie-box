@@ -1,10 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   CURATED_MUSIC,
-  DEFAULT_JAMENDO_CLIENT_ID,
-  DEFAULT_OMDB_API_KEY,
-  DEFAULT_TMDB_API_KEY,
-  DEFAULT_VIMEO_TOKEN,
   FALLBACK_CATALOG,
   FULL_DRAMAS_YOUTUBE,
   FULL_MOVIES_YOUTUBE,
@@ -15,24 +11,34 @@ import {
 import type {
   AppTab,
   ArchiveItem,
+  AudiusTrack,
   AuthUser,
   DailymotionVideo,
   MediaCategory,
   MediaItem,
   MusicTrack,
   PlayerSession,
+  PixabayVideo,
   QualityOption,
+  TvmazeShow,
   UserPreferences,
   VaultEntry,
   VimeoVideo,
+  WikimediaVideo,
   YouTubeLongVideo,
 } from './types';
 import { getActiveSession, logoutUser } from './utils/auth';
 import { getRegisteredUsers, isOwnerEmail, recordUserActivity } from './utils/ownerRegistry';
+import { getEffectiveFreesoundApiKey } from './utils/freesound';
 import { getEffectiveJamendoClientId } from './utils/jamendo';
 import { getEffectiveOmdbApiKey } from './utils/omdb';
+import { getEffectivePixabayApiKey } from './utils/pixabay';
 import { filterMediaItems } from './utils/safeFilter';
-import { fetchAutoUpdatingTmdbCatalog, fetchTmdbDetails } from './utils/tmdb';
+import {
+  fetchAutoUpdatingTmdbCatalog,
+  fetchTmdbDetails,
+  getEffectiveTmdbApiKey,
+} from './utils/tmdb';
 import { getEffectiveVimeoToken } from './utils/vimeo';
 import {
   findArchiveDirectMp4ForTitle,
@@ -40,6 +46,8 @@ import {
   triggerNativeBrowserDownload,
 } from './utils/directDownload';
 import { getEffectiveYoutubeApiKey, isMusicSearchQuery } from './utils/youtubeApi';
+import { AudiusMusicSection } from './components/AudiusMusicSection';
+import { AudiusPlayerBar } from './components/AudiusPlayerBar';
 import { AuthGate } from './components/AuthGate';
 import { BottomNav } from './components/BottomNav';
 import { DailymotionSection } from './components/DailymotionSection';
@@ -47,6 +55,7 @@ import { DownloadModal, type DownloadModalTarget } from './components/DownloadMo
 import { ExploreView } from './components/ExploreView';
 import { Footer } from './components/Footer';
 import { FreeArchiveSection } from './components/FreeArchiveSection';
+import { FreesoundSection } from './components/FreesoundSection';
 import {
   GLOBAL_CATEGORY_TABS,
   GlobalCategoryTabs,
@@ -56,16 +65,21 @@ import { GlobalCategoryFeed } from './components/GlobalCategoryFeed';
 import { Header } from './components/Header';
 import { HeroBanner } from './components/HeroBanner';
 import { JamendoMusicSection } from './components/JamendoMusicSection';
+import { LibriVoxSection } from './components/LibriVoxSection';
 import { MediaDetailModal } from './components/MediaDetailModal';
 import { MediaRow } from './components/MediaRow';
 import { MusicView } from './components/MusicView';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { OwnerAdminDashboardModal, OwnerPinModal } from './components/OwnerAdminModal';
+import { PixabaySection } from './components/PixabaySection';
 import { SettingsView } from './components/SettingsView';
+import { TVmazeSection } from './components/TVmazeSection';
+import { TVmazeShowModal } from './components/TVmazeShowModal';
 import { UserProfileModal } from './components/UserProfileModal';
 import { VaultView } from './components/VaultView';
 import { VideoPlayerModal } from './components/VideoPlayerModal';
 import { VimeoSection } from './components/VimeoSection';
+import { WikimediaSection } from './components/WikimediaSection';
 import { Play } from 'lucide-react';
 
 const STORAGE_KEYS = {
@@ -75,11 +89,13 @@ const STORAGE_KEYS = {
 };
 
 const DEFAULT_PREFS: UserPreferences = {
-  tmdbApiKey: DEFAULT_TMDB_API_KEY,
+  tmdbApiKey: getEffectiveTmdbApiKey(),
   youtubeApiKey: '',
-  vimeoToken: DEFAULT_VIMEO_TOKEN,
-  jamendoClientId: DEFAULT_JAMENDO_CLIENT_ID,
-  omdbApiKey: DEFAULT_OMDB_API_KEY,
+  vimeoToken: getEffectiveVimeoToken(),
+  jamendoClientId: getEffectiveJamendoClientId(),
+  omdbApiKey: getEffectiveOmdbApiKey(),
+  pixabayApiKey: '',
+  freesoundApiKey: '',
   sjDownloaderUrl: '',
   defaultQuality: '1080p Full HD',
   defaultLanguage: 'ur',
@@ -106,10 +122,10 @@ export default function App() {
     return {
       ...DEFAULT_PREFS,
       ...stored,
-      tmdbApiKey: stored.tmdbApiKey?.trim() || DEFAULT_TMDB_API_KEY,
-      vimeoToken: stored.vimeoToken?.trim() || DEFAULT_VIMEO_TOKEN,
-      jamendoClientId: stored.jamendoClientId?.trim() || DEFAULT_JAMENDO_CLIENT_ID,
-      omdbApiKey: stored.omdbApiKey?.trim() || DEFAULT_OMDB_API_KEY,
+      tmdbApiKey: getEffectiveTmdbApiKey(stored.tmdbApiKey),
+      vimeoToken: getEffectiveVimeoToken(stored.vimeoToken),
+      jamendoClientId: getEffectiveJamendoClientId(stored.jamendoClientId),
+      omdbApiKey: getEffectiveOmdbApiKey(stored.omdbApiKey),
       sjDownloaderUrl:
         stored.sjDownloaderUrl?.trim() &&
         !/^https?:\/\/(www\.)?workers\.dev\/?$/i.test(stored.sjDownloaderUrl.trim())
@@ -130,6 +146,7 @@ export default function App() {
     'fallback'
   );
   const [selectedMedia, setSelectedMedia] = useState<MediaItem | null>(null);
+  const [selectedTvmazeShow, setSelectedTvmazeShow] = useState<TvmazeShow | null>(null);
   const [playerSession, setPlayerSession] = useState<PlayerSession | null>(null);
   const [playerQuality, setPlayerQuality] = useState<QualityOption>(
     () => preferences.defaultQuality
@@ -142,7 +159,37 @@ export default function App() {
   const [ownerPinOpen, setOwnerPinOpen] = useState(false);
   const [ownerDashboardOpen, setOwnerDashboardOpen] = useState(false);
   const [downloadModalTarget, setDownloadModalTarget] = useState<DownloadModalTarget | null>(null);
+  const [audiusQueue, setAudiusQueue] = useState<AudiusTrack[]>([]);
+  const [activeAudiusTrack, setActiveAudiusTrack] = useState<AudiusTrack | null>(null);
+  const [audiusIsPlaying, setAudiusIsPlaying] = useState(false);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
+
+  const handlePlayAudiusTrack = useCallback((track: AudiusTrack, queue: AudiusTrack[]) => {
+    setAudiusQueue(queue.length > 0 ? queue : [track]);
+    setActiveAudiusTrack((prev) => {
+      if (prev?.id === track.id) {
+        setAudiusIsPlaying((p) => !p);
+        return prev;
+      }
+      setAudiusIsPlaying(true);
+      return track;
+    });
+  }, []);
+
+  const handleAudiusSkip = useCallback(
+    (direction: 'next' | 'prev') => {
+      if (!activeAudiusTrack || audiusQueue.length === 0) return;
+      const idx = audiusQueue.findIndex((t) => t.id === activeAudiusTrack.id);
+      if (idx === -1) return;
+      const nextIdx =
+        direction === 'next'
+          ? (idx + 1) % audiusQueue.length
+          : (idx - 1 + audiusQueue.length) % audiusQueue.length;
+      setActiveAudiusTrack(audiusQueue[nextIdx]);
+      setAudiusIsPlaying(true);
+    },
+    [activeAudiusTrack, audiusQueue]
+  );
 
   // Backfill an already-active pre-upgrade session into the local user registry once
   useEffect(() => {
@@ -531,6 +578,70 @@ export default function App() {
     });
   };
 
+  const openPixabayVideoPlayer = (video: PixabayVideo) => {
+    setPlayerQuality(preferences.defaultQuality);
+    setPlayerLanguage(preferences.defaultLanguage);
+    const title = video.tags.split(',')[0]?.trim() || 'Pixabay HD Clip';
+    const displayTitle = title.charAt(0).toUpperCase() + title.slice(1);
+    const mappedMedia: MediaItem = {
+      id: `pixabay-${video.id}`,
+      title: displayTitle,
+      category: 'movie',
+      year: new Date().getFullYear(),
+      rating: 8.5,
+      duration: video.durationLabel,
+      genre: `Pixabay ${video.qualityLabel} Clip`,
+      language: 'Ambient / Universal',
+      ageRating: 'U / Family',
+      overview: `Royalty-free HD clip (${video.tags}) shared by ${video.user} on Pixabay.`,
+      cast: [video.user],
+      posterUrl: video.thumbnailUrl || undefined,
+      backdropUrl: video.thumbnailUrl || undefined,
+      accentTone: 'emerald',
+      directVideoUrl: video.mp4Url,
+      source: 'curated',
+    };
+    setPlayerSession({
+      title: displayTitle,
+      subtitle: `${video.durationLabel} · ${video.qualityLabel} · ${video.user} · Pixabay`,
+      overview: mappedMedia.overview,
+      directVideoUrl: video.mp4Url,
+      initialMode: 'mp4',
+      mediaItem: mappedMedia,
+    });
+  };
+
+  const openWikimediaVideoPlayer = (video: WikimediaVideo) => {
+    setPlayerQuality(preferences.defaultQuality);
+    setPlayerLanguage(preferences.defaultLanguage);
+    const mappedMedia: MediaItem = {
+      id: `wiki-${video.pageId}`,
+      title: video.title,
+      category: 'movie',
+      year: new Date().getFullYear(),
+      rating: 8.4,
+      duration: video.durationLabel,
+      genre: 'Wikimedia Public Domain',
+      language: 'Universal',
+      ageRating: 'U / Family',
+      overview: video.description,
+      cast: ['Wikimedia Commons'],
+      posterUrl: video.thumbUrl || undefined,
+      backdropUrl: video.thumbUrl || undefined,
+      accentTone: 'teal',
+      directVideoUrl: video.videoUrl,
+      source: 'curated',
+    };
+    setPlayerSession({
+      title: video.title,
+      subtitle: `${video.durationLabel} · ${video.width}×${video.height} · Wikimedia Commons`,
+      overview: video.description,
+      directVideoUrl: video.videoUrl,
+      initialMode: 'mp4',
+      mediaItem: mappedMedia,
+    });
+  };
+
   const openVaultPlayer = (entry: VaultEntry) => {
     setPlayerQuality(normalizeQualityOption(entry.quality));
     setPlayerLanguage(preferences.defaultLanguage);
@@ -689,6 +800,7 @@ export default function App() {
         onPlayArchive={openArchivePlayer}
         onPlayYouTubeSearch={openYouTubeSearchPlayer}
         onPlayDailymotionSearch={openDailymotionSearchPlayer}
+        onSelectTvmazeShow={(show) => setSelectedTvmazeShow(show)}
         onOpenProfile={() => setProfileOpen(true)}
         onSecretOwnerTrigger={handleSecretOwnerTrigger}
         onLogout={handleLogout}
@@ -705,7 +817,111 @@ export default function App() {
               }}
             />
 
-            {globalCategory !== 'all' ? (
+            {globalCategory === 'archive_vault' ? (
+              <div className="mx-auto max-w-[1440px] py-8">
+                <FreeArchiveSection
+                  onPlayArchiveItem={openArchivePlayer}
+                  onNotify={showToast}
+                />
+              </div>
+            ) : globalCategory === 'audiobooks' ? (
+              <div className="mx-auto max-w-[1440px] py-8">
+                <LibriVoxSection
+                  onPlayAudioTrack={handlePlayAudiusTrack}
+                  onNotify={showToast}
+                />
+              </div>
+            ) : globalCategory === 'hd_clips' ? (
+              <div className="mx-auto max-w-[1440px] space-y-12 py-8">
+                <WikimediaSection
+                  onPlayVideo={openWikimediaVideoPlayer}
+                  onNotify={showToast}
+                />
+                <PixabaySection
+                  apiKey={getEffectivePixabayApiKey(preferences.pixabayApiKey)}
+                  onPlayVideo={openPixabayVideoPlayer}
+                  onOpenSettings={() => handleSelectTab('settings')}
+                  onNotify={showToast}
+                />
+              </div>
+            ) : globalCategory === 'sound_effects' ? (
+              <div className="mx-auto max-w-[1440px] py-8">
+                <FreesoundSection
+                  apiKey={getEffectiveFreesoundApiKey(preferences.freesoundApiKey)}
+                  activeTrackId={activeAudiusTrack?.id}
+                  isPlaying={audiusIsPlaying}
+                  onPlayAudioTrack={handlePlayAudiusTrack}
+                  onOpenSettings={() => handleSelectTab('settings')}
+                  onNotify={showToast}
+                />
+              </div>
+            ) : globalCategory === 'tv_shows' ? (
+              <div className="mx-auto max-w-[1440px] space-y-10 py-6">
+                <TVmazeSection
+                  onSelectShow={(show) => setSelectedTvmazeShow(show)}
+                  onPlayShowYouTube={(q) => openYouTubeSearchPlayer(q)}
+                  onNotify={showToast}
+                />
+                <GlobalCategoryFeed
+                  category={
+                    GLOBAL_CATEGORY_TABS.find((t) => t.id === 'tv_shows') ??
+                    GLOBAL_CATEGORY_TABS[1]
+                  }
+                  youtubeApiKey={getEffectiveYoutubeApiKey(preferences.youtubeApiKey)}
+                  onPlayYouTubeVideo={openCategoryYouTubePlayer}
+                  onPlayDailymotionVideo={openDailymotionPlayer}
+                  onOpenSearchPlayer={(q, isMusic) =>
+                    openYouTubeSearchPlayer(q, { isMusic })
+                  }
+                />
+              </div>
+            ) : globalCategory === 'music' ? (
+              <div className="mx-auto max-w-[1440px] space-y-10 py-6">
+                <AudiusMusicSection
+                  activeTrackId={activeAudiusTrack?.id}
+                  isPlaying={audiusIsPlaying}
+                  onPlayTrack={handlePlayAudiusTrack}
+                  onNotify={showToast}
+                />
+                <JamendoMusicSection
+                  clientId={getEffectiveJamendoClientId(preferences.jamendoClientId)}
+                  onNotify={showToast}
+                />
+                <GlobalCategoryFeed
+                  category={
+                    GLOBAL_CATEGORY_TABS.find((t) => t.id === 'music') ??
+                    GLOBAL_CATEGORY_TABS[1]
+                  }
+                  youtubeApiKey={getEffectiveYoutubeApiKey(preferences.youtubeApiKey)}
+                  onPlayYouTubeVideo={openCategoryYouTubePlayer}
+                  onPlayDailymotionVideo={openDailymotionPlayer}
+                  onOpenSearchPlayer={(q, isMusic) =>
+                    openYouTubeSearchPlayer(q, { isMusic })
+                  }
+                />
+              </div>
+            ) : globalCategory === 'movies' ? (
+              <div className="mx-auto max-w-[1440px] space-y-10 py-6">
+                <GlobalCategoryFeed
+                  category={
+                    GLOBAL_CATEGORY_TABS.find((t) => t.id === 'movies') ??
+                    GLOBAL_CATEGORY_TABS[1]
+                  }
+                  youtubeApiKey={getEffectiveYoutubeApiKey(preferences.youtubeApiKey)}
+                  onPlayYouTubeVideo={openCategoryYouTubePlayer}
+                  onPlayDailymotionVideo={openDailymotionPlayer}
+                  onOpenSearchPlayer={(q, isMusic) =>
+                    openYouTubeSearchPlayer(q, { isMusic })
+                  }
+                />
+                <VimeoSection
+                  vimeoToken={getEffectiveVimeoToken(preferences.vimeoToken)}
+                  onPlayVideo={openVimeoPlayer}
+                  onOpenSettings={() => handleSelectTab('settings')}
+                  onNotify={showToast}
+                />
+              </div>
+            ) : globalCategory !== 'all' ? (
               <GlobalCategoryFeed
                 category={
                   GLOBAL_CATEGORY_TABS.find((t) => t.id === globalCategory) ??
@@ -863,6 +1079,13 @@ export default function App() {
                 onSeeAll={() => handleSeeAllCategory('cartoon')}
               />
 
+              {/* Dedicated TV Shows & Dramas section via free TVmaze Public API (no key required) */}
+              <TVmazeSection
+                onSelectShow={(show) => setSelectedTvmazeShow(show)}
+                onPlayShowYouTube={(q) => openYouTubeSearchPlayer(q)}
+                onNotify={showToast}
+              />
+
               {/* Dedicated Dailymotion Full Dramas & Movies section (keyless public API, 20+ min) */}
               <DailymotionSection
                 onPlayVideo={openDailymotionPlayer}
@@ -879,6 +1102,45 @@ export default function App() {
               <VimeoSection
                 vimeoToken={getEffectiveVimeoToken(preferences.vimeoToken)}
                 onPlayVideo={openVimeoPlayer}
+                onOpenSettings={() => handleSelectTab('settings')}
+                onNotify={showToast}
+              />
+
+              {/* Dedicated Wikimedia Commons Public-Domain HD Videos & Historical Clips */}
+              <WikimediaSection
+                onPlayVideo={openWikimediaVideoPlayer}
+                onNotify={showToast}
+              />
+
+              {/* Optional Pixabay Free HD Video Clips & 4K Wallpapers section */}
+              <PixabaySection
+                apiKey={getEffectivePixabayApiKey(preferences.pixabayApiKey)}
+                onPlayVideo={openPixabayVideoPlayer}
+                onOpenSettings={() => handleSelectTab('settings')}
+                onNotify={showToast}
+              />
+
+              {/* Dedicated Free Audiobooks & Stories section via LibriVox (zero API key) */}
+              <LibriVoxSection
+                onPlayAudioTrack={handlePlayAudiusTrack}
+                onNotify={showToast}
+              />
+
+              {/* Dedicated Music & Audio Songs section via free Audius Public REST API (zero API key) */}
+              <AudiusMusicSection
+                activeTrackId={activeAudiusTrack?.id}
+                isPlaying={audiusIsPlaying}
+                onPlayTrack={handlePlayAudiusTrack}
+                onNotify={showToast}
+                compactHome
+              />
+
+              {/* Optional Freesound Sound Effects & Audio Clips section */}
+              <FreesoundSection
+                apiKey={getEffectiveFreesoundApiKey(preferences.freesoundApiKey)}
+                activeTrackId={activeAudiusTrack?.id}
+                isPlaying={audiusIsPlaying}
+                onPlayAudioTrack={handlePlayAudiusTrack}
                 onOpenSettings={() => handleSelectTab('settings')}
                 onNotify={showToast}
               />
@@ -948,6 +1210,7 @@ export default function App() {
             onSelect={setSelectedMedia}
             onPlay={(item) => openMediaPlayer(item)}
             onPlayYouTubeSearch={openYouTubeSearchPlayer}
+            onSelectTvmazeShow={(show) => setSelectedTvmazeShow(show)}
           />
         ) : null}
 
@@ -956,6 +1219,9 @@ export default function App() {
             jamendoClientId={getEffectiveJamendoClientId(preferences.jamendoClientId)}
             savedIds={savedIds}
             downloadedIds={downloadedIds}
+            activeAudiusTrackId={activeAudiusTrack?.id}
+            isAudiusPlaying={audiusIsPlaying}
+            onPlayAudiusTrack={handlePlayAudiusTrack}
             onPlayTrack={openTrackPlayer}
             onPlayYouTubeSearch={(q) => openYouTubeSearchPlayer(q, { isMusic: true })}
             onToggleSaveTrack={toggleSaveTrack}
@@ -1044,7 +1310,23 @@ export default function App() {
               youtubeId: overrideYoutubeId || item.youtubeId,
             });
           }}
+          onPlaySimilar={(q) => {
+            setSelectedMedia(null);
+            openYouTubeSearchPlayer(q);
+          }}
           onClose={() => setSelectedMedia(null)}
+        />
+      ) : null}
+
+      {/* TVmaze Show Details & Seasons/Episodes Modal */}
+      {selectedTvmazeShow ? (
+        <TVmazeShowModal
+          show={selectedTvmazeShow}
+          onPlayYouTubeSearch={(q) => {
+            setSelectedTvmazeShow(null);
+            openYouTubeSearchPlayer(q);
+          }}
+          onClose={() => setSelectedTvmazeShow(null)}
         />
       ) : null}
 
@@ -1116,6 +1398,22 @@ export default function App() {
         />
       ) : null}
 
+      {activeAudiusTrack ? (
+        <AudiusPlayerBar
+          track={activeAudiusTrack}
+          isPlaying={audiusIsPlaying}
+          canSkip={audiusQueue.length > 1}
+          onTogglePlay={() => setAudiusIsPlaying((p) => !p)}
+          onNext={() => handleAudiusSkip('next')}
+          onPrev={() => handleAudiusSkip('prev')}
+          onClose={() => {
+            setAudiusIsPlaying(false);
+            setActiveAudiusTrack(null);
+          }}
+          onNotify={showToast}
+        />
+      ) : null}
+
       <OfflineIndicator />
 
       {/* Quiet toast confirmation */}
@@ -1123,7 +1421,9 @@ export default function App() {
         <div
           role="status"
           aria-live="polite"
-          className="fixed bottom-20 left-1/2 z-50 -translate-x-1/2 rounded-lg border border-white/15 bg-zinc-900/95 px-4 py-2.5 text-xs font-medium text-white shadow-xl backdrop-blur-md md:bottom-6"
+          className={`fixed left-1/2 z-50 -translate-x-1/2 rounded-lg border border-white/15 bg-zinc-900/95 px-4 py-2.5 text-xs font-medium text-white shadow-xl backdrop-blur-md ${
+            activeAudiusTrack ? 'bottom-36 md:bottom-24' : 'bottom-20 md:bottom-6'
+          }`}
         >
           {toast}
         </div>

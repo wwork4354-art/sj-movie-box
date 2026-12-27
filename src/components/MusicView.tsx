@@ -11,12 +11,13 @@ import {
   X,
 } from 'lucide-react';
 import { CURATED_MUSIC, MUSIC_CATEGORIES, MUSIC_STAGE_IMG } from '../constants';
-import type { MusicCategory, MusicTrack } from '../types';
+import type { AudiusTrack, MusicCategory, MusicTrack } from '../types';
 import {
   findJamendoDirectMp3ForTitle,
   triggerNativeBrowserDownload,
 } from '../utils/directDownload';
 import { sanitizeSearchQuery } from '../utils/safeFilter';
+import { AudiusMusicSection } from './AudiusMusicSection';
 import type { DownloadModalTarget } from './DownloadModal';
 import { JamendoMusicSection } from './JamendoMusicSection';
 import { PosterArtwork } from './PosterArtwork';
@@ -25,6 +26,9 @@ interface MusicViewProps {
   jamendoClientId: string;
   savedIds: Set<string>;
   downloadedIds: Set<string>;
+  activeAudiusTrackId?: string;
+  isAudiusPlaying?: boolean;
+  onPlayAudiusTrack?: (track: AudiusTrack, queue: AudiusTrack[]) => void;
   onPlayTrack: (track: MusicTrack) => void;
   onPlayYouTubeSearch: (query: string) => void;
   onToggleSaveTrack: (track: MusicTrack) => void;
@@ -37,6 +41,9 @@ export function MusicView({
   jamendoClientId,
   savedIds,
   downloadedIds,
+  activeAudiusTrackId,
+  isAudiusPlaying = false,
+  onPlayAudiusTrack,
   onPlayTrack,
   onPlayYouTubeSearch,
   onToggleSaveTrack,
@@ -321,6 +328,17 @@ export function MusicView({
                 </a>
               </div>
             ) : null}
+          </div>
+        ) : null}
+
+        {onPlayAudiusTrack ? (
+          <div className="border-t border-white/10 pt-8">
+            <AudiusMusicSection
+              activeTrackId={activeAudiusTrackId}
+              isPlaying={isAudiusPlaying}
+              onPlayTrack={onPlayAudiusTrack}
+              onNotify={onNotify}
+            />
           </div>
         ) : null}
 

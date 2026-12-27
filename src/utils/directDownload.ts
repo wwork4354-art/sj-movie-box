@@ -15,7 +15,10 @@ export interface DirectDownloadMatch {
   artist?: string;
 }
 
-export function sanitizeDownloadFilename(title: string, ext: 'mp4' | 'mp3'): string {
+export function sanitizeDownloadFilename(
+  title: string,
+  ext: 'mp4' | 'mp3' | 'webm' | 'zip'
+): string {
   const cleaned = cleanRequestedTitle(title || 'sj_movie_box')
     .replace(/[^a-z0-9]+/gi, '_')
     .replace(/^_+|_+$/g, '')
