@@ -281,23 +281,23 @@ export function VideoPlayerModal({
   const stageFrameClass = (() => {
     switch (aspectMode) {
       case '21:9':
-        return 'relative flex aspect-[21/9] w-full max-h-full items-center justify-center overflow-hidden bg-black';
+        return 'relative z-10 mx-auto flex aspect-[21/9] w-full max-w-[1440px] min-h-[300px] md:min-h-[420px] items-center justify-center overflow-hidden bg-black';
       case '18:9':
-        return 'relative flex aspect-[2/1] w-full max-h-full max-w-full items-center justify-center overflow-hidden bg-black';
+        return 'relative z-10 mx-auto flex aspect-[2/1] w-full max-w-[1440px] min-h-[320px] md:min-h-[440px] items-center justify-center overflow-hidden bg-black';
       case '4:3':
-        return 'relative flex aspect-[4/3] h-full max-w-full max-h-full items-center justify-center overflow-hidden bg-black';
+        return 'relative z-10 mx-auto flex aspect-[4/3] w-full max-w-[960px] min-h-[360px] md:min-h-[480px] items-center justify-center overflow-hidden bg-black';
       case '3:2':
-        return 'relative flex aspect-[3/2] h-full max-w-full max-h-full items-center justify-center overflow-hidden bg-black';
+        return 'relative z-10 mx-auto flex aspect-[3/2] w-full max-w-[1080px] min-h-[360px] md:min-h-[480px] items-center justify-center overflow-hidden bg-black';
       case '1:1':
-        return 'relative flex aspect-square h-full max-w-full max-h-full items-center justify-center overflow-hidden bg-black';
+        return 'relative z-10 mx-auto flex aspect-square w-full max-w-[680px] min-h-[360px] md:min-h-[480px] items-center justify-center overflow-hidden bg-black';
       case '9:16':
-        return 'relative flex aspect-[9/16] h-full max-w-full max-h-full items-center justify-center overflow-hidden bg-black';
+        return 'relative z-10 mx-auto flex aspect-[9/16] w-full max-w-[420px] min-h-[420px] md:min-h-[540px] items-center justify-center overflow-hidden bg-black';
       case 'zoom':
       case 'fit':
       case 'stretch':
-        return 'relative flex h-full w-full items-center justify-center overflow-hidden bg-black';
+        return 'relative z-10 flex aspect-video w-full min-h-[360px] md:min-h-[480px] max-h-[82vh] items-center justify-center overflow-hidden bg-black';
       default:
-        return 'relative flex aspect-video w-full max-h-full max-w-full items-center justify-center overflow-hidden bg-black';
+        return 'relative z-10 mx-auto flex aspect-video w-full max-w-[1360px] min-h-[360px] md:min-h-[480px] max-h-[78vh] items-center justify-center overflow-hidden bg-black';
     }
   })();
 
@@ -1303,10 +1303,10 @@ export function VideoPlayerModal({
       role="dialog"
       aria-modal="true"
       aria-label={`Playing ${activeTitle}`}
-      className="fixed inset-0 z-50 flex flex-col bg-[#050507] text-white"
+      className="fixed inset-0 z-50 flex flex-col overflow-y-auto bg-[#050507] text-white"
     >
       {/* Top Player Control Bar */}
-      <div className="flex shrink-0 items-center justify-between gap-3 border-b border-white/10 bg-[#09090b]/95 px-3 py-2.5 backdrop-blur-md sm:px-5 sm:py-3">
+      <div className="sticky top-0 z-30 flex shrink-0 items-center justify-between gap-3 border-b border-white/10 bg-[#09090b]/95 px-3 py-2.5 backdrop-blur-md sm:px-5 sm:py-3">
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-2">
             <h2 className="font-display truncate text-sm font-semibold text-white sm:text-base">
@@ -1778,9 +1778,9 @@ export function VideoPlayerModal({
         </div>
       ) : null}
 
-      {/* Main Landscape Stage */}
-      <div className="relative flex min-h-0 flex-1 overflow-hidden">
-        <div className="relative flex flex-1 items-center justify-center bg-black">
+      {/* Main Landscape Stage (Guaranteed full 16:9 height, never squished by rows below) */}
+      <div className="relative z-10 flex w-full shrink-0 flex-col bg-black lg:flex-row">
+        <div className="relative z-10 flex min-h-[360px] w-full flex-1 flex-col items-center justify-center bg-black md:min-h-[480px]">
           {playMode === 'vimeo' && vimeoLoading ? (
             <div className="flex flex-col items-center gap-3 px-6 text-center">
               <Loader2 className="h-7 w-7 animate-spin text-[#e50914]" aria-hidden="true" />
@@ -2050,7 +2050,7 @@ export function VideoPlayerModal({
                   allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
                   referrerPolicy="strict-origin-when-cross-origin"
                   allowFullScreen
-                  className="block h-full w-full min-h-[200px] border-0 bg-black"
+                  className="block h-full w-full min-h-[360px] border-0 bg-black md:min-h-[480px]"
                 />
               </div>
             </div>
@@ -2079,9 +2079,9 @@ export function VideoPlayerModal({
             </div>
           )}
 
-          {/* Auto-fallback notice banner when switching seamlessly from YouTube */}
+          {/* Auto-fallback notice banner rendered below stage frame so it never covers video controls */}
           {ytFallbackNotice ? (
-            <div className="absolute left-3 right-28 top-3 z-10 flex flex-wrap items-center gap-2 rounded-lg border border-amber-400/35 bg-zinc-950/90 px-3 py-2 text-xs text-amber-100 shadow-lg backdrop-blur-md">
+            <div className="relative z-10 mx-auto flex w-full max-w-[1360px] flex-wrap items-center gap-2 border-t border-amber-400/25 bg-zinc-950/95 px-3 py-2 text-xs text-amber-100 sm:px-5">
               <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-amber-300" aria-hidden="true" />
               <span className="flex-1 leading-snug">{ytFallbackNotice}</span>
               {getValidOfficialTrailerId() && playMode !== 'trailer' ? (
@@ -2111,7 +2111,7 @@ export function VideoPlayerModal({
           ) : null}
 
           {/* Floating crisp quality badge on player stage */}
-          <div className="pointer-events-none absolute right-3 top-3 z-10 hidden sm:inline-flex">
+          <div className="pointer-events-none absolute right-3 top-3 z-20 hidden sm:inline-flex">
             <span
               className={`rounded border px-2 py-1 font-mono text-[10px] font-bold tracking-widest uppercase shadow-lg backdrop-blur-md ${qualityBadgeClass}`}
             >
@@ -2120,7 +2120,7 @@ export function VideoPlayerModal({
           </div>
 
           {streamError ? (
-            <div className="absolute inset-x-4 bottom-4 mx-auto max-w-lg rounded-lg border border-red-500/30 bg-zinc-950/95 px-4 py-3 text-xs text-red-200 backdrop-blur-md">
+            <div className="relative z-10 mx-4 my-2 max-w-lg rounded-lg border border-red-500/30 bg-zinc-950/95 px-4 py-3 text-xs text-red-200">
               {streamError}
             </div>
           ) : null}
@@ -2128,7 +2128,7 @@ export function VideoPlayerModal({
 
         {/* M3U Playlist Drawer */}
         {showPlaylist && playlist.length > 0 ? (
-          <aside className="flex w-72 shrink-0 flex-col border-l border-white/10 bg-[#0d0d11] sm:w-80">
+          <aside className="relative z-10 flex max-h-[360px] w-full shrink-0 flex-col border-t border-white/10 bg-[#0d0d11] lg:max-h-[78vh] lg:w-80 lg:border-l lg:border-t-0">
             <div className="flex items-center justify-between border-b border-white/10 px-4 py-3">
               <span className="text-sm font-semibold text-white">
                 Playlist Channels ({playlist.length})
@@ -2168,10 +2168,13 @@ export function VideoPlayerModal({
         ) : null}
       </div>
 
-      {/* Horizontal Matching Videos Thumbnail Row below the player (up to 20 uploads) */}
+      {/* Horizontal Matching Videos Thumbnail Row cleanly below the player in normal vertical flow */}
       {!session.isCustomStream && playMode === 'full' && ytLongMatches.length > 0 ? (
-        <div className="shrink-0 border-t border-white/10 bg-[#0d0d12] px-3 py-2 sm:px-5">
-          <div className="mb-1.5 flex items-center justify-between gap-2">
+        <section
+          aria-label="Matching videos"
+          className="relative z-0 w-full shrink-0 border-t border-white/10 bg-[#0d0d12] px-3 py-3 sm:px-5"
+        >
+          <div className="mb-2 flex items-center justify-between gap-2">
             <span className="text-[11px] font-semibold tracking-wide text-zinc-200 uppercase">
               Matching Videos ({ytLongMatches.length})
             </span>
@@ -2254,7 +2257,7 @@ export function VideoPlayerModal({
               );
             })}
           </div>
-        </div>
+        </section>
       ) : null}
 
       {/* Complete Video Quality, Audio Quality & Aspect Ratio Control Bar below the video */}

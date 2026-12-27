@@ -287,7 +287,7 @@ export function YouTubeEmbedStage({
           // ignore cross-origin postMessage restrictions
         }
       }}
-      className="block h-full w-full min-h-[200px] border-0 bg-black"
+      className="block h-full w-full min-h-[360px] border-0 bg-black md:min-h-[480px]"
     />
   );
 }
