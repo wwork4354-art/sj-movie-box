@@ -56,6 +56,10 @@ export function Footer({ onSelectTab, onOpenCustomStream }: FooterProps) {
             </button>
           </div>
         </div>
+
+        <div className="border-t border-white/5 pt-5 text-center text-xs text-zinc-500 sm:text-left">
+          © 2026 SJ Movie Box — Developed by Salman Jatt
+        </div>
       </div>
     </footer>
   );

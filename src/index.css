@@ -108,3 +108,21 @@ html.low-mem .blur-md {
   filter: none !important;
 }
 
+/* Permanently hide injected external hosting badges (e.g., Netlify bottom-right badge) */
+a[href*="netlify.com"],
+a[href*="netlify.app"],
+[class*="netlify"],
+[id*="netlify"],
+[data-netlify],
+iframe[src*="netlify"],
+body > a[href^="http"][style*="position: fixed"],
+body > a[href^="http"][style*="position:fixed"],
+body > div[style*="position: fixed"][style*="bottom"][style*="right"],
+body > div[style*="position:fixed"][style*="bottom"][style*="right"],
+body > iframe[style*="position: fixed"][style*="bottom"][style*="right"],
+body > iframe[style*="position:fixed"][style*="bottom"][style*="right"] {
+  display: none !important;
+  visibility: hidden !important;
+  opacity: 0 !important;
+  pointer-events: none !important;
+}
