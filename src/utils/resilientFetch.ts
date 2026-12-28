@@ -19,7 +19,12 @@ export type ResilientApiName =
   | 'tvmaze'
   | 'audius'
   | 'wikimedia'
-  | 'librivox';
+  | 'librivox'
+  | 'jikan'
+  | 'quran'
+  | 'radio'
+  | 'gutendex'
+  | 'nasa';
 
 const COOLDOWN_PREFIX = 'sj_api_cooldown_v1:';
 const DEFAULT_TIMEOUT_MS = 4000;

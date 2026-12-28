@@ -91,7 +91,8 @@ export function AudiusPlayerBar({
   };
 
   const handleError = () => {
-    if (!triedFallbackHost) {
+    const isAudiusTrack = !track.sourceLabel || track.sourceLabel === 'Audius';
+    if (isAudiusTrack && !triedFallbackHost) {
       setTriedFallbackHost(true);
       const fallbackUrl = buildAudiusStreamUrl(
         track.id,
@@ -103,7 +104,11 @@ export function AudiusPlayerBar({
       }
     }
     setBuffering(false);
-    onNotify(`Could not stream "${track.title}". Try downloading or picking another track.`);
+    onNotify(
+      track.isLive
+        ? `Stream "${track.title}" is currently offline. Please pick another station.`
+        : `Could not stream "${track.title}". Try downloading or picking another track.`
+    );
   };
 
   const handleDownload = async () => {
@@ -146,19 +151,23 @@ export function AudiusPlayerBar({
       {/* Slim interactive seek bar across top edge */}
       <div className="relative h-1 w-full bg-zinc-800">
         <div
-          className="h-full bg-[#e50914] transition-[width] duration-150"
-          style={{ width: `${progressPct}%` }}
+          className={`h-full bg-[#e50914] transition-[width] duration-150 ${
+            track.isLive ? 'w-full animate-pulse opacity-80' : ''
+          }`}
+          style={track.isLive ? undefined : { width: `${progressPct}%` }}
         />
-        <input
-          type="range"
-          min={0}
-          max={duration > 0 ? duration : 100}
-          step={0.5}
-          value={Math.min(currentTime, duration > 0 ? duration : 100)}
-          onChange={(e) => handleSeek(Number(e.target.value))}
-          aria-label="Seek track position"
-          className="absolute inset-x-0 -top-2 h-5 w-full cursor-pointer opacity-0"
-        />
+        {!track.isLive ? (
+          <input
+            type="range"
+            min={0}
+            max={duration > 0 ? duration : 100}
+            step={0.5}
+            value={Math.min(currentTime, duration > 0 ? duration : 100)}
+            onChange={(e) => handleSeek(Number(e.target.value))}
+            aria-label="Seek track position"
+            className="absolute inset-x-0 -top-2 h-5 w-full cursor-pointer opacity-0"
+          />
+        ) : null}
       </div>
 
       <div className="mx-auto flex max-w-[1440px] items-center justify-between gap-3 px-3 py-2.5 sm:px-6 lg:px-10">
@@ -183,8 +192,24 @@ export function AudiusPlayerBar({
             <p className="truncate text-xs font-semibold text-white sm:text-sm">
               {track.title}
             </p>
-            <p className="truncate text-[11px] text-zinc-400">
-              {track.artist} · <span className="text-purple-300">Audius</span>
+            <p className="flex items-center gap-1.5 truncate text-[11px] text-zinc-400">
+              <span className="truncate">{track.artist}</span>
+              <span aria-hidden="true">·</span>
+              {track.isLive ? (
+                <span className="inline-flex shrink-0 items-center gap-1 rounded bg-[#e50914]/90 px-1.5 py-0.5 text-[9px] font-bold tracking-wider text-white uppercase">
+                  Live
+                </span>
+              ) : (
+                <span
+                  className={
+                    track.sourceLabel === 'Quran Tilawat'
+                      ? 'shrink-0 text-emerald-300'
+                      : 'shrink-0 text-purple-300'
+                  }
+                >
+                  {track.sourceLabel || 'Audius'}
+                </span>
+              )}
             </p>
           </div>
         </div>
@@ -192,7 +217,7 @@ export function AudiusPlayerBar({
         {/* Transport Controls */}
         <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
           <span className="hidden font-mono text-[11px] tabular-nums text-zinc-400 lg:inline">
-            {formatTime(currentTime)}
+            {track.isLive ? 'LIVE' : formatTime(currentTime)}
           </span>
 
           <button
@@ -231,7 +256,7 @@ export function AudiusPlayerBar({
           </button>
 
           <span className="hidden font-mono text-[11px] tabular-nums text-zinc-400 lg:inline">
-            {formatTime(duration)}
+            {track.isLive ? 'FM' : formatTime(duration)}
           </span>
         </div>
 
@@ -266,21 +291,23 @@ export function AudiusPlayerBar({
             />
           </div>
 
-          <button
-            type="button"
-            disabled={downloading}
-            onClick={() => void handleDownload()}
-            title="Direct Audio Download (MP3)"
-            aria-label={`Download ${track.title}`}
-            className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-lg border border-emerald-500/35 bg-emerald-950/40 px-2.5 text-xs font-semibold text-emerald-200 transition-colors hover:bg-emerald-900/60 disabled:opacity-60 sm:px-3"
-          >
-            {downloading ? (
-              <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
-            ) : (
-              <Download className="h-3.5 w-3.5" aria-hidden="true" />
-            )}
-            <span className="hidden sm:inline">Download</span>
-          </button>
+          {!track.isLive ? (
+            <button
+              type="button"
+              disabled={downloading}
+              onClick={() => void handleDownload()}
+              title="Direct Audio Download (MP3)"
+              aria-label={`Download ${track.title}`}
+              className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-lg border border-emerald-500/35 bg-emerald-950/40 px-2.5 text-xs font-semibold text-emerald-200 transition-colors hover:bg-emerald-900/60 disabled:opacity-60 sm:px-3"
+            >
+              {downloading ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+              ) : (
+                <Download className="h-3.5 w-3.5" aria-hidden="true" />
+              )}
+              <span className="hidden sm:inline">Download</span>
+            </button>
+          ) : null}
 
           <button
             type="button"

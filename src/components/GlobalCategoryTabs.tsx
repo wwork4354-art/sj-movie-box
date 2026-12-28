@@ -2,16 +2,20 @@ import React from 'react';
 import {
   Archive,
   Baby,
+  BookMarked,
   BookOpen,
   Clapperboard,
   Film,
   LayoutGrid,
   Music,
   Music2,
+  Radio,
+  Rocket,
   Sparkles,
   Tv,
   Video,
   Volume2,
+  Wand2,
 } from 'lucide-react';
 
 export type GlobalCategoryId =
@@ -22,10 +26,15 @@ export type GlobalCategoryId =
   | 'archive_vault'
   | 'music'
   | 'audiobooks'
+  | 'free_books'
   | 'hd_clips'
+  | 'space_science'
   | 'sound_effects'
   | 'naat_qawwali'
+  | 'quran_tilawat'
+  | 'live_radio'
   | 'cartoons'
+  | 'anime'
   | 'rhymes';
 
 export interface GlobalCategoryDefinition {
@@ -96,12 +105,28 @@ export const GLOBAL_CATEGORY_TABS: GlobalCategoryDefinition[] = [
     Icon: BookOpen,
   },
   {
+    id: 'free_books',
+    label: 'Free Books & Stories',
+    shortLabel: 'Books',
+    query: '',
+    subtitle: 'Classic free ebooks & stories from Gutendex (Project Gutenberg) with online reader & EPUB download',
+    Icon: BookMarked,
+  },
+  {
     id: 'hd_clips',
     label: 'HD Clips',
     shortLabel: 'HD Clips',
     query: '',
     subtitle: 'Public-domain Wikimedia Commons videos & royalty-free Pixabay 4K clips/wallpapers',
     Icon: Video,
+  },
+  {
+    id: 'space_science',
+    label: 'Space & Science (NASA)',
+    shortLabel: 'NASA Space',
+    query: '',
+    subtitle: 'Public-domain HD/4K NASA launches, James Webb, Mars rovers & Earth videos with MP4 download',
+    Icon: Rocket,
   },
   {
     id: 'sound_effects',
@@ -120,12 +145,36 @@ export const GLOBAL_CATEGORY_TABS: GlobalCategoryDefinition[] = [
     Icon: Sparkles,
   },
   {
+    id: 'quran_tilawat',
+    label: 'Quran Tilawat',
+    shortLabel: 'Quran',
+    query: '',
+    subtitle: 'All 114 Surahs MP3 recitations, Qaris & Arabic/Urdu/English verses via Al-Quran Cloud',
+    Icon: BookOpen,
+  },
+  {
+    id: 'live_radio',
+    label: 'Live FM Radio',
+    shortLabel: 'FM Radio',
+    query: '',
+    subtitle: 'Live Pakistani FM & top global radio stations via Radio Browser API',
+    Icon: Radio,
+  },
+  {
     id: 'cartoons',
     label: 'Cartoons & Kids',
     shortLabel: 'Cartoons',
     query: 'kids cartoon full episodes animated movie family 4K HD',
-    subtitle: 'Family-safe cartoons, animated movies & kids series in 4K / Full HD',
+    subtitle: 'Family-safe cartoons, anime (Jikan SFW), animated movies & kids series in 4K / Full HD',
     Icon: Baby,
+  },
+  {
+    id: 'anime',
+    label: 'Anime',
+    shortLabel: 'Anime',
+    query: 'anime full episodes movie English Hindi dubbed HD 4K',
+    subtitle: 'Top & popular family-safe anime from Jikan (MyAnimeList) with instant in-app streaming',
+    Icon: Wand2,
   },
   {
     id: 'rhymes',

@@ -81,6 +81,13 @@ const SUB_CHIPS: Record<string, { label: string; query: string }[]> = {
     { label: 'Kids Learning', query: 'kids educational cartoon stories HD 4K' },
     { label: 'Urdu / Hindi Cartoons', query: 'Hindi Urdu cartoon full episode kids HD' },
   ],
+  anime: [
+    { label: 'All Anime', query: 'anime full episodes movie English Hindi dubbed HD 4K' },
+    { label: 'Anime Movies', query: 'family anime full movie English Hindi dubbed HD 4K' },
+    { label: 'Adventure & Action', query: 'adventure fantasy anime full episode HD' },
+    { label: 'Classic Anime', query: 'classic anime full episodes English dubbed' },
+    { label: 'Hindi / Urdu Dubbed', query: 'anime Hindi Urdu dubbed full episode HD' },
+  ],
   rhymes: [
     { label: 'All Rhymes', query: 'kids nursery rhymes baby songs ABC 123 animation 4K HD' },
     { label: 'English Nursery Rhymes', query: 'English nursery rhymes for kids 3D animation 4K HD' },
@@ -92,7 +99,9 @@ const SUB_CHIPS: Record<string, { label: string; query: string }[]> = {
 };
 
 function buildShortBackupQuery(categoryId: string, fullQuery: string): string {
-  if (categoryId === 'cartoons' || categoryId === 'rhymes') return 'cartoon';
+  if (categoryId === 'cartoons' || categoryId === 'rhymes' || categoryId === 'anime') {
+    return 'cartoon';
+  }
   if (categoryId === 'dramas' || categoryId === 'tv_shows') return 'drama';
   if (categoryId === 'movies') return 'classic';
   const words = fullQuery.split(/\s+/).filter((w) => w.length > 3);
@@ -140,7 +149,7 @@ export function GlobalCategoryFeed({
     };
 
     const archiveKind: 'all' | 'movie' | 'cartoon' =
-      category.id === 'cartoons' || category.id === 'rhymes'
+      category.id === 'cartoons' || category.id === 'rhymes' || category.id === 'anime'
         ? 'cartoon'
         : category.id === 'movies'
           ? 'movie'

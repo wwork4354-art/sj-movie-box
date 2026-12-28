@@ -83,6 +83,11 @@ export const TRUSTED_MEDIA_DOMAINS: readonly string[] = [
   'workers.dev',
   'ssyoutube.com',
   'omdbapi.com',
+  'islamic.network',
+  'alquran.cloud',
+  'gutenberg.org',
+  'gutendex.com',
+  'nasa.gov',
 ];
 
 const BUILTIN_SAFE_DEMO_URLS = new Set<string>([

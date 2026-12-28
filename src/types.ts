@@ -172,6 +172,8 @@ export interface AudiusTrack {
   artworkUrl: string;
   streamUrl: string;
   permalink: string;
+  sourceLabel?: string;
+  isLive?: boolean;
 }
 
 export interface TvmazeEpisode {
@@ -207,6 +209,92 @@ export interface TvmazeShow {
   officialSite?: string | null;
   url: string;
   episodes?: TvmazeEpisode[];
+}
+
+export interface JikanAnime {
+  malId: number;
+  title: string;
+  englishTitle?: string;
+  type: string;
+  episodes: number | null;
+  score: number | null;
+  year: number | null;
+  status: string;
+  duration?: string;
+  ratingLabel?: string;
+  synopsis: string;
+  posterUrl?: string;
+  largePosterUrl?: string;
+  genres: string[];
+  studios: string[];
+  trailerYoutubeId?: string;
+  url: string;
+}
+
+export interface QuranQari {
+  id: string;
+  name: string;
+  style: string;
+}
+
+export interface QuranSurah {
+  number: number;
+  name: string;
+  englishName: string;
+  englishNameTranslation: string;
+  numberOfAyahs: number;
+  revelationType: string;
+}
+
+export interface QuranAyah {
+  numberInSurah: number;
+  arabicText: string;
+  translationText: string;
+}
+
+export interface QuranSurahDetail {
+  surah: QuranSurah;
+  translationEdition: 'ur.jalandhry' | 'en.sahih';
+  ayahs: QuranAyah[];
+}
+
+export interface RadioStation {
+  stationuuid: string;
+  name: string;
+  urlResolved: string;
+  homepage?: string;
+  favicon?: string;
+  country: string;
+  countryCode?: string;
+  tags: string[];
+  codec?: string;
+  bitrate?: number;
+  votes?: number;
+}
+
+export interface GutendexBook {
+  id: number;
+  title: string;
+  authors: string[];
+  subjects: string[];
+  languages: string[];
+  downloadCount: number;
+  coverUrl?: string;
+  htmlUrl?: string;
+  epubUrl?: string;
+  textUrl?: string;
+  readUrl: string;
+}
+
+export interface NasaVideoItem {
+  nasaId: string;
+  title: string;
+  description: string;
+  dateCreated?: string;
+  center?: string;
+  thumbnailUrl?: string;
+  manifestUrl: string;
+  keywords: string[];
 }
 
 export interface PixabayVideo {

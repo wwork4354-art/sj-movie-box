@@ -14,9 +14,11 @@ import type {
   AudiusTrack,
   AuthUser,
   DailymotionVideo,
+  JikanAnime,
   MediaCategory,
   MediaItem,
   MusicTrack,
+  NasaVideoItem,
   PlayerSession,
   PixabayVideo,
   QualityOption,
@@ -45,6 +47,8 @@ import {
   sanitizeDownloadFilename,
   triggerNativeBrowserDownload,
 } from './utils/directDownload';
+import { resolveArchiveMp4Url, searchArchiveOrgSafe } from './utils/archive';
+import { isApiCoolingDown } from './utils/resilientFetch';
 import { getEffectiveYoutubeApiKey, isMusicSearchQuery } from './utils/youtubeApi';
 import { AudiusMusicSection } from './components/AudiusMusicSection';
 import { AudiusPlayerBar } from './components/AudiusPlayerBar';
@@ -62,16 +66,22 @@ import {
   type GlobalCategoryId,
 } from './components/GlobalCategoryTabs';
 import { GlobalCategoryFeed } from './components/GlobalCategoryFeed';
+import { GutendexBooksSection } from './components/GutendexBooksSection';
 import { Header } from './components/Header';
 import { HeroBanner } from './components/HeroBanner';
 import { JamendoMusicSection } from './components/JamendoMusicSection';
+import { JikanAnimeModal } from './components/JikanAnimeModal';
+import { JikanAnimeSection } from './components/JikanAnimeSection';
 import { LibriVoxSection } from './components/LibriVoxSection';
+import { LiveRadioSection } from './components/LiveRadioSection';
 import { MediaDetailModal } from './components/MediaDetailModal';
 import { MediaRow } from './components/MediaRow';
 import { MusicView } from './components/MusicView';
+import { NasaSpaceSection } from './components/NasaSpaceSection';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { OwnerAdminDashboardModal, OwnerPinModal } from './components/OwnerAdminModal';
 import { PixabaySection } from './components/PixabaySection';
+import { QuranTilawatSection } from './components/QuranTilawatSection';
 import { SettingsView } from './components/SettingsView';
 import { TVmazeSection } from './components/TVmazeSection';
 import { TVmazeShowModal } from './components/TVmazeShowModal';
@@ -147,6 +157,7 @@ export default function App() {
   );
   const [selectedMedia, setSelectedMedia] = useState<MediaItem | null>(null);
   const [selectedTvmazeShow, setSelectedTvmazeShow] = useState<TvmazeShow | null>(null);
+  const [selectedJikanAnime, setSelectedJikanAnime] = useState<JikanAnime | null>(null);
   const [playerSession, setPlayerSession] = useState<PlayerSession | null>(null);
   const [playerQuality, setPlayerQuality] = useState<QualityOption>(
     () => preferences.defaultQuality
@@ -642,6 +653,37 @@ export default function App() {
     });
   };
 
+  const openNasaVideoPlayer = (item: NasaVideoItem, mp4Url: string) => {
+    setPlayerQuality(preferences.defaultQuality);
+    setPlayerLanguage(preferences.defaultLanguage);
+    const mappedMedia: MediaItem = {
+      id: `nasa-${item.nasaId}`,
+      title: item.title,
+      category: 'movie',
+      year: Number(item.dateCreated?.slice(0, 4)) || new Date().getFullYear(),
+      rating: 9.0,
+      duration: 'NASA HD',
+      genre: 'Space & Science (NASA)',
+      language: 'English',
+      ageRating: 'U / Family',
+      overview: item.description,
+      cast: [item.center || 'NASA'],
+      posterUrl: item.thumbnailUrl,
+      backdropUrl: item.thumbnailUrl,
+      accentTone: 'indigo',
+      directVideoUrl: mp4Url,
+      source: 'curated',
+    };
+    setPlayerSession({
+      title: item.title,
+      subtitle: `${item.center || 'NASA'}${item.dateCreated ? ` · ${item.dateCreated}` : ''} · Public Domain MP4`,
+      overview: item.description,
+      directVideoUrl: mp4Url,
+      initialMode: 'mp4',
+      mediaItem: mappedMedia,
+    });
+  };
+
   const openVaultPlayer = (entry: VaultEntry) => {
     setPlayerQuality(normalizeQualityOption(entry.quality));
     setPlayerLanguage(preferences.defaultLanguage);
@@ -678,6 +720,97 @@ export default function App() {
       isMusicSearch: musicIntent,
       initialMode: 'full',
     });
+  };
+
+  const openJikanPlayer = (
+    anime: JikanAnime,
+    mode: 'episodes' | 'trailer' | 'archive' = 'episodes'
+  ) => {
+    setSelectedJikanAnime(null);
+    setSelectedMedia(null);
+    setPlayerQuality(preferences.defaultQuality);
+    setPlayerLanguage(preferences.defaultLanguage);
+
+    const effectiveYtKey = getEffectiveYoutubeApiKey(preferences.youtubeApiKey);
+    const searchQuery =
+      mode === 'trailer'
+        ? `${anime.title} official trailer anime`
+        : anime.type === 'Movie'
+          ? `${anime.title} full movie anime cartoon`
+          : `${anime.title} full episode anime cartoon`;
+
+    const epText =
+      anime.type === 'Movie'
+        ? 'Movie'
+        : anime.episodes
+          ? `${anime.episodes} Episodes`
+          : anime.type;
+
+    const mappedMedia: MediaItem = {
+      id: `jikan-${anime.malId}`,
+      title: anime.title,
+      category: 'cartoon',
+      year: anime.year || new Date().getFullYear(),
+      rating: anime.score ?? 8.0,
+      duration: epText,
+      genre: anime.genres.slice(0, 2).join(' · ') || 'Anime',
+      language: 'Multi Language',
+      ageRating: anime.ratingLabel || 'SFW / Family',
+      overview: anime.synopsis,
+      cast: anime.studios.length > 0 ? anime.studios : ['Jikan · SFW'],
+      posterUrl: anime.largePosterUrl || anime.posterUrl,
+      backdropUrl: anime.largePosterUrl || anime.posterUrl,
+      accentTone: 'rose',
+      youtubeId: mode === 'trailer' ? anime.trailerYoutubeId : undefined,
+      source: 'curated',
+    };
+
+    setPlayerSession({
+      title: anime.title,
+      subtitle: `${epText}${anime.score ? ` · ★ ${anime.score.toFixed(1)}` : ''} · Jikan SFW`,
+      overview: anime.synopsis,
+      youtubeId: mode === 'trailer' ? anime.trailerYoutubeId : undefined,
+      customSearchQuery: searchQuery,
+      initialMode: mode === 'trailer' ? 'trailer' : 'full',
+      mediaItem: mappedMedia,
+    });
+
+    const shouldTryArchive =
+      mode === 'archive' || !effectiveYtKey.trim() || isApiCoolingDown('youtube');
+
+    if (shouldTryArchive) {
+      if (mode === 'archive') {
+        showToast(`Searching Internet Archive for "${anime.title}"...`);
+      }
+      void (async () => {
+        const archiveHits = await searchArchiveOrgSafe(anime.title, 'cartoon');
+        const firstHit = archiveHits[0];
+        if (!firstHit) {
+          if (mode === 'archive') {
+            showToast('No direct Archive MP4 found — streaming via video player fallback.');
+          }
+          return;
+        }
+        const mp4Url = await resolveArchiveMp4Url(firstHit.identifier);
+        if (!mp4Url) return;
+        setPlayerSession((prev) => {
+          if (!prev || prev.mediaItem?.id !== mappedMedia.id) return prev;
+          return {
+            ...prev,
+            subtitle: `${epText} · Internet Archive MP4`,
+            directVideoUrl: mp4Url,
+            archiveIdentifier: firstHit.identifier,
+            initialMode: 'mp4',
+            mediaItem: {
+              ...mappedMedia,
+              directVideoUrl: mp4Url,
+              archiveIdentifier: firstHit.identifier,
+              source: 'archive',
+            },
+          };
+        });
+      })();
+    }
   };
 
   const openCategoryYouTubePlayer = (
@@ -835,6 +968,13 @@ export default function App() {
                   onNotify={showToast}
                 />
               </div>
+            ) : globalCategory === 'free_books' ? (
+              <GutendexBooksSection onNotify={showToast} />
+            ) : globalCategory === 'space_science' ? (
+              <NasaSpaceSection
+                onPlayVideo={openNasaVideoPlayer}
+                onNotify={showToast}
+              />
             ) : globalCategory === 'hd_clips' ? (
               <div className="mx-auto max-w-[1440px] space-y-12 py-8">
                 <WikimediaSection
@@ -931,6 +1071,70 @@ export default function App() {
                   onNotify={showToast}
                 />
               </div>
+            ) : globalCategory === 'cartoons' ? (
+              <div className="mx-auto max-w-[1440px] space-y-10 py-6">
+                <JikanAnimeSection
+                  defaultPreset="kids"
+                  sectionTitle="Cartoons, Kids & Family Anime (Jikan SFW)"
+                  sectionSubtitle="Keyless SFW cartoons, family animated movies & series with ratings, episode counts, and synopses. Click any card to stream inside SJ Movie Box via YouTube or Internet Archive."
+                  onPlayAnime={(anime, mode) => openJikanPlayer(anime, mode)}
+                  onSelectDetails={(anime) => setSelectedJikanAnime(anime)}
+                  onNotify={showToast}
+                />
+                <GlobalCategoryFeed
+                  category={
+                    GLOBAL_CATEGORY_TABS.find((t) => t.id === 'cartoons') ??
+                    GLOBAL_CATEGORY_TABS[1]
+                  }
+                  youtubeApiKey={getEffectiveYoutubeApiKey(preferences.youtubeApiKey)}
+                  onPlayYouTubeVideo={openCategoryYouTubePlayer}
+                  onPlayDailymotionVideo={openDailymotionPlayer}
+                  onOpenSearchPlayer={(q, isMusic) =>
+                    openYouTubeSearchPlayer(q, { isMusic })
+                  }
+                  onPlayArchiveItem={openArchivePlayer}
+                  onPlayAudiusTrack={handlePlayAudiusTrack}
+                />
+              </div>
+            ) : globalCategory === 'anime' ? (
+              <div className="mx-auto max-w-[1440px] space-y-10 py-6">
+                <JikanAnimeSection
+                  defaultPreset="top"
+                  sectionTitle="Top & Popular Anime (Jikan SFW)"
+                  sectionSubtitle="Explore top-rated, currently airing, and classic family-safe anime from Jikan (MyAnimeList). Click any card to play trailers or episodes directly inside SJ Movie Box."
+                  onPlayAnime={(anime, mode) => openJikanPlayer(anime, mode)}
+                  onSelectDetails={(anime) => setSelectedJikanAnime(anime)}
+                  onNotify={showToast}
+                />
+                <GlobalCategoryFeed
+                  category={
+                    GLOBAL_CATEGORY_TABS.find((t) => t.id === 'anime') ??
+                    GLOBAL_CATEGORY_TABS[1]
+                  }
+                  youtubeApiKey={getEffectiveYoutubeApiKey(preferences.youtubeApiKey)}
+                  onPlayYouTubeVideo={openCategoryYouTubePlayer}
+                  onPlayDailymotionVideo={openDailymotionPlayer}
+                  onOpenSearchPlayer={(q, isMusic) =>
+                    openYouTubeSearchPlayer(q, { isMusic })
+                  }
+                  onPlayArchiveItem={openArchivePlayer}
+                  onPlayAudiusTrack={handlePlayAudiusTrack}
+                />
+              </div>
+            ) : globalCategory === 'quran_tilawat' ? (
+              <QuranTilawatSection
+                activeTrackId={activeAudiusTrack?.id}
+                isPlaying={audiusIsPlaying}
+                onPlayAudioTrack={handlePlayAudiusTrack}
+                onNotify={showToast}
+              />
+            ) : globalCategory === 'live_radio' ? (
+              <LiveRadioSection
+                activeTrackId={activeAudiusTrack?.id}
+                isPlaying={audiusIsPlaying}
+                onPlayAudioTrack={handlePlayAudiusTrack}
+                onNotify={showToast}
+              />
             ) : globalCategory !== 'all' ? (
               <GlobalCategoryFeed
                 category={
@@ -1339,6 +1543,17 @@ export default function App() {
             openYouTubeSearchPlayer(q);
           }}
           onClose={() => setSelectedTvmazeShow(null)}
+        />
+      ) : null}
+
+      {/* Jikan Anime & Cartoon Synopsis Modal */}
+      {selectedJikanAnime ? (
+        <JikanAnimeModal
+          anime={selectedJikanAnime}
+          onPlayEpisodes={(anime) => openJikanPlayer(anime, 'episodes')}
+          onPlayTrailer={(anime) => openJikanPlayer(anime, 'trailer')}
+          onPlayArchive={(anime) => openJikanPlayer(anime, 'archive')}
+          onClose={() => setSelectedJikanAnime(null)}
         />
       ) : null}
 
