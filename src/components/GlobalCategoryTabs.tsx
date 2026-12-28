@@ -218,9 +218,9 @@ export function GlobalCategoryTabs({
   return (
     <nav
       aria-label="Global categories"
-      className="sticky top-[57px] z-30 border-b border-white/10 bg-[#09090b]/92 backdrop-blur-xl sm:top-[61px]"
+      className="sticky top-[107px] z-30 mt-[107px] flex w-full border-b border-white/10 bg-[#09090b]/95 backdrop-blur-xl md:top-[65px] md:mt-[65px]"
     >
-      <div className="cinema-scroll mx-auto flex max-w-[1440px] items-center gap-1 overflow-x-auto px-4 sm:px-6 lg:px-10">
+      <div className="cinema-scroll mx-auto flex w-full max-w-[1440px] touch-pan-x items-center gap-2 overflow-x-auto whitespace-nowrap px-3 py-2 sm:px-6 lg:px-10">
         {GLOBAL_CATEGORY_TABS.map((tab) => {
           const active = tab.id === activeCategory;
           const Icon = tab.Icon;
@@ -230,10 +230,10 @@ export function GlobalCategoryTabs({
               type="button"
               onClick={() => onSelectCategory(tab.id)}
               aria-pressed={active}
-              className={`relative inline-flex min-h-[44px] shrink-0 cursor-pointer items-center gap-2 whitespace-nowrap px-3.5 text-xs font-semibold transition-colors sm:px-4 sm:text-[13px] ${
+              className={`relative inline-flex min-h-[40px] shrink-0 cursor-pointer items-center gap-2 whitespace-nowrap rounded-lg px-3 text-xs font-semibold transition-colors sm:px-4 sm:text-[13px] ${
                 active
-                  ? 'text-white'
-                  : 'text-zinc-400 hover:text-zinc-100'
+                  ? 'bg-white/5 text-white'
+                  : 'text-zinc-400 hover:bg-white/5 hover:text-zinc-100'
               }`}
             >
               <Icon
@@ -246,7 +246,7 @@ export function GlobalCategoryTabs({
               {active ? (
                 <span
                   aria-hidden="true"
-                  className="absolute inset-x-2.5 bottom-0 h-[2px] rounded-full bg-[#e50914]"
+                  className="absolute inset-x-2 bottom-0 h-[2px] rounded-full bg-[#e50914]"
                 />
               ) : null}
             </button>
