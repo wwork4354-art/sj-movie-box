@@ -1,20 +1,41 @@
 import type { YouTubeLongVideo } from '../types';
-import { getCached, hashKeyPart, setCached } from './cache';
-import { resilientApiFetch } from './resilientFetch';
+import {
+  executeWithKeyRotation,
+  parseApiKeyPool,
+  reportStreamSource,
+} from './apiOrchestrator';
+import { getCached, setCached } from './cache';
+import { fetchWithTimeout } from './resilientFetch';
 import { isTextFamilySafe } from './safeFilter';
 
 const YT_API_BASE = 'https://www.googleapis.com/youtube/v3';
 const YT_CACHE_TTL = 30 * 60 * 1000;
 
+function getYoutubeEnvKeys(): Array<string | undefined> {
+  return [
+    import.meta.env.VITE_YOUTUBE_API_KEY as string | undefined,
+    import.meta.env.VITE_YOUTUBE_API_KEYS as string | undefined,
+    import.meta.env.VITE_YOUTUBE_API_KEY_1 as string | undefined,
+    import.meta.env.VITE_YOUTUBE_API_KEY_2 as string | undefined,
+    import.meta.env.VITE_YOUTUBE_API_KEY_3 as string | undefined,
+    import.meta.env.VITE_YOUTUBE_API_KEY_4 as string | undefined,
+    import.meta.env.VITE_YOUTUBE_API_KEY_5 as string | undefined,
+  ];
+}
+
+export function getYoutubeKeyPool(customKey?: string): string[] {
+  return parseApiKeyPool(customKey, getYoutubeEnvKeys());
+}
+
 export function getEffectiveYoutubeApiKey(customKey?: string): string {
   const fromPrefs = customKey?.trim();
   if (fromPrefs) return fromPrefs;
-  const fromEnv = (import.meta.env.VITE_YOUTUBE_API_KEY as string | undefined)?.trim();
-  return fromEnv || '';
+  const pool = getYoutubeKeyPool();
+  return pool[0] || '';
 }
 
 export function hasEnvYoutubeApiKey(): boolean {
-  return Boolean((import.meta.env.VITE_YOUTUBE_API_KEY as string | undefined)?.trim());
+  return getYoutubeKeyPool().length > 0;
 }
 
 interface YouTubeSearchItem {
@@ -196,8 +217,7 @@ async function fetchVideoDetailsBatch(
       id: uniqueIds.join(','),
       key: apiKey,
     });
-    const res = await resilientApiFetch(
-      'youtube',
+    const res = await fetchWithTimeout(
       `${YT_API_BASE}/videos?${params.toString()}`,
       {},
       4000,
@@ -219,8 +239,7 @@ async function fetchVideoDetailsBatch(
 /**
  * Direct YouTube Data API v3 search using true YouTube relevance ranking
  * (`order=relevance`, `type=video`, `videoEmbeddable=true`, `videoSyndicated=true`, `safeSearch=strict`).
- * Does NOT whitelist/blacklist regular uploaders so the highest-view, most relevant
- * full movies appear #1 just like on YouTube.
+ * Automatically rotates across all configured YouTube API keys on quota/rate limits.
  */
 export async function searchYouTubeLongVideos(
   query: string,
@@ -229,10 +248,10 @@ export async function searchYouTubeLongVideos(
   maxResults = 20,
   options?: YouTubeSearchOptions
 ): Promise<{ videos: YouTubeLongVideo[]; error?: string }> {
-  const cleanedKey = apiKey.trim();
+  const keyPool = getYoutubeKeyPool(apiKey);
   const baseQuery = query.trim();
 
-  if (!cleanedKey) {
+  if (keyPool.length === 0) {
     return { videos: [] };
   }
   if (!baseQuery || !isTextFamilySafe(baseQuery)) {
@@ -244,126 +263,144 @@ export async function searchYouTubeLongVideos(
 
   const count = Math.min(Math.max(1, maxResults), 25);
   const videoCategoryId = options?.videoCategoryId;
-  const cacheKey = `yt:v12:${hashKeyPart(cleanedKey)}:${count}:${videoCategoryId ?? 'all'}:${baseQuery.toLowerCase()}`;
+  const cacheKey = `yt:v13:${count}:${videoCategoryId ?? 'all'}:${baseQuery.toLowerCase()}`;
   const cached = getCached<YouTubeLongVideo[]>(cacheKey);
   if (cached && cached.length > 0) {
+    reportStreamSource('YouTube', 1, keyPool.length);
     return { videos: cached };
   }
 
-  try {
-    const params = new URLSearchParams({
-      part: 'snippet',
-      type: 'video',
-      order: 'relevance',
-      videoEmbeddable: 'true',
-      videoSyndicated: 'true',
-      safeSearch: 'strict',
-      maxResults: String(count),
-      q: baseQuery,
-      key: cleanedKey,
-    });
-    if (videoCategoryId) {
-      params.set('videoCategoryId', videoCategoryId);
-    }
-
-    const res = await resilientApiFetch(
-      'youtube',
-      `${YT_API_BASE}/search?${params.toString()}`,
-      {},
-      4000,
-      signal
-    );
-    const data = (await res.json()) as YouTubeSearchResponse;
-
-    if (!res.ok || data.error) {
-      return { videos: [] };
-    }
-
-    const items = Array.isArray(data.items) ? data.items : [];
-    const byId = new Map<string, YouTubeLongVideo>();
-
-    for (const item of items) {
-      const videoId = item.id?.videoId;
-      const title = decodeHtmlEntities(item.snippet?.title ?? '');
-      const desc = decodeHtmlEntities(item.snippet?.description ?? '');
-      const channel = decodeHtmlEntities(item.snippet?.channelTitle ?? '');
-      if (!videoId || !/^[a-zA-Z0-9_-]{11}$/.test(videoId)) continue;
-      if (!isTextFamilySafe(title) || !isTextFamilySafe(desc) || !isTextFamilySafe(channel)) {
-        continue;
+  const rotated = await executeWithKeyRotation<YouTubeLongVideo[]>(
+    'youtube',
+    keyPool,
+    signal,
+    async (activeKey) => {
+      const params = new URLSearchParams({
+        part: 'snippet',
+        type: 'video',
+        order: 'relevance',
+        videoEmbeddable: 'true',
+        videoSyndicated: 'true',
+        safeSearch: 'strict',
+        maxResults: String(count),
+        q: baseQuery,
+        key: activeKey,
+      });
+      if (videoCategoryId) {
+        params.set('videoCategoryId', videoCategoryId);
       }
 
-      const officialStudio = matchOfficialStudio(channel);
-      const thumbnailUrl =
-        item.snippet?.thumbnails?.high?.url ||
-        item.snippet?.thumbnails?.medium?.url ||
-        item.snippet?.thumbnails?.default?.url ||
-        `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`;
-
-      if (!byId.has(videoId)) {
-        byId.set(videoId, {
-          videoId,
-          title: title || baseQuery,
-          channelTitle: channel || 'YouTube',
-          thumbnailUrl,
-          publishedAt: item.snippet?.publishedAt ?? '',
-          definitionLabel: detectYouTubeDefinitionLabel(title),
-          isOfficialVerified: Boolean(officialStudio),
-          officialStudio: officialStudio ?? undefined,
-          embeddable: true,
-        });
-      }
-    }
-
-    const candidates = Array.from(byId.values());
-    if (candidates.length === 0) {
-      return { videos: [] };
-    }
-
-    // Fetch optional duration, viewCount, definition & embeddability metadata (never blocks valid uploads)
-    const detailsMap = await fetchVideoDetailsBatch(
-      candidates.map((v) => v.videoId),
-      cleanedKey,
-      signal
-    );
-
-    const enriched: YouTubeLongVideo[] = [];
-    for (const v of candidates) {
-      const detail = detailsMap?.get(v.videoId);
-      if (detail && detail.status?.privacyStatus && detail.status.privacyStatus !== 'public') {
-        continue;
-      }
-
-      const isEmbeddable = detail?.status?.embeddable !== false;
-      if (!isEmbeddable) {
-        continue;
-      }
-      const durationSeconds = parseIsoDurationSeconds(detail?.contentDetails?.duration);
-      const viewCount = Number(detail?.statistics?.viewCount ?? 0) || 0;
-      const definitionLabel = detectYouTubeDefinitionLabel(
-        v.title,
-        detail?.contentDetails?.definition
+      const res = await fetchWithTimeout(
+        `${YT_API_BASE}/search?${params.toString()}`,
+        {},
+        4000,
+        signal
       );
 
-      enriched.push({
-        ...v,
-        embeddable: isEmbeddable,
-        definitionLabel,
-        durationSeconds: durationSeconds > 0 ? durationSeconds : undefined,
-        durationLabel: durationSeconds > 0 ? formatYouTubeDuration(durationSeconds) : undefined,
-        viewCount: viewCount > 0 ? viewCount : undefined,
-        viewCountLabel: formatViewCount(viewCount),
-      });
-    }
+      if (res.status === 401 || res.status === 403 || res.status === 429) {
+        return { ok: false, quotaOrAuthError: true, status: res.status };
+      }
 
-    // Preserve true YouTube order=relevance ranking without blocking or demoting regular uploaders
-    const finalVideos = enriched.slice(0, count);
-    if (finalVideos.length > 0) {
-      setCached(cacheKey, finalVideos, YT_CACHE_TTL);
+      const data = (await res.json()) as YouTubeSearchResponse;
+      if (!res.ok || data.error) {
+        const msg = (data.error?.message || '').toLowerCase();
+        const isQuota =
+          res.status === 403 ||
+          res.status === 429 ||
+          msg.includes('quota') ||
+          msg.includes('limit') ||
+          msg.includes('key');
+        return { ok: false, quotaOrAuthError: isQuota, status: res.status };
+      }
+
+      const items = Array.isArray(data.items) ? data.items : [];
+      const byId = new Map<string, YouTubeLongVideo>();
+
+      for (const item of items) {
+        const videoId = item.id?.videoId;
+        const title = decodeHtmlEntities(item.snippet?.title ?? '');
+        const desc = decodeHtmlEntities(item.snippet?.description ?? '');
+        const channel = decodeHtmlEntities(item.snippet?.channelTitle ?? '');
+        if (!videoId || !/^[a-zA-Z0-9_-]{11}$/.test(videoId)) continue;
+        if (!isTextFamilySafe(title) || !isTextFamilySafe(desc) || !isTextFamilySafe(channel)) {
+          continue;
+        }
+
+        const officialStudio = matchOfficialStudio(channel);
+        const thumbnailUrl =
+          item.snippet?.thumbnails?.high?.url ||
+          item.snippet?.thumbnails?.medium?.url ||
+          item.snippet?.thumbnails?.default?.url ||
+          `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`;
+
+        if (!byId.has(videoId)) {
+          byId.set(videoId, {
+            videoId,
+            title: title || baseQuery,
+            channelTitle: channel || 'YouTube',
+            thumbnailUrl,
+            publishedAt: item.snippet?.publishedAt ?? '',
+            definitionLabel: detectYouTubeDefinitionLabel(title),
+            isOfficialVerified: Boolean(officialStudio),
+            officialStudio: officialStudio ?? undefined,
+            embeddable: true,
+          });
+        }
+      }
+
+      const candidates = Array.from(byId.values());
+      if (candidates.length === 0) {
+        return { ok: true, value: [] };
+      }
+
+      // Fetch optional duration, viewCount, definition & embeddability metadata
+      const detailsMap = await fetchVideoDetailsBatch(
+        candidates.map((v) => v.videoId),
+        activeKey,
+        signal
+      );
+
+      const enriched: YouTubeLongVideo[] = [];
+      for (const v of candidates) {
+        const detail = detailsMap?.get(v.videoId);
+        if (detail && detail.status?.privacyStatus && detail.status.privacyStatus !== 'public') {
+          continue;
+        }
+
+        const isEmbeddable = detail?.status?.embeddable !== false;
+        if (!isEmbeddable) {
+          continue;
+        }
+        const durationSeconds = parseIsoDurationSeconds(detail?.contentDetails?.duration);
+        const viewCount = Number(detail?.statistics?.viewCount ?? 0) || 0;
+        const definitionLabel = detectYouTubeDefinitionLabel(
+          v.title,
+          detail?.contentDetails?.definition
+        );
+
+        enriched.push({
+          ...v,
+          embeddable: isEmbeddable,
+          definitionLabel,
+          durationSeconds: durationSeconds > 0 ? durationSeconds : undefined,
+          durationLabel: durationSeconds > 0 ? formatYouTubeDuration(durationSeconds) : undefined,
+          viewCount: viewCount > 0 ? viewCount : undefined,
+          viewCountLabel: formatViewCount(viewCount),
+        });
+      }
+
+      return { ok: true, value: enriched.slice(0, count) };
     }
-    return { videos: finalVideos };
-  } catch {
-    return { videos: [] };
+  );
+
+  const finalVideos = rotated.value ?? [];
+  if (finalVideos.length > 0) {
+    setCached(cacheKey, finalVideos, YT_CACHE_TTL);
+    if (rotated.keyIndex) {
+      reportStreamSource('YouTube', rotated.keyIndex, rotated.keyCount);
+    }
   }
+  return { videos: finalVideos };
 }
 
 export async function verifyYouTubeApiKey(

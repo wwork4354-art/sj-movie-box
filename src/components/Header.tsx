@@ -45,18 +45,22 @@ import {
   searchArchiveOrgSafe,
 } from '../utils/archive';
 import { searchAudiusTracks } from '../utils/audius';
-import { searchFreesoundClips } from '../utils/freesound';
+import { getFreesoundKeyPool, searchFreesoundClips } from '../utils/freesound';
 import { fetchGutendexBooks } from '../utils/gutendex';
 import { searchJamendoTracks } from '../utils/jamendo';
 import { searchJikanAnime } from '../utils/jikan';
 import { resolveLibriVoxChapters, searchLibriVoxBooks } from '../utils/librivox';
 import { resolveNasaMp4Url, searchNasaVideos } from '../utils/nasa';
 import { searchOmdbFallback } from '../utils/omdb';
-import { searchPixabayVideos } from '../utils/pixabay';
+import { getPixabayKeyPool, searchPixabayVideos } from '../utils/pixabay';
 import { sanitizeSearchQuery } from '../utils/safeFilter';
-import { searchTmdbSafe } from '../utils/tmdb';
+import { getTmdbKeyPool, searchTmdbSafe } from '../utils/tmdb';
 import { searchTvmazeShows } from '../utils/tvmaze';
-import { isMusicSearchQuery, searchYouTubeLongVideos } from '../utils/youtubeApi';
+import {
+  getYoutubeKeyPool,
+  isMusicSearchQuery,
+  searchYouTubeLongVideos,
+} from '../utils/youtubeApi';
 import type { GlobalCategoryId } from './GlobalCategoryTabs';
 import { PosterArtwork } from './PosterArtwork';
 import { PWAInstallButton } from './PWAInstallButton';
@@ -354,7 +358,7 @@ export function Header({
       const ytQuery = buildSmartYouTubeQuery(cleanedQuery);
 
       const tmdbPromise = (
-        tmdbApiKey.trim()
+        getTmdbKeyPool(tmdbApiKey).length > 0
           ? withSearchTimeout(searchTmdbSafe(tmdbApiKey, cleanedQuery, controller.signal), [])
           : Promise.resolve<MediaItem[]>([])
       ).then((res) => {
@@ -369,7 +373,7 @@ export function Header({
       });
 
       const ytPromise = (
-        youtubeApiKey.trim()
+        getYoutubeKeyPool(youtubeApiKey).length > 0
           ? withSearchTimeout(
               searchYouTubeLongVideos(ytQuery, youtubeApiKey, controller.signal, 8).then(
                 (res) => res.videos
@@ -412,7 +416,7 @@ export function Header({
       });
 
       const pixabayPromise = (
-        pixabayApiKey.trim()
+        getPixabayKeyPool(pixabayApiKey).length > 0
           ? withSearchTimeout(
               searchPixabayVideos(cleanedQuery, pixabayApiKey, controller.signal, 6).then(
                 (r) => r.videos
@@ -425,7 +429,7 @@ export function Header({
       });
 
       const freesoundPromise = (
-        freesoundApiKey.trim()
+        getFreesoundKeyPool(freesoundApiKey).length > 0
           ? withSearchTimeout(
               searchFreesoundClips(cleanedQuery, freesoundApiKey, controller.signal, 6).then(
                 (r) => r.clips

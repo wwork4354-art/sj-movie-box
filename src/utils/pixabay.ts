@@ -1,6 +1,7 @@
 import type { PixabayImage, PixabayVideo } from '../types';
-import { getCached, hashKeyPart, setCached } from './cache';
-import { resilientApiFetch } from './resilientFetch';
+import { executeWithKeyRotation, parseApiKeyPool } from './apiOrchestrator';
+import { getCached, setCached } from './cache';
+import { fetchWithTimeout } from './resilientFetch';
 import { isTextFamilySafe, sanitizeSearchQuery } from './safeFilter';
 
 const PIXABAY_VIDEO_API = 'https://pixabay.com/api/videos/';
@@ -52,11 +53,17 @@ function formatDuration(seconds: number): string {
   return `${m}:${String(s).padStart(2, '0')}`;
 }
 
+export function getPixabayKeyPool(customKey?: string): string[] {
+  return parseApiKeyPool(customKey, [
+    import.meta.env.VITE_PIXABAY_API_KEY as string | undefined,
+    import.meta.env.VITE_PIXABAY_API_KEYS as string | undefined,
+  ]);
+}
+
 export function getEffectivePixabayApiKey(customKey?: string): string {
   const fromPrefs = customKey?.trim();
   if (fromPrefs) return fromPrefs;
-  const fromEnv = (import.meta.env.VITE_PIXABAY_API_KEY as string | undefined)?.trim();
-  return fromEnv || '';
+  return getPixabayKeyPool()[0] || '';
 }
 
 export function hasEnvPixabayApiKey(): boolean {
@@ -78,8 +85,8 @@ export async function searchPixabayVideos(
   signal?: AbortSignal,
   perPage = 12
 ): Promise<{ videos: PixabayVideo[]; error?: string; blockedReason?: string }> {
-  const key = apiKey.trim();
-  if (!key) return { videos: [] };
+  const pool = getPixabayKeyPool(apiKey);
+  if (pool.length === 0) return { videos: [] };
 
   const check = sanitizeSearchQuery(rawQuery);
   if (!check.safe) {
@@ -90,67 +97,73 @@ export async function searchPixabayVideos(
   }
   const q = check.cleaned || 'cinema nature';
 
-  const cacheKey = `pixabay:vid:v1:${hashKeyPart(key)}:${hashKeyPart(q.toLowerCase())}:${perPage}`;
+  const cacheKey = `pixabay:vid:v2:${q.toLowerCase()}:${perPage}`;
   const cached = getCached<PixabayVideo[]>(cacheKey);
   if (cached) return { videos: cached };
 
-  try {
-    const url = `${PIXABAY_VIDEO_API}?key=${encodeURIComponent(key)}&q=${encodeURIComponent(q)}&safesearch=true&per_page=${perPage}`;
-    const res = await resilientApiFetch('pixabay', url, {}, 4000, signal);
-    if (!res.ok) {
-      return { videos: [] };
+  const rotated = await executeWithKeyRotation<PixabayVideo[]>(
+    'pixabay',
+    pool,
+    signal,
+    async (activeKey) => {
+      const url = `${PIXABAY_VIDEO_API}?key=${encodeURIComponent(activeKey)}&q=${encodeURIComponent(q)}&safesearch=true&per_page=${perPage}`;
+      const res = await fetchWithTimeout(url, {}, 4000, signal);
+      if (res.status === 401 || res.status === 403 || res.status === 429) {
+        return { ok: false, quotaOrAuthError: true, status: res.status };
+      }
+      if (!res.ok) return { ok: false, status: res.status };
+      const data = (await res.json()) as { hits?: RawPixabayVideoHit[] };
+      const hits = Array.isArray(data.hits) ? data.hits : [];
+
+      const videos: PixabayVideo[] = [];
+      for (const hit of hits) {
+        const tags = hit.tags?.trim() || 'HD Clip';
+        if (!isTextFamilySafe(tags)) continue;
+
+        const best = hit.videos?.large?.url
+          ? { variant: hit.videos.large, label: '4K / Full HD' }
+          : hit.videos?.medium?.url
+            ? { variant: hit.videos.medium, label: 'HD' }
+            : hit.videos?.small?.url
+              ? { variant: hit.videos.small, label: 'SD' }
+              : null;
+        if (!best?.variant.url) continue;
+
+        const thumbnailUrl =
+          best.variant.thumbnail ||
+          hit.videos?.medium?.thumbnail ||
+          hit.videos?.small?.thumbnail ||
+          hit.videos?.tiny?.thumbnail ||
+          '';
+
+        videos.push({
+          id: hit.id,
+          tags,
+          durationSeconds: hit.duration ?? 0,
+          durationLabel: formatDuration(hit.duration ?? 0),
+          thumbnailUrl,
+          mp4Url: best.variant.url,
+          qualityLabel:
+            best.variant.width && best.variant.height
+              ? `${best.variant.height}p`
+              : best.label,
+          width: best.variant.width ?? 1920,
+          height: best.variant.height ?? 1080,
+          views: hit.views ?? 0,
+          likes: hit.likes ?? 0,
+          user: hit.user?.trim() || 'Pixabay Creator',
+          pageUrl: hit.pageURL || 'https://pixabay.com/videos/',
+        });
+      }
+      return { ok: true, value: videos };
     }
-    const data = (await res.json()) as { hits?: RawPixabayVideoHit[] };
-    const hits = Array.isArray(data.hits) ? data.hits : [];
+  );
 
-    const videos: PixabayVideo[] = [];
-    for (const hit of hits) {
-      const tags = hit.tags?.trim() || 'HD Clip';
-      if (!isTextFamilySafe(tags)) continue;
-
-      const best = hit.videos?.large?.url
-        ? { variant: hit.videos.large, label: '4K / Full HD' }
-        : hit.videos?.medium?.url
-          ? { variant: hit.videos.medium, label: 'HD' }
-          : hit.videos?.small?.url
-            ? { variant: hit.videos.small, label: 'SD' }
-            : null;
-      if (!best?.variant.url) continue;
-
-      const thumbnailUrl =
-        best.variant.thumbnail ||
-        hit.videos?.medium?.thumbnail ||
-        hit.videos?.small?.thumbnail ||
-        hit.videos?.tiny?.thumbnail ||
-        '';
-
-      videos.push({
-        id: hit.id,
-        tags,
-        durationSeconds: hit.duration ?? 0,
-        durationLabel: formatDuration(hit.duration ?? 0),
-        thumbnailUrl,
-        mp4Url: best.variant.url,
-        qualityLabel:
-          best.variant.width && best.variant.height
-            ? `${best.variant.height}p`
-            : best.label,
-        width: best.variant.width ?? 1920,
-        height: best.variant.height ?? 1080,
-        views: hit.views ?? 0,
-        likes: hit.likes ?? 0,
-        user: hit.user?.trim() || 'Pixabay Creator',
-        pageUrl: hit.pageURL || 'https://pixabay.com/videos/',
-      });
-    }
-
-    if (videos.length > 0) {
-      setCached(cacheKey, videos, PIXABAY_TTL);
-    }
-    return { videos };
-  } catch {
-    return { videos: [] };
+  const videos = rotated.value ?? [];
+  if (videos.length > 0) {
+    setCached(cacheKey, videos, PIXABAY_TTL);
   }
+  return { videos };
 }
 
 export async function searchPixabayImages(
@@ -159,8 +172,8 @@ export async function searchPixabayImages(
   signal?: AbortSignal,
   perPage = 12
 ): Promise<{ images: PixabayImage[]; error?: string; blockedReason?: string }> {
-  const key = apiKey.trim();
-  if (!key) return { images: [] };
+  const pool = getPixabayKeyPool(apiKey);
+  if (pool.length === 0) return { images: [] };
 
   const check = sanitizeSearchQuery(rawQuery);
   if (!check.safe) {
@@ -171,48 +184,54 @@ export async function searchPixabayImages(
   }
   const q = check.cleaned || 'cinema landscape';
 
-  const cacheKey = `pixabay:img:v1:${hashKeyPart(key)}:${hashKeyPart(q.toLowerCase())}:${perPage}`;
+  const cacheKey = `pixabay:img:v2:${q.toLowerCase()}:${perPage}`;
   const cached = getCached<PixabayImage[]>(cacheKey);
   if (cached) return { images: cached };
 
-  try {
-    const url = `${PIXABAY_IMAGE_API}?key=${encodeURIComponent(key)}&q=${encodeURIComponent(q)}&safesearch=true&image_type=photo&orientation=horizontal&min_width=1280&per_page=${perPage}`;
-    const res = await resilientApiFetch('pixabay', url, {}, 4000, signal);
-    if (!res.ok) {
-      return { images: [] };
-    }
-    const data = (await res.json()) as { hits?: RawPixabayImageHit[] };
-    const hits = Array.isArray(data.hits) ? data.hits : [];
+  const rotated = await executeWithKeyRotation<PixabayImage[]>(
+    'pixabay',
+    pool,
+    signal,
+    async (activeKey) => {
+      const url = `${PIXABAY_IMAGE_API}?key=${encodeURIComponent(activeKey)}&q=${encodeURIComponent(q)}&safesearch=true&image_type=photo&orientation=horizontal&min_width=1280&per_page=${perPage}`;
+      const res = await fetchWithTimeout(url, {}, 4000, signal);
+      if (res.status === 401 || res.status === 403 || res.status === 429) {
+        return { ok: false, quotaOrAuthError: true, status: res.status };
+      }
+      if (!res.ok) return { ok: false, status: res.status };
+      const data = (await res.json()) as { hits?: RawPixabayImageHit[] };
+      const hits = Array.isArray(data.hits) ? data.hits : [];
 
-    const images: PixabayImage[] = [];
-    for (const hit of hits) {
-      const tags = hit.tags?.trim() || 'HD Wallpaper';
-      if (!isTextFamilySafe(tags)) continue;
-      const largeUrl = hit.largeImageURL || hit.webformatURL || '';
-      const previewUrl = hit.webformatURL || hit.previewURL || largeUrl;
-      if (!largeUrl || !previewUrl) continue;
+      const images: PixabayImage[] = [];
+      for (const hit of hits) {
+        const tags = hit.tags?.trim() || 'HD Wallpaper';
+        if (!isTextFamilySafe(tags)) continue;
+        const largeUrl = hit.largeImageURL || hit.webformatURL || '';
+        const previewUrl = hit.webformatURL || hit.previewURL || largeUrl;
+        if (!largeUrl || !previewUrl) continue;
 
-      images.push({
-        id: hit.id,
-        tags,
-        previewUrl,
-        largeUrl,
-        width: hit.imageWidth ?? 1920,
-        height: hit.imageHeight ?? 1080,
-        views: hit.views ?? 0,
-        likes: hit.likes ?? 0,
-        user: hit.user?.trim() || 'Pixabay Creator',
-        pageUrl: hit.pageURL || 'https://pixabay.com/',
-      });
+        images.push({
+          id: hit.id,
+          tags,
+          previewUrl,
+          largeUrl,
+          width: hit.imageWidth ?? 1920,
+          height: hit.imageHeight ?? 1080,
+          views: hit.views ?? 0,
+          likes: hit.likes ?? 0,
+          user: hit.user?.trim() || 'Pixabay Creator',
+          pageUrl: hit.pageURL || 'https://pixabay.com/',
+        });
+      }
+      return { ok: true, value: images };
     }
+  );
 
-    if (images.length > 0) {
-      setCached(cacheKey, images, PIXABAY_TTL);
-    }
-    return { images };
-  } catch {
-    return { images: [] };
+  const images = rotated.value ?? [];
+  if (images.length > 0) {
+    setCached(cacheKey, images, PIXABAY_TTL);
   }
+  return { images };
 }
 
 export async function verifyPixabayApiKey(

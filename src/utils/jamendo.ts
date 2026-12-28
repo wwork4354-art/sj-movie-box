@@ -1,7 +1,8 @@
 import { DEFAULT_JAMENDO_CLIENT_ID } from '../constants';
 import type { JamendoTrack } from '../types';
-import { getCached, hashKeyPart, setCached } from './cache';
-import { resilientApiFetch } from './resilientFetch';
+import { executeWithKeyRotation, parseApiKeyPool } from './apiOrchestrator';
+import { getCached, setCached } from './cache';
+import { fetchWithTimeout } from './resilientFetch';
 import { isTextFamilySafe } from './safeFilter';
 
 const JAMENDO_API_BASE = 'https://api.jamendo.com/v3.0/tracks/';
@@ -27,6 +28,19 @@ export const JAMENDO_PRESETS: {
   { id: 'cinematic', label: 'Cinematic', query: 'cinematic' },
   { id: 'relaxing', label: 'Relaxing', query: 'relaxing' },
 ];
+
+export function getJamendoKeyPool(customId?: string): string[] {
+  const fromPrefs = customId?.trim();
+  const custom = fromPrefs && fromPrefs !== DEFAULT_JAMENDO_CLIENT_ID ? fromPrefs : undefined;
+  return parseApiKeyPool(
+    custom,
+    [
+      import.meta.env.VITE_JAMENDO_CLIENT_ID as string | undefined,
+      import.meta.env.VITE_JAMENDO_CLIENT_IDS as string | undefined,
+    ],
+    DEFAULT_JAMENDO_CLIENT_ID
+  );
+}
 
 export function getEffectiveJamendoClientId(customId?: string): string {
   const fromPrefs = customId?.trim();
@@ -71,8 +85,7 @@ interface JamendoApiResponse {
 }
 
 /**
- * Searches Jamendo Music API v3.0 for full streamable & downloadable MP3 tracks.
- * Always applies strict family-friendly keyword filtering on query, track, artist, and album.
+ * Searches Jamendo Music API v3.0 for full streamable & downloadable MP3 tracks with key rotation.
  */
 export async function searchJamendoTracks(
   query: string,
@@ -80,7 +93,7 @@ export async function searchJamendoTracks(
   signal?: AbortSignal,
   limit = 20
 ): Promise<{ tracks: JamendoTrack[]; error?: string }> {
-  const cleanedId = clientId.trim() || DEFAULT_JAMENDO_CLIENT_ID;
+  const pool = getJamendoKeyPool(clientId);
   const cleanedQuery = query.trim();
 
   if (cleanedQuery && !isTextFamilySafe(cleanedQuery)) {
@@ -91,84 +104,94 @@ export async function searchJamendoTracks(
   }
 
   const effectiveQuery = cleanedQuery || 'acoustic';
-  const cacheKey = `jamendo:${hashKeyPart(cleanedId)}:${limit}:${effectiveQuery.toLowerCase()}`;
+  const cacheKey = `jamendo:v2:${limit}:${effectiveQuery.toLowerCase()}`;
   const cached = getCached<JamendoTrack[]>(cacheKey);
   if (cached && cached.length > 0) {
     return { tracks: cached };
   }
 
-  const params = new URLSearchParams({
-    client_id: cleanedId,
-    format: 'json',
-    limit: String(limit),
-    search: cleanedQuery || 'acoustic',
-  });
+  const rotated = await executeWithKeyRotation<JamendoTrack[]>(
+    'jamendo',
+    pool,
+    signal,
+    async (activeClientId) => {
+      const params = new URLSearchParams({
+        client_id: activeClientId,
+        format: 'json',
+        limit: String(limit),
+        search: effectiveQuery,
+      });
 
-  try {
-    const res = await resilientApiFetch(
-      'jamendo',
-      `${JAMENDO_API_BASE}?${params.toString()}`,
-      {},
-      4000,
-      signal
-    );
-    if (!res.ok) {
-      return { tracks: [] };
-    }
+      const res = await fetchWithTimeout(
+        `${JAMENDO_API_BASE}?${params.toString()}`,
+        {},
+        4000,
+        signal
+      );
+      if (res.status === 401 || res.status === 403 || res.status === 429) {
+        return { ok: false, quotaOrAuthError: true, status: res.status };
+      }
+      if (!res.ok) return { ok: false, status: res.status };
 
-    const data = (await res.json()) as JamendoApiResponse;
-    if (data.headers?.status && data.headers.status !== 'success') {
-      return { tracks: [] };
-    }
-
-    const results = Array.isArray(data.results) ? data.results : [];
-    const byId = new Map<string, JamendoTrack>();
-
-    for (const item of results) {
-      const id = item.id?.trim();
-      const title = item.name?.trim() ?? '';
-      const artist = item.artist_name?.trim() || 'Independent Artist';
-      const albumName = item.album_name?.trim() || 'Single';
-      const audioUrl = item.audio?.trim() ?? '';
-      const downloadUrl = item.audiodownload?.trim() || audioUrl;
-
-      if (
-        !id ||
-        !title ||
-        !audioUrl ||
-        !isTextFamilySafe(title) ||
-        !isTextFamilySafe(artist) ||
-        !isTextFamilySafe(albumName)
-      ) {
-        continue;
+      const data = (await res.json()) as JamendoApiResponse;
+      if (data.headers?.status && data.headers.status !== 'success') {
+        const msg = (data.headers.error_message || '').toLowerCase();
+        return {
+          ok: false,
+          quotaOrAuthError: msg.includes('limit') || msg.includes('client'),
+          status: 429,
+        };
       }
 
-      const durationSeconds = Number(item.duration ?? 0);
-      if (!byId.has(id)) {
-        byId.set(id, {
-          id,
-          title,
-          artist,
-          albumName,
-          durationSeconds,
-          durationLabel: formatTrackDuration(durationSeconds),
-          imageUrl: item.album_image || item.image || '',
-          audioUrl,
-          downloadUrl,
-          shareUrl: item.shareurl || `https://www.jamendo.com/track/${encodeURIComponent(id)}`,
-          releaseDate: item.releasedate || '',
-        });
-      }
-    }
+      const results = Array.isArray(data.results) ? data.results : [];
+      const byId = new Map<string, JamendoTrack>();
 
-    const tracks = Array.from(byId.values());
-    if (tracks.length > 0) {
-      setCached(cacheKey, tracks, JAMENDO_CACHE_TTL);
+      for (const item of results) {
+        const id = item.id?.trim();
+        const title = item.name?.trim() ?? '';
+        const artist = item.artist_name?.trim() || 'Independent Artist';
+        const albumName = item.album_name?.trim() || 'Single';
+        const audioUrl = item.audio?.trim() ?? '';
+        const downloadUrl = item.audiodownload?.trim() || audioUrl;
+
+        if (
+          !id ||
+          !title ||
+          !audioUrl ||
+          !isTextFamilySafe(title) ||
+          !isTextFamilySafe(artist) ||
+          !isTextFamilySafe(albumName)
+        ) {
+          continue;
+        }
+
+        const durationSeconds = Number(item.duration ?? 0);
+        if (!byId.has(id)) {
+          byId.set(id, {
+            id,
+            title,
+            artist,
+            albumName,
+            durationSeconds,
+            durationLabel: formatTrackDuration(durationSeconds),
+            imageUrl: item.album_image || item.image || '',
+            audioUrl,
+            downloadUrl,
+            shareUrl: item.shareurl || `https://www.jamendo.com/track/${encodeURIComponent(id)}`,
+            releaseDate: item.releasedate || '',
+          });
+        }
+      }
+
+      return { ok: true, value: Array.from(byId.values()) };
     }
-    return { tracks };
-  } catch {
-    return { tracks: [] };
+  );
+
+  const tracks = rotated.value ?? [];
+  if (tracks.length > 0) {
+    setCached(cacheKey, tracks, JAMENDO_CACHE_TTL);
   }
+  return { tracks };
 }
 
 export async function verifyJamendoClientId(

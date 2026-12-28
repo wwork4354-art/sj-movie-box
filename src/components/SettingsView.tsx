@@ -70,6 +70,11 @@ import {
   maskApiKey,
 } from '../utils/safeFilter';
 import {
+  formatOrchestratorBadge,
+  getOrchestratorStatus,
+  subscribeOrchestratorStatus,
+} from '../utils/apiOrchestrator';
+import {
   getEffectiveYoutubeApiKey,
   hasEnvYoutubeApiKey,
   verifyYouTubeApiKey,
@@ -1230,6 +1235,13 @@ export function SettingsView({
 }: SettingsViewProps) {
   const versionClicksRef = useRef(0);
   const resetTimerRef = useRef<number | null>(null);
+  const [orchestratorStatus, setOrchestratorStatus] = useState(() =>
+    getOrchestratorStatus()
+  );
+
+  useEffect(() => {
+    return subscribeOrchestratorStatus((next) => setOrchestratorStatus(next));
+  }, []);
 
   useEffect(() => {
     return () => {
@@ -1289,6 +1301,9 @@ export function SettingsView({
             </p>
             <p className="text-xs text-zinc-400">
               Family-safe streaming profile · 13 languages · Offline Vault enabled
+            </p>
+            <p className="pt-0.5 font-mono text-[11px] text-emerald-300/90">
+              {formatOrchestratorBadge(orchestratorStatus)}
             </p>
           </div>
         </div>

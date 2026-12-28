@@ -13,7 +13,7 @@ import {
 } from '../utils/archive';
 import { searchAudiusTracks } from '../utils/audius';
 import { searchDailymotionDirect } from '../utils/dailymotion';
-import { searchYouTubeLongVideos } from '../utils/youtubeApi';
+import { getYoutubeKeyPool, searchYouTubeLongVideos } from '../utils/youtubeApi';
 import type { GlobalCategoryDefinition } from './GlobalCategoryTabs';
 
 interface GlobalCategoryFeedProps {
@@ -156,8 +156,9 @@ export function GlobalCategoryFeed({
           : 'all';
     const backupQuery = buildShortBackupQuery(category.id, activeChipQuery);
 
-    const ytTask = youtubeApiKey.trim()
-      ? searchYouTubeLongVideos(activeChipQuery, youtubeApiKey, controller.signal, 20, {
+    const ytTask =
+      getYoutubeKeyPool(youtubeApiKey).length > 0
+        ? searchYouTubeLongVideos(activeChipQuery, youtubeApiKey, controller.signal, 20, {
           isMusic: Boolean(category.isMusic),
         }).then((res) => {
           if (controller.signal.aborted) return;

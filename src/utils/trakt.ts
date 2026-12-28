@@ -1,7 +1,13 @@
 import type { TraktItem } from '../types';
-import { getCached, hashKeyPart, setCached } from './cache';
-import { resilientApiFetch } from './resilientFetch';
+import {
+  executeWithKeyRotation,
+  parseApiKeyPool,
+  reportMetadataSource,
+} from './apiOrchestrator';
+import { getCached, setCached } from './cache';
+import { fetchWithTimeout } from './resilientFetch';
 import { isTextFamilySafe, sanitizeSearchQuery } from './safeFilter';
+import { getTmdbKeyPool } from './tmdb';
 
 const TRAKT_API_BASE = 'https://api.trakt.tv';
 const TRAKT_CACHE_TTL = 30 * 60 * 1000; // 30 minutes
@@ -50,14 +56,23 @@ interface TraktSearchEntry {
   show?: TraktMediaRaw;
 }
 
+export function getTraktKeyPool(customKey?: string): string[] {
+  return parseApiKeyPool(customKey, [
+    import.meta.env.VITE_TRAKT_CLIENT_ID as string | undefined,
+    import.meta.env.VITE_TRAKT_CLIENT_IDS as string | undefined,
+    import.meta.env.VITE_TRAKT_CLIENT_ID_1 as string | undefined,
+    import.meta.env.VITE_TRAKT_CLIENT_ID_2 as string | undefined,
+  ]);
+}
+
 export function hasEnvTraktClientId(): boolean {
   return Boolean((import.meta.env.VITE_TRAKT_CLIENT_ID as string | undefined)?.trim());
 }
 
 export function getEffectiveTraktClientId(customKey?: string): string {
   const fromPrefs = customKey?.trim();
-  const fromEnv = (import.meta.env.VITE_TRAKT_CLIENT_ID as string | undefined)?.trim();
-  return fromPrefs || fromEnv || '';
+  if (fromPrefs) return fromPrefs;
+  return getTraktKeyPool()[0] || '';
 }
 
 function buildHeaders(clientId: string): HeadersInit {
@@ -134,40 +149,51 @@ export async function fetchTraktTrendingMovies(
   limit = 24,
   signal?: AbortSignal
 ): Promise<TraktItem[]> {
-  const clientId = getEffectiveTraktClientId(customClientId);
-  if (!clientId) return [];
+  const pool = getTraktKeyPool(customClientId);
+  if (pool.length === 0) return [];
 
-  const cacheKey = `trakt:trending:movies:${limit}:${hashKeyPart(clientId)}`;
+  const cacheKey = `trakt:trending:movies:v2:${limit}`;
   const cached = getCached<TraktItem[]>(cacheKey);
-  if (cached) return cached;
-
-  try {
-    const url = `${TRAKT_API_BASE}/movies/trending?extended=full&limit=${limit}`;
-    const res = await resilientApiFetch(
-      'trakt',
-      url,
-      { headers: buildHeaders(clientId) },
-      4000,
-      signal
-    );
-    if (!res.ok) return [];
-    const data = (await res.json()) as TraktTrendingEntry[];
-    if (!Array.isArray(data)) return [];
-
-    const items: TraktItem[] = [];
-    data.forEach((entry, idx) => {
-      if (!entry?.movie) return;
-      const mapped = mapRawToTraktItem(entry.movie, 'movie', entry.watchers, idx);
-      if (mapped) items.push(mapped);
-    });
-
-    if (items.length > 0) {
-      setCached(cacheKey, items, TRAKT_CACHE_TTL);
-    }
-    return items;
-  } catch {
-    return [];
+  if (cached) {
+    reportMetadataSource('Trakt', 1, pool.length);
+    return cached;
   }
+
+  const rotated = await executeWithKeyRotation<TraktItem[]>(
+    'trakt',
+    pool,
+    signal,
+    async (activeKey) => {
+      const url = `${TRAKT_API_BASE}/movies/trending?extended=full&limit=${limit}`;
+      const res = await fetchWithTimeout(
+        url,
+        { headers: buildHeaders(activeKey) },
+        4000,
+        signal
+      );
+      if (res.status === 401 || res.status === 403 || res.status === 429) {
+        return { ok: false, quotaOrAuthError: true, status: res.status };
+      }
+      if (!res.ok) return { ok: false, status: res.status };
+      const data = (await res.json()) as TraktTrendingEntry[];
+      if (!Array.isArray(data)) return { ok: true, value: [] };
+
+      const items: TraktItem[] = [];
+      data.forEach((entry, idx) => {
+        if (!entry?.movie) return;
+        const mapped = mapRawToTraktItem(entry.movie, 'movie', entry.watchers, idx);
+        if (mapped) items.push(mapped);
+      });
+      return { ok: true, value: items };
+    }
+  );
+
+  const items = rotated.value ?? [];
+  if (items.length > 0) {
+    setCached(cacheKey, items, TRAKT_CACHE_TTL);
+    if (rotated.keyIndex) reportMetadataSource('Trakt', rotated.keyIndex, rotated.keyCount);
+  }
+  return items;
 }
 
 export async function fetchTraktTrendingShows(
@@ -175,40 +201,51 @@ export async function fetchTraktTrendingShows(
   limit = 24,
   signal?: AbortSignal
 ): Promise<TraktItem[]> {
-  const clientId = getEffectiveTraktClientId(customClientId);
-  if (!clientId) return [];
+  const pool = getTraktKeyPool(customClientId);
+  if (pool.length === 0) return [];
 
-  const cacheKey = `trakt:trending:shows:${limit}:${hashKeyPart(clientId)}`;
+  const cacheKey = `trakt:trending:shows:v2:${limit}`;
   const cached = getCached<TraktItem[]>(cacheKey);
-  if (cached) return cached;
-
-  try {
-    const url = `${TRAKT_API_BASE}/shows/trending?extended=full&limit=${limit}`;
-    const res = await resilientApiFetch(
-      'trakt',
-      url,
-      { headers: buildHeaders(clientId) },
-      4000,
-      signal
-    );
-    if (!res.ok) return [];
-    const data = (await res.json()) as TraktTrendingEntry[];
-    if (!Array.isArray(data)) return [];
-
-    const items: TraktItem[] = [];
-    data.forEach((entry, idx) => {
-      if (!entry?.show) return;
-      const mapped = mapRawToTraktItem(entry.show, 'show', entry.watchers, idx);
-      if (mapped) items.push(mapped);
-    });
-
-    if (items.length > 0) {
-      setCached(cacheKey, items, TRAKT_CACHE_TTL);
-    }
-    return items;
-  } catch {
-    return [];
+  if (cached) {
+    reportMetadataSource('Trakt', 1, pool.length);
+    return cached;
   }
+
+  const rotated = await executeWithKeyRotation<TraktItem[]>(
+    'trakt',
+    pool,
+    signal,
+    async (activeKey) => {
+      const url = `${TRAKT_API_BASE}/shows/trending?extended=full&limit=${limit}`;
+      const res = await fetchWithTimeout(
+        url,
+        { headers: buildHeaders(activeKey) },
+        4000,
+        signal
+      );
+      if (res.status === 401 || res.status === 403 || res.status === 429) {
+        return { ok: false, quotaOrAuthError: true, status: res.status };
+      }
+      if (!res.ok) return { ok: false, status: res.status };
+      const data = (await res.json()) as TraktTrendingEntry[];
+      if (!Array.isArray(data)) return { ok: true, value: [] };
+
+      const items: TraktItem[] = [];
+      data.forEach((entry, idx) => {
+        if (!entry?.show) return;
+        const mapped = mapRawToTraktItem(entry.show, 'show', entry.watchers, idx);
+        if (mapped) items.push(mapped);
+      });
+      return { ok: true, value: items };
+    }
+  );
+
+  const items = rotated.value ?? [];
+  if (items.length > 0) {
+    setCached(cacheKey, items, TRAKT_CACHE_TTL);
+    if (rotated.keyIndex) reportMetadataSource('Trakt', rotated.keyIndex, rotated.keyCount);
+  }
+  return items;
 }
 
 export async function searchTraktTitles(
@@ -217,82 +254,103 @@ export async function searchTraktTitles(
   limit = 24,
   signal?: AbortSignal
 ): Promise<{ items: TraktItem[]; blockedReason?: string }> {
-  const clientId = getEffectiveTraktClientId(customClientId);
+  const pool = getTraktKeyPool(customClientId);
   const { safe, reason, cleaned } = sanitizeSearchQuery(rawQuery);
   if (!safe) return { items: [], blockedReason: reason };
-  if (!clientId || !cleaned) return { items: [] };
+  if (pool.length === 0 || !cleaned) return { items: [] };
 
-  const cacheKey = `trakt:search:${cleaned.toLowerCase()}:${limit}:${hashKeyPart(clientId)}`;
+  const cacheKey = `trakt:search:v2:${cleaned.toLowerCase()}:${limit}`;
   const cached = getCached<TraktItem[]>(cacheKey);
-  if (cached) return { items: cached };
-
-  try {
-    const url = `${TRAKT_API_BASE}/search/movie,show?query=${encodeURIComponent(cleaned)}&extended=full&limit=${limit}`;
-    const res = await resilientApiFetch(
-      'trakt',
-      url,
-      { headers: buildHeaders(clientId) },
-      4000,
-      signal
-    );
-    if (!res.ok) return { items: [] };
-    const data = (await res.json()) as TraktSearchEntry[];
-    if (!Array.isArray(data)) return { items: [] };
-
-    const items: TraktItem[] = [];
-    data.forEach((entry, idx) => {
-      if (entry.type === 'movie' && entry.movie) {
-        const mapped = mapRawToTraktItem(entry.movie, 'movie', undefined, idx);
-        if (mapped) items.push(mapped);
-      } else if (entry.type === 'show' && entry.show) {
-        const mapped = mapRawToTraktItem(entry.show, 'show', undefined, idx);
-        if (mapped) items.push(mapped);
-      }
-    });
-
-    if (items.length > 0) {
-      setCached(cacheKey, items, TRAKT_CACHE_TTL);
-    }
-    return { items };
-  } catch {
-    return { items: [] };
+  if (cached) {
+    reportMetadataSource('Trakt', 1, pool.length);
+    return { items: cached };
   }
+
+  const rotated = await executeWithKeyRotation<TraktItem[]>(
+    'trakt',
+    pool,
+    signal,
+    async (activeKey) => {
+      const url = `${TRAKT_API_BASE}/search/movie,show?query=${encodeURIComponent(cleaned)}&extended=full&limit=${limit}`;
+      const res = await fetchWithTimeout(
+        url,
+        { headers: buildHeaders(activeKey) },
+        4000,
+        signal
+      );
+      if (res.status === 401 || res.status === 403 || res.status === 429) {
+        return { ok: false, quotaOrAuthError: true, status: res.status };
+      }
+      if (!res.ok) return { ok: false, status: res.status };
+      const data = (await res.json()) as TraktSearchEntry[];
+      if (!Array.isArray(data)) return { ok: true, value: [] };
+
+      const items: TraktItem[] = [];
+      data.forEach((entry, idx) => {
+        if (entry.type === 'movie' && entry.movie) {
+          const mapped = mapRawToTraktItem(entry.movie, 'movie', undefined, idx);
+          if (mapped) items.push(mapped);
+        } else if (entry.type === 'show' && entry.show) {
+          const mapped = mapRawToTraktItem(entry.show, 'show', undefined, idx);
+          if (mapped) items.push(mapped);
+        }
+      });
+      return { ok: true, value: items };
+    }
+  );
+
+  const items = rotated.value ?? [];
+  if (items.length > 0) {
+    setCached(cacheKey, items, TRAKT_CACHE_TTL);
+    if (rotated.keyIndex) reportMetadataSource('Trakt', rotated.keyIndex, rotated.keyCount);
+  }
+  return { items };
 }
 
 /**
  * Optionally resolves a high-resolution poster image from TMDB using the Trakt tmdbId.
- * Falls back gracefully to undefined when TMDB key isn't configured.
+ * Rotates across all configured TMDB keys seamlessly.
  */
 export async function resolveTraktPosterUrl(
   item: TraktItem,
   tmdbApiKey?: string,
   signal?: AbortSignal
 ): Promise<string | undefined> {
-  const key = (tmdbApiKey?.trim() || (import.meta.env.VITE_TMDB_API_KEY as string | undefined)?.trim()) || '';
-  if (!key || !item.tmdbId) return undefined;
+  const pool = getTmdbKeyPool(tmdbApiKey);
+  if (pool.length === 0 || !item.tmdbId) return undefined;
 
   const cacheKey = `trakt:poster:${item.kind}:${item.tmdbId}`;
   const cached = getCached<string>(cacheKey);
   if (cached) return cached;
 
-  try {
-    const path = item.kind === 'movie' ? 'movie' : 'tv';
-    const res = await resilientApiFetch(
-      'tmdb',
-      `https://api.themoviedb.org/3/${path}/${item.tmdbId}?api_key=${encodeURIComponent(key)}`,
-      {},
-      3500,
-      signal
-    );
-    if (!res.ok) return undefined;
-    const data = (await res.json()) as { poster_path?: string | null };
-    if (!data.poster_path) return undefined;
-    const url = `https://image.tmdb.org/t/p/w500${data.poster_path}`;
-    setCached(cacheKey, url, 24 * 60 * 60 * 1000);
-    return url;
-  } catch {
-    return undefined;
+  const path = item.kind === 'movie' ? 'movie' : 'tv';
+  const rotated = await executeWithKeyRotation<string | undefined>(
+    'tmdb',
+    pool,
+    signal,
+    async (activeKey) => {
+      const res = await fetchWithTimeout(
+        `https://api.themoviedb.org/3/${path}/${item.tmdbId}?api_key=${encodeURIComponent(activeKey)}`,
+        {},
+        3500,
+        signal
+      );
+      if (res.status === 401 || res.status === 403 || res.status === 429) {
+        return { ok: false, quotaOrAuthError: true, status: res.status };
+      }
+      if (!res.ok) return { ok: false, status: res.status };
+      const data = (await res.json()) as { poster_path?: string | null };
+      const posterUrl = data.poster_path
+        ? `https://image.tmdb.org/t/p/w500${data.poster_path}`
+        : undefined;
+      return { ok: true, value: posterUrl };
+    }
+  );
+
+  if (rotated.value) {
+    setCached(cacheKey, rotated.value, 24 * 60 * 60 * 1000);
   }
+  return rotated.value;
 }
 
 export async function verifyTraktClientId(clientId: string): Promise<{ ok: boolean; message: string }> {

@@ -3,7 +3,7 @@ import { Play, Search, ShieldCheck, Star, Tv, X } from 'lucide-react';
 import { CATEGORY_LABELS } from '../constants';
 import type { MediaCategory, MediaItem, TvmazeShow } from '../types';
 import { sanitizeSearchQuery } from '../utils/safeFilter';
-import { searchTmdbSafe } from '../utils/tmdb';
+import { getTmdbKeyPool, searchTmdbSafe } from '../utils/tmdb';
 import { searchTvmazeShows } from '../utils/tvmaze';
 import { PosterArtwork } from './PosterArtwork';
 
@@ -74,9 +74,10 @@ export function ExploreView({
     const controller = new AbortController();
     const timer = window.setTimeout(() => {
       setSearching(true);
-      const tmdbPromise = tmdbApiKey.trim()
-        ? searchTmdbSafe(tmdbApiKey, check.cleaned, controller.signal).catch(() => [])
-        : Promise.resolve<MediaItem[]>([]);
+      const tmdbPromise =
+        getTmdbKeyPool(tmdbApiKey).length > 0
+          ? searchTmdbSafe(tmdbApiKey, check.cleaned, controller.signal).catch(() => [])
+          : Promise.resolve<MediaItem[]>([]);
       const tvmazePromise = searchTvmazeShows(check.cleaned, controller.signal, 12)
         .then((res) => res.shows)
         .catch(() => [] as TvmazeShow[]);

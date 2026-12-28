@@ -1,15 +1,35 @@
 import { DEFAULT_TMDB_API_KEY } from '../constants';
 import type { MediaCategory, MediaItem } from '../types';
-import { getCached, hashKeyPart, setCached } from './cache';
-import { resilientApiFetch } from './resilientFetch';
+import {
+  executeWithKeyRotation,
+  parseApiKeyPool,
+  reportMetadataSource,
+} from './apiOrchestrator';
+import { getCached, setCached } from './cache';
+import { fetchWithTimeout } from './resilientFetch';
 import {
   filterMediaItems,
   isTextFamilySafe,
   isTmdbRecordFamilySafe,
 } from './safeFilter';
 
+function getTmdbEnvKeys(): Array<string | undefined> {
+  return [
+    import.meta.env.VITE_TMDB_API_KEY as string | undefined,
+    import.meta.env.VITE_TMDB_API_KEYS as string | undefined,
+    import.meta.env.VITE_TMDB_API_KEY_1 as string | undefined,
+    import.meta.env.VITE_TMDB_API_KEY_2 as string | undefined,
+  ];
+}
+
 export function hasEnvTmdbApiKey(): boolean {
   return Boolean((import.meta.env.VITE_TMDB_API_KEY as string | undefined)?.trim());
+}
+
+export function getTmdbKeyPool(customKey?: string): string[] {
+  const fromPrefs = customKey?.trim();
+  const custom = fromPrefs && fromPrefs !== DEFAULT_TMDB_API_KEY ? fromPrefs : undefined;
+  return parseApiKeyPool(custom, getTmdbEnvKeys(), DEFAULT_TMDB_API_KEY);
 }
 
 export function getEffectiveTmdbApiKey(customKey?: string): string {
@@ -119,11 +139,38 @@ function mapTmdbRecord(
 }
 
 async function fetchTmdbJson<T>(url: string, signal?: AbortSignal): Promise<T> {
-  const res = await resilientApiFetch('tmdb', url, {}, 4000, signal);
+  const res = await fetchWithTimeout(url, {}, 4000, signal);
   if (!res.ok) {
-    throw new Error(`TMDB responded with status ${res.status}`);
+    const err = new Error(`TMDB responded with status ${res.status}`) as Error & { status?: number };
+    err.status = res.status;
+    throw err;
   }
   return res.json() as Promise<T>;
+}
+
+async function fetchTmdbWithPool<T>(
+  customKey: string,
+  buildUrl: (apiKey: string) => string,
+  signal?: AbortSignal
+): Promise<T | null> {
+  const pool = getTmdbKeyPool(customKey);
+  const rotated = await executeWithKeyRotation<T>('tmdb', pool, signal, async (activeKey) => {
+    const res = await fetchWithTimeout(buildUrl(activeKey), {}, 4000, signal);
+    if (res.status === 401 || res.status === 403 || res.status === 429) {
+      return { ok: false, quotaOrAuthError: true, status: res.status };
+    }
+    if (!res.ok) {
+      return { ok: false, status: res.status };
+    }
+    const json = (await res.json()) as T;
+    return { ok: true, value: json };
+  });
+
+  if (rotated.value !== undefined && rotated.keyIndex) {
+    reportMetadataSource('TMDB', rotated.keyIndex, rotated.keyCount);
+    return rotated.value;
+  }
+  return null;
 }
 
 export async function verifyTmdbKey(apiKey: string): Promise<{ ok: boolean; message: string }> {
@@ -150,125 +197,161 @@ export async function fetchAutoUpdatingTmdbCatalog(
   forceRefresh = false
 ): Promise<MediaItem[]> {
   const cleanedKey = apiKey.trim();
-  const cacheKey = `tmdb:catalog:${hashKeyPart(cleanedKey)}`;
+  const pool = getTmdbKeyPool(cleanedKey);
+  const cacheKey = `tmdb:catalog:v2`;
   if (!forceRefresh) {
     const cached = getCached<MediaItem[]>(cacheKey);
-    if (cached && cached.length > 0) return cached;
+    if (cached && cached.length > 0) {
+      reportMetadataSource('TMDB', 1, pool.length);
+      return cached;
+    }
   }
 
-  const key = encodeURIComponent(cleanedKey);
-  const params = `api_key=${key}&include_adult=false&language=en-US&page=1`;
+  const rotated = await executeWithKeyRotation<MediaItem[]>(
+    'tmdb',
+    pool,
+    signal,
+    async (activeKey) => {
+      const key = encodeURIComponent(activeKey);
+      const params = `api_key=${key}&include_adult=false&language=en-US&page=1`;
 
-  const [
-    trendingRes,
-    hollywoodRes,
-    bollywoodRes,
-    punjabiRes,
-    southRes,
-    seriesRes,
-    pakRes,
-    turkRes,
-    cartoonRes,
-  ] = await Promise.allSettled([
-    fetchTmdbJson<{ results: TmdbResult[] }>(
-      `${TMDB_BASE}/trending/all/week?${params}`,
-      signal
-    ),
-    fetchTmdbJson<{ results: TmdbResult[] }>(
-      `${TMDB_BASE}/discover/movie?${params}&with_original_language=en&sort_by=popularity.desc&certification_country=US&certification.lte=PG-13`,
-      signal
-    ),
-    fetchTmdbJson<{ results: TmdbResult[] }>(
-      `${TMDB_BASE}/discover/movie?${params}&with_original_language=hi&with_origin_country=IN&sort_by=popularity.desc`,
-      signal
-    ),
-    fetchTmdbJson<{ results: TmdbResult[] }>(
-      `${TMDB_BASE}/discover/movie?${params}&with_original_language=pa&sort_by=popularity.desc`,
-      signal
-    ),
-    fetchTmdbJson<{ results: TmdbResult[] }>(
-      `${TMDB_BASE}/discover/movie?${params}&with_original_language=ta|te|ml|kn&with_origin_country=IN&sort_by=popularity.desc`,
-      signal
-    ),
-    fetchTmdbJson<{ results: TmdbResult[] }>(
-      `${TMDB_BASE}/discover/tv?${params}&sort_by=popularity.desc&without_genres=10767,10764`,
-      signal
-    ),
-    fetchTmdbJson<{ results: TmdbResult[] }>(
-      `${TMDB_BASE}/discover/tv?${params}&with_origin_country=PK&sort_by=popularity.desc`,
-      signal
-    ),
-    fetchTmdbJson<{ results: TmdbResult[] }>(
-      `${TMDB_BASE}/discover/tv?${params}&with_origin_country=TR&sort_by=popularity.desc`,
-      signal
-    ),
-    fetchTmdbJson<{ results: TmdbResult[] }>(
-      `${TMDB_BASE}/discover/movie?${params}&with_genres=16,10751&sort_by=popularity.desc`,
-      signal
-    ),
-  ]);
+      const [
+        trendingRes,
+        hollywoodRes,
+        bollywoodRes,
+        punjabiRes,
+        southRes,
+        seriesRes,
+        pakRes,
+        turkRes,
+        cartoonRes,
+      ] = await Promise.allSettled([
+        fetchTmdbJson<{ results: TmdbResult[] }>(
+          `${TMDB_BASE}/trending/all/week?${params}`,
+          signal
+        ),
+        fetchTmdbJson<{ results: TmdbResult[] }>(
+          `${TMDB_BASE}/discover/movie?${params}&with_original_language=en&sort_by=popularity.desc&certification_country=US&certification.lte=PG-13`,
+          signal
+        ),
+        fetchTmdbJson<{ results: TmdbResult[] }>(
+          `${TMDB_BASE}/discover/movie?${params}&with_original_language=hi&with_origin_country=IN&sort_by=popularity.desc`,
+          signal
+        ),
+        fetchTmdbJson<{ results: TmdbResult[] }>(
+          `${TMDB_BASE}/discover/movie?${params}&with_original_language=pa&sort_by=popularity.desc`,
+          signal
+        ),
+        fetchTmdbJson<{ results: TmdbResult[] }>(
+          `${TMDB_BASE}/discover/movie?${params}&with_original_language=ta|te|ml|kn&with_origin_country=IN&sort_by=popularity.desc`,
+          signal
+        ),
+        fetchTmdbJson<{ results: TmdbResult[] }>(
+          `${TMDB_BASE}/discover/tv?${params}&sort_by=popularity.desc&without_genres=10767,10764`,
+          signal
+        ),
+        fetchTmdbJson<{ results: TmdbResult[] }>(
+          `${TMDB_BASE}/discover/tv?${params}&with_origin_country=PK&sort_by=popularity.desc`,
+          signal
+        ),
+        fetchTmdbJson<{ results: TmdbResult[] }>(
+          `${TMDB_BASE}/discover/tv?${params}&with_origin_country=TR&sort_by=popularity.desc`,
+          signal
+        ),
+        fetchTmdbJson<{ results: TmdbResult[] }>(
+          `${TMDB_BASE}/discover/movie?${params}&with_genres=16,10751&sort_by=popularity.desc`,
+          signal
+        ),
+      ]);
 
-  const byId = new Map<string, MediaItem>();
-  const collect = (
-    settled: PromiseSettledResult<{ results: TmdbResult[] }>,
-    category: MediaCategory,
-    fallbackType: 'movie' | 'tv',
-    markTrending = false
-  ) => {
-    if (settled.status !== 'fulfilled' || !Array.isArray(settled.value.results)) return;
-    const safeRecords = settled.value.results
-      .filter(
-        (r) =>
-          (r.media_type === undefined || r.media_type === 'movie' || r.media_type === 'tv') &&
-          isTmdbRecordFamilySafe(r) &&
-          Boolean(r.poster_path)
-      )
-      .slice(0, 14);
-    for (const r of safeRecords) {
-      const resolvedCat: MediaCategory = markTrending
-        ? r.genre_ids?.includes(16)
-          ? 'cartoon'
-          : r.original_language === 'tr'
-            ? 'turkish_drama'
-            : r.original_language === 'ur'
-              ? 'pak_drama'
-              : r.original_language === 'pa'
-                ? 'punjabi'
-                : r.original_language === 'hi'
-                  ? 'bollywood'
-                  : r.media_type === 'tv'
-                    ? 'series'
-                    : 'movie'
-        : category;
-      const mapped = mapTmdbRecord(r, resolvedCat, r.media_type ?? fallbackType);
-      const existing = byId.get(mapped.id);
-      if (existing) {
-        // Keep a single unique item while preserving trending membership and preferring specific row category
-        byId.set(mapped.id, {
-          ...existing,
-          category: markTrending ? existing.category : category,
-          isTrending: Boolean(existing.isTrending || markTrending),
-        });
-      } else {
-        if (markTrending) mapped.isTrending = true;
-        byId.set(mapped.id, mapped);
+      const settledList = [
+        trendingRes,
+        hollywoodRes,
+        bollywoodRes,
+        punjabiRes,
+        southRes,
+        seriesRes,
+        pakRes,
+        turkRes,
+        cartoonRes,
+      ];
+      const anyAuthError = settledList.some(
+        (s) =>
+          s.status === 'rejected' &&
+          [401, 403, 429].includes((s.reason as { status?: number })?.status ?? 0)
+      );
+
+      const byId = new Map<string, MediaItem>();
+      const collect = (
+        settled: PromiseSettledResult<{ results: TmdbResult[] }>,
+        category: MediaCategory,
+        fallbackType: 'movie' | 'tv',
+        markTrending = false
+      ) => {
+        if (settled.status !== 'fulfilled' || !Array.isArray(settled.value.results)) return;
+        const safeRecords = settled.value.results
+          .filter(
+            (r) =>
+              (r.media_type === undefined || r.media_type === 'movie' || r.media_type === 'tv') &&
+              isTmdbRecordFamilySafe(r) &&
+              Boolean(r.poster_path)
+          )
+          .slice(0, 14);
+        for (const r of safeRecords) {
+          const resolvedCat: MediaCategory = markTrending
+            ? r.genre_ids?.includes(16)
+              ? 'cartoon'
+              : r.original_language === 'tr'
+                ? 'turkish_drama'
+                : r.original_language === 'ur'
+                  ? 'pak_drama'
+                  : r.original_language === 'pa'
+                    ? 'punjabi'
+                    : r.original_language === 'hi'
+                      ? 'bollywood'
+                      : r.media_type === 'tv'
+                        ? 'series'
+                        : 'movie'
+            : category;
+          const mapped = mapTmdbRecord(r, resolvedCat, r.media_type ?? fallbackType);
+          const existing = byId.get(mapped.id);
+          if (existing) {
+            byId.set(mapped.id, {
+              ...existing,
+              category: markTrending ? existing.category : category,
+              isTrending: Boolean(existing.isTrending || markTrending),
+            });
+          } else {
+            if (markTrending) mapped.isTrending = true;
+            byId.set(mapped.id, mapped);
+          }
+        }
+      };
+
+      collect(trendingRes, 'movie', 'movie', true);
+      collect(hollywoodRes, 'movie', 'movie');
+      collect(bollywoodRes, 'bollywood', 'movie');
+      collect(punjabiRes, 'punjabi', 'movie');
+      collect(southRes, 'south_indian', 'movie');
+      collect(seriesRes, 'series', 'tv');
+      collect(pakRes, 'pak_drama', 'tv');
+      collect(turkRes, 'turkish_drama', 'tv');
+      collect(cartoonRes, 'cartoon', 'movie');
+
+      const filtered = filterMediaItems(Array.from(byId.values()));
+      if (filtered.length === 0 && anyAuthError) {
+        return { ok: false, quotaOrAuthError: true, status: 429 };
       }
+      return { ok: true, value: filtered };
     }
-  };
+  );
 
-  collect(trendingRes, 'movie', 'movie', true);
-  collect(hollywoodRes, 'movie', 'movie');
-  collect(bollywoodRes, 'bollywood', 'movie');
-  collect(punjabiRes, 'punjabi', 'movie');
-  collect(southRes, 'south_indian', 'movie');
-  collect(seriesRes, 'series', 'tv');
-  collect(pakRes, 'pak_drama', 'tv');
-  collect(turkRes, 'turkish_drama', 'tv');
-  collect(cartoonRes, 'cartoon', 'movie');
-
-  const filtered = filterMediaItems(Array.from(byId.values()));
+  const filtered = rotated.value ?? [];
   if (filtered.length > 0) {
     setCached(cacheKey, filtered, TMDB_CATALOG_TTL);
+    if (rotated.keyIndex) {
+      reportMetadataSource('TMDB', rotated.keyIndex, rotated.keyCount);
+    }
   }
   return filtered;
 }
@@ -278,19 +361,28 @@ export async function searchTmdbSafe(
   query: string,
   signal?: AbortSignal
 ): Promise<MediaItem[]> {
-  if (!apiKey.trim() || !query.trim() || !isTextFamilySafe(query)) {
+  const pool = getTmdbKeyPool(apiKey);
+  if (pool.length === 0 || !query.trim() || !isTextFamilySafe(query)) {
     return [];
   }
-  const cacheKey = `tmdb:search:${hashKeyPart(apiKey.trim())}:${query.trim().toLowerCase()}`;
+  const cacheKey = `tmdb:search:v2:${query.trim().toLowerCase()}`;
   const cached = getCached<MediaItem[]>(cacheKey);
-  if (cached) return cached;
-
-  const url = `${TMDB_BASE}/search/multi?api_key=${encodeURIComponent(
-    apiKey.trim()
-  )}&include_adult=false&language=en-US&query=${encodeURIComponent(query.trim())}&page=1`;
+  if (cached) {
+    reportMetadataSource('TMDB', 1, pool.length);
+    return cached;
+  }
 
   try {
-    const data = await fetchTmdbJson<{ results?: TmdbResult[] }>(url, signal);
+    const data = await fetchTmdbWithPool<{ results?: TmdbResult[] }>(
+      apiKey,
+      (activeKey) =>
+        `${TMDB_BASE}/search/multi?api_key=${encodeURIComponent(
+          activeKey
+        )}&include_adult=false&language=en-US&query=${encodeURIComponent(query.trim())}&page=1`,
+      signal
+    );
+    if (!data) return [];
+
     const results = (data.results ?? [])
       .filter((r) => (r.media_type === 'movie' || r.media_type === 'tv') && isTmdbRecordFamilySafe(r))
       .slice(0, 18)
@@ -332,24 +424,34 @@ export async function fetchTmdbDetails(
   tmdbId: number,
   mediaType: 'movie' | 'tv'
 ): Promise<{ cast: string[]; youtubeId?: string }> {
-  if (!apiKey.trim()) return { cast: [] };
+  const pool = getTmdbKeyPool(apiKey);
+  if (pool.length === 0) return { cast: [] };
   const detailsCacheKey = `tmdb:details:${mediaType}:${tmdbId}`;
   const cachedDetails = getCached<{ cast: string[]; youtubeId?: string }>(detailsCacheKey);
   if (cachedDetails) return cachedDetails;
 
-  const key = encodeURIComponent(apiKey.trim());
   try {
     const [videosRes, creditsRes] = await Promise.allSettled([
-      fetchTmdbJson<{
+      fetchTmdbWithPool<{
         results?: { site: string; type: string; key: string; name?: string; official?: boolean }[];
-      }>(`${TMDB_BASE}/${mediaType}/${tmdbId}/videos?api_key=${key}&include_adult=false`),
-      fetchTmdbJson<{ cast?: { name: string }[] }>(
-        `${TMDB_BASE}/${mediaType}/${tmdbId}/credits?api_key=${key}`
+      }>(
+        apiKey,
+        (activeKey) =>
+          `${TMDB_BASE}/${mediaType}/${tmdbId}/videos?api_key=${encodeURIComponent(activeKey)}&include_adult=false`
+      ),
+      fetchTmdbWithPool<{ cast?: { name: string }[] }>(
+        apiKey,
+        (activeKey) =>
+          `${TMDB_BASE}/${mediaType}/${tmdbId}/credits?api_key=${encodeURIComponent(activeKey)}`
       ),
     ]);
 
     let youtubeId: string | undefined;
-    if (videosRes.status === 'fulfilled' && Array.isArray(videosRes.value.results)) {
+    if (
+      videosRes.status === 'fulfilled' &&
+      videosRes.value &&
+      Array.isArray(videosRes.value.results)
+    ) {
       const safeYt = videosRes.value.results.filter(
         (v) => v.site === 'YouTube' && isTextFamilySafe(v.name)
       );
@@ -362,7 +464,9 @@ export async function fetchTmdbDetails(
     }
 
     const cast: string[] =
-      creditsRes.status === 'fulfilled' && Array.isArray(creditsRes.value.cast)
+      creditsRes.status === 'fulfilled' &&
+      creditsRes.value &&
+      Array.isArray(creditsRes.value.cast)
         ? creditsRes.value.cast.slice(0, 6).map((c) => c.name)
         : [];
 

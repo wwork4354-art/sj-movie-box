@@ -42,6 +42,7 @@ import {
   fetchAutoUpdatingTmdbCatalog,
   fetchTmdbDetails,
   getEffectiveTmdbApiKey,
+  getTmdbKeyPool,
 } from './utils/tmdb';
 import {
   extractYouTubeIdFromTrailer,
@@ -55,6 +56,7 @@ import {
   triggerNativeBrowserDownload,
 } from './utils/directDownload';
 import { resolveArchiveMp4Url, searchArchiveOrgSafe } from './utils/archive';
+import { reportMetadataSource, reportStreamSource } from './utils/apiOrchestrator';
 import { isApiCoolingDown } from './utils/resilientFetch';
 import { getEffectiveYoutubeApiKey, isMusicSearchQuery } from './utils/youtubeApi';
 import { AudiusMusicSection } from './components/AudiusMusicSection';
@@ -281,18 +283,18 @@ export default function App() {
     return () => window.removeEventListener('keydown', onKey);
   }, []);
 
-  // Auto-update catalog from TMDB whenever user has configured a key
+  // Auto-update catalog from TMDB whenever a key pool is available
   const loadTmdbCatalog = useCallback(
     async (apiKey: string, signal?: AbortSignal, forceRefresh = false) => {
-      const cleaned = apiKey.trim();
-      if (!cleaned) {
+      const pool = getTmdbKeyPool(apiKey);
+      if (pool.length === 0) {
         setTmdbItems([]);
         setTmdbStatus('fallback');
         return;
       }
       setTmdbStatus('loading');
       try {
-        const items = await fetchAutoUpdatingTmdbCatalog(cleaned, signal, forceRefresh);
+        const items = await fetchAutoUpdatingTmdbCatalog(apiKey.trim(), signal, forceRefresh);
         if (items.length > 0) {
           setTmdbItems(items);
           setTmdbStatus('live');
@@ -460,6 +462,25 @@ export default function App() {
     setPlayerQuality(preferences.defaultQuality);
     setPlayerLanguage(preferences.defaultLanguage);
     const initialYt = overrideYoutubeId || item.youtubeId;
+    reportMetadataSource(
+      item.source === 'tmdb'
+        ? 'TMDB'
+        : item.source === 'archive'
+          ? 'Archive.org'
+          : item.source === 'dailymotion'
+            ? 'Dailymotion'
+            : item.source === 'vimeo'
+              ? 'Vimeo HD'
+              : 'Catalog'
+    );
+    if (item.directVideoUrl) {
+      reportStreamSource(
+        item.source === 'archive' || item.archiveIdentifier ? 'Archive.org MP4' : 'Direct MP4'
+      );
+    } else if (item.playExactYoutube && initialYt) {
+      reportStreamSource('YouTube Curated');
+    }
+
     setPlayerSession({
       title: item.title,
       subtitle: `${item.year} · ${item.genre} · ${item.ageRating}`,
@@ -480,7 +501,7 @@ export default function App() {
       item.source === 'tmdb' &&
       item.tmdbId &&
       item.mediaType &&
-      preferences.tmdbApiKey.trim()
+      getTmdbKeyPool(preferences.tmdbApiKey).length > 0
     ) {
       void fetchTmdbDetails(preferences.tmdbApiKey, item.tmdbId, item.mediaType).then(
         (details) => {
@@ -499,6 +520,8 @@ export default function App() {
   const openArchivePlayer = (item: ArchiveItem, resolvedMp4Url: string) => {
     setPlayerQuality(preferences.defaultQuality);
     setPlayerLanguage(preferences.defaultLanguage);
+    reportMetadataSource('Archive.org');
+    reportStreamSource('Archive.org MP4');
     const mappedMedia: MediaItem = {
       id: item.id,
       title: item.title,
@@ -745,12 +768,9 @@ export default function App() {
     setSelectedMedia(null);
     setPlayerQuality(preferences.defaultQuality);
     setPlayerLanguage(preferences.defaultLanguage);
+    reportMetadataSource('Trakt');
 
     const trailerYtId = extractYouTubeIdFromTrailer(item.trailerUrl);
-    const searchQuery =
-      item.kind === 'show'
-        ? `${item.title} full episode`
-        : `${item.title}${item.year ? ` ${item.year}` : ''} full movie`;
 
     const mappedMedia: MediaItem = {
       id: `trakt-${item.kind}-${item.id}`,
@@ -786,9 +806,8 @@ export default function App() {
       subtitle: metaParts.join(' · '),
       overview: item.overview,
       youtubeId: trailerYtId,
-      customSearchQuery: searchQuery,
       mediaItem: mappedMedia,
-      initialMode: trailerYtId ? 'trailer' : 'full',
+      initialMode: 'full',
     });
   };
 
@@ -905,6 +924,8 @@ export default function App() {
     setSelectedMedia(null);
     setPlayerQuality(preferences.defaultQuality);
     setPlayerLanguage(preferences.defaultLanguage);
+    reportMetadataSource('YouTube Catalog');
+    reportStreamSource('YouTube');
     const meta = [video.durationLabel, video.viewCountLabel, video.channelTitle]
       .filter(Boolean)
       .join(' · ');
