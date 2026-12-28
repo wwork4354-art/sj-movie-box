@@ -5,6 +5,8 @@ import {
   BadgeCheck,
   Bookmark,
   Check,
+  ChevronLeft,
+  ChevronRight,
   Download,
   ExternalLink,
   Film,
@@ -122,6 +124,7 @@ export function VideoPlayerModal({
   const embedIframeRef = useRef<HTMLIFrameElement>(null);
   const hlsRef = useRef<Hls | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const matchingRowRef = useRef<HTMLDivElement>(null);
 
   const isMusicSession = Boolean(session.musicTrack);
   const isMusicSearch =
@@ -2195,16 +2198,46 @@ export function VideoPlayerModal({
           className="relative z-0 isolate mt-3 w-full shrink-0 border-t border-white/10 bg-[#0d0d12] px-3 py-3 sm:px-5"
         >
           <div className="mb-2 flex items-center justify-between gap-2">
-            <span className="text-[11px] font-semibold tracking-wide text-zinc-200 uppercase">
-              {officialPrintOnly && officialYtMatches.length > 0
-                ? `Official Prints (${displayedYtMatches.length})`
-                : `Matching Videos (${displayedYtMatches.length})`}
-            </span>
-            <span className="hidden text-[11px] text-zinc-500 sm:inline">
-              Verified studios &amp; official channels appear #1 first
-            </span>
+            <div className="flex items-center gap-2">
+              <span className="text-[11px] font-semibold tracking-wide text-zinc-200 uppercase">
+                {officialPrintOnly && officialYtMatches.length > 0
+                  ? `Official Prints (${displayedYtMatches.length})`
+                  : `Matching Videos (${displayedYtMatches.length})`}
+              </span>
+              <span className="hidden text-[11px] text-zinc-500 md:inline">
+                Ranked by YouTube relevance
+              </span>
+            </div>
+
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                aria-label="Scroll matching videos left"
+                title="Scroll left"
+                onClick={() =>
+                  matchingRowRef.current?.scrollBy({ left: -440, behavior: 'smooth' })
+                }
+                className="inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-md border border-white/15 bg-zinc-900 text-zinc-200 transition-colors hover:border-white/35 hover:bg-zinc-800 hover:text-white"
+              >
+                <ChevronLeft className="h-4 w-4" aria-hidden="true" />
+              </button>
+              <button
+                type="button"
+                aria-label="Scroll matching videos right"
+                title="Scroll right"
+                onClick={() =>
+                  matchingRowRef.current?.scrollBy({ left: 440, behavior: 'smooth' })
+                }
+                className="inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-md border border-white/15 bg-zinc-900 text-zinc-200 transition-colors hover:border-white/35 hover:bg-zinc-800 hover:text-white"
+              >
+                <ChevronRight className="h-4 w-4" aria-hidden="true" />
+              </button>
+            </div>
           </div>
-          <div className="cinema-scroll flex gap-2.5 overflow-x-auto pb-1">
+          <div
+            ref={matchingRowRef}
+            className="cinema-scroll flex gap-2.5 overflow-x-auto scroll-smooth pb-1"
+          >
             {displayedYtMatches.map((vid) => {
               const isPicked = selectedYtLongId === vid.videoId;
               return (

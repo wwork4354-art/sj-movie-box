@@ -161,34 +161,6 @@ export const OFFICIAL_VERIFIED_STUDIOS: { name: string; pattern: RegExp }[] = [
 const FAKE_OFFICIAL_CHANNEL_REGEX =
   /\b(fan|fans|fanmade|fan-made|reaction|reacts|roast|review|edits?|clipz+|status|memes?|parody|spoof|unofficial|tribute)\b/i;
 
-const SPAM_CLICKBAIT_TITLE_REGEX =
-  /\b(reaction|reacts|review|explained|ending\s*explained|roast|prank|spoof|parody|fan\s*made|fan-made|fan\s*trailer|concept\s*trailer|#shorts|shorts|whatsapp\s*status|status\s*video|tiktok|reels?|leaked|camrip|hdcam|tribute|mashup|screen\s*record|how\s*to\s*download|free\s*download|download\s*link|fake|meme|funny\s*dub|amv|gacha)\b/i;
-
-const GENERIC_QUERY_WORDS = new Set([
-  'full',
-  'movie',
-  'movies',
-  'episode',
-  'episodes',
-  'hd',
-  '4k',
-  '1080p',
-  'hindi',
-  'urdu',
-  'dubbed',
-  'official',
-  'trailer',
-  'new',
-  'latest',
-  'stream',
-  'live',
-  'video',
-  'the',
-  'and',
-  'for',
-  'with',
-]);
-
 export function matchOfficialStudio(channelTitle: string): string | null {
   for (const studio of OFFICIAL_VERIFIED_STUDIOS) {
     if (studio.pattern.test(channelTitle)) {
@@ -199,65 +171,6 @@ export function matchOfficialStudio(channelTitle: string): string | null {
     return 'Official Channel';
   }
   return null;
-}
-
-function scoreYouTubeCandidate(
-  video: YouTubeLongVideo,
-  baseQuery: string,
-  options?: { isMusic?: boolean; isTrailer?: boolean; isNews?: boolean }
-): number {
-  let score = 0;
-  const titleLower = video.title.toLowerCase();
-  const channelLower = video.channelTitle.toLowerCase();
-
-  // 1. Official / Verified Studio priority
-  if (video.isOfficialVerified) {
-    score += video.officialStudio === 'Official Channel' ? 620 : 1000;
-  }
-
-  // 2. Title quality & exact match signals
-  if (/\bofficial\b/i.test(titleLower)) score += 120;
-  if (/\b(4k|2160p|1080p|full\s*hd|uhd)\b/i.test(titleLower)) score += 65;
-  if (/\b(full\s*movie|full\s*episode)\b/i.test(titleLower)) score += 80;
-
-  // Query keyword overlap so mismatched titles sink quickly
-  const queryWords = baseQuery
-    .toLowerCase()
-    .split(/[^a-z0-9]+/)
-    .filter((w) => w.length >= 2 && !GENERIC_QUERY_WORDS.has(w));
-  if (queryWords.length > 0) {
-    let matches = 0;
-    for (const w of queryWords) {
-      if (titleLower.includes(w) || channelLower.includes(w)) matches += 1;
-    }
-    const ratio = matches / queryWords.length;
-    score += Math.round(ratio * 160);
-    if (ratio === 0) score -= 220;
-  }
-
-  // 3. Duration sanity (prefer real full-length prints for movies/shows)
-  const isLongFormQuery = !options?.isMusic && !options?.isTrailer && !options?.isNews;
-  if (isLongFormQuery && video.durationSeconds) {
-    if (video.durationSeconds >= 3600) score += 110;
-    else if (video.durationSeconds >= 1800) score += 85;
-    else if (video.durationSeconds < 120) score -= 350;
-    else if (video.durationSeconds < 300) score -= 180;
-  }
-
-  // 4. Genuine popularity tie-breaker (logarithmic)
-  if (video.viewCount && video.viewCount > 0) {
-    score += Math.min(100, Math.round(Math.log10(video.viewCount + 1) * 16));
-  }
-
-  // 5. Heavy penalty for spam / clickbait / fake uploads
-  if (SPAM_CLICKBAIT_TITLE_REGEX.test(titleLower) && !SPAM_CLICKBAIT_TITLE_REGEX.test(baseQuery.toLowerCase())) {
-    score -= 450;
-  }
-  if (FAKE_OFFICIAL_CHANNEL_REGEX.test(channelLower)) {
-    score -= 320;
-  }
-
-  return score;
 }
 
 function detectYouTubeDefinitionLabel(title: string, apiDefinition?: string): string | undefined {
@@ -304,10 +217,10 @@ async function fetchVideoDetailsBatch(
 }
 
 /**
- * Simple, direct YouTube Data API v3 search (`maxResults=20`, `type=video`, `safeSearch=strict`).
- * Returns up to 20 playable family-safe videos WITHOUT over-strict view-count, duration, or
- * title-rejection filters so every movie, drama, song, naat, qawwali, and cartoon plays smoothly.
- * Fetches `contentDetails,statistics,status` solely to enrich duration/views/embed metadata.
+ * Direct YouTube Data API v3 search using true YouTube relevance ranking
+ * (`order=relevance`, `type=video`, `videoEmbeddable=true`, `videoSyndicated=true`, `safeSearch=strict`).
+ * Does NOT whitelist/blacklist regular uploaders so the highest-view, most relevant
+ * full movies appear #1 just like on YouTube.
  */
 export async function searchYouTubeLongVideos(
   query: string,
@@ -331,7 +244,7 @@ export async function searchYouTubeLongVideos(
 
   const count = Math.min(Math.max(1, maxResults), 25);
   const videoCategoryId = options?.videoCategoryId;
-  const cacheKey = `yt:v11:${hashKeyPart(cleanedKey)}:${count}:${videoCategoryId ?? 'all'}:${baseQuery.toLowerCase()}`;
+  const cacheKey = `yt:v12:${hashKeyPart(cleanedKey)}:${count}:${videoCategoryId ?? 'all'}:${baseQuery.toLowerCase()}`;
   const cached = getCached<YouTubeLongVideo[]>(cacheKey);
   if (cached && cached.length > 0) {
     return { videos: cached };
@@ -341,6 +254,7 @@ export async function searchYouTubeLongVideos(
     const params = new URLSearchParams({
       part: 'snippet',
       type: 'video',
+      order: 'relevance',
       videoEmbeddable: 'true',
       videoSyndicated: 'true',
       safeSearch: 'strict',
@@ -441,18 +355,7 @@ export async function searchYouTubeLongVideos(
       });
     }
 
-    const isMusic = Boolean(options?.isMusic || isMusicSearchQuery(baseQuery));
-    const isTrailer = /\b(trailer|teaser)\b/i.test(baseQuery);
-    const isNews = /\b(news|live\s*stream|headlines)\b/i.test(baseQuery);
-
-    enriched.sort((a, b) => {
-      const scoreDiff =
-        scoreYouTubeCandidate(b, baseQuery, { isMusic, isTrailer, isNews }) -
-        scoreYouTubeCandidate(a, baseQuery, { isMusic, isTrailer, isNews });
-      if (scoreDiff !== 0) return scoreDiff;
-      return (b.viewCount ?? 0) - (a.viewCount ?? 0);
-    });
-
+    // Preserve true YouTube order=relevance ranking without blocking or demoting regular uploaders
     const finalVideos = enriched.slice(0, count);
     if (finalVideos.length > 0) {
       setCached(cacheKey, finalVideos, YT_CACHE_TTL);
