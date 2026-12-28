@@ -69,6 +69,10 @@ import {
   searchVimeoSafeVideos,
 } from '../utils/vimeo';
 import { fetchOmdbByTitle, type OmdbDetails } from '../utils/omdb';
+import {
+  fetchWatchmodeAvailability,
+  type WatchmodeAvailabilityResult,
+} from '../utils/watchmode';
 import { cleanRequestedTitle } from '../utils/titleMatch';
 import { isMusicSearchQuery, searchYouTubeLongVideos } from '../utils/youtubeApi';
 import { DownloadModal, type DownloadModalTarget } from './DownloadModal';
@@ -80,6 +84,7 @@ interface VideoPlayerModalProps {
   vimeoToken: string;
   jamendoClientId?: string;
   omdbApiKey?: string;
+  watchmodeApiKey?: string;
   sjDownloaderUrl?: string;
   quality: QualityOption;
   languageCode: string;
@@ -99,6 +104,7 @@ export function VideoPlayerModal({
   vimeoToken,
   jamendoClientId,
   omdbApiKey,
+  watchmodeApiKey,
   sjDownloaderUrl,
   quality,
   languageCode,
@@ -190,6 +196,8 @@ export function VideoPlayerModal({
   const [audioMode, setAudioMode] = useState<AudioQualityMode>('original');
   const [aspectMode, setAspectMode] = useState<AspectRatioMode>('16:9');
   const [omdbDetails, setOmdbDetails] = useState<OmdbDetails | null>(null);
+  const [watchmodeAvailability, setWatchmodeAvailability] =
+    useState<WatchmodeAvailabilityResult | null>(null);
   const [downloadingDirect, setDownloadingDirect] = useState(false);
   const [downloadToast, setDownloadToast] = useState<string | null>(null);
   const [downloadModalTarget, setDownloadModalTarget] = useState<DownloadModalTarget | null>(null);
@@ -774,6 +782,26 @@ export function VideoPlayerModal({
     );
     return () => controller.abort();
   }, [requestedExactTitle, session.title, session.mediaItem?.year, session.isCustomStream, isMusicSession, isMusicSearch, omdbApiKey]);
+
+  // Fetch official streaming availability via Watchmode API alongside the built-in player
+  useEffect(() => {
+    if (session.isCustomStream || isMusicSession || isMusicSearch) {
+      setWatchmodeAvailability(null);
+      return;
+    }
+    const target = requestedExactTitle || session.title;
+    if (!target.trim()) {
+      setWatchmodeAvailability(null);
+      return;
+    }
+    const controller = new AbortController();
+    void fetchWatchmodeAvailability(target, watchmodeApiKey, controller.signal).then((res) => {
+      if (!controller.signal.aborted) {
+        setWatchmodeAvailability(res);
+      }
+    });
+    return () => controller.abort();
+  }, [requestedExactTitle, session.title, session.isCustomStream, isMusicSession, isMusicSearch, watchmodeApiKey]);
 
   const buildDmQueryForTitle = () => {
     const base = requestedExactTitle || cleanRequestedTitle(session.title);
@@ -1442,6 +1470,38 @@ export function VideoPlayerModal({
           </button>
         </div>
       </div>
+
+      {/* Watchmode Official Streaming Availability Bar */}
+      {watchmodeAvailability && watchmodeAvailability.sources.length > 0 ? (
+        <div className="shrink-0 border-b border-white/10 bg-[#0b0b10] px-3 py-1.5 sm:px-5">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="mr-1 text-[10px] font-semibold uppercase tracking-wide text-zinc-400">
+              Where to Stream:
+            </span>
+            {watchmodeAvailability.sources.slice(0, 6).map((src) => (
+              <a
+                key={`${src.sourceId}-${src.type}`}
+                href={src.webUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[10px] font-medium transition-opacity hover:opacity-85 ${
+                  src.type === 'free'
+                    ? 'border-emerald-400/40 bg-emerald-500/15 text-emerald-200'
+                    : src.type === 'sub'
+                      ? 'border-sky-400/40 bg-sky-500/15 text-sky-200'
+                      : src.type === 'rent'
+                        ? 'border-amber-400/40 bg-amber-500/15 text-amber-200'
+                        : 'border-white/15 bg-zinc-900 text-zinc-200'
+                }`}
+              >
+                <span>{src.name}</span>
+                <span className="opacity-75">· {src.typeLabel}</span>
+                <ExternalLink className="h-2.5 w-2.5" aria-hidden="true" />
+              </a>
+            ))}
+          </div>
+        </div>
+      ) : null}
 
       {/* Mode Switcher Bar: Watch Full Movie / Full Episode vs Official Trailer vs Direct MP4 */}
       {showModeSwitcher ? (

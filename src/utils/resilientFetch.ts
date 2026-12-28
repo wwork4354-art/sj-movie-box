@@ -25,7 +25,10 @@ export type ResilientApiName =
   | 'radio'
   | 'gutendex'
   | 'openlibrary'
-  | 'nasa';
+  | 'nasa'
+  | 'trakt'
+  | 'watchmode'
+  | 'news';
 
 const COOLDOWN_PREFIX = 'sj_api_cooldown_v1:';
 const DEFAULT_TIMEOUT_MS = 4000;

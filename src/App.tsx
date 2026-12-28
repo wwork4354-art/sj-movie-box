@@ -15,6 +15,7 @@ import type {
   AuthUser,
   DailymotionVideo,
   JikanAnime,
+  LiveNewsChannel,
   MediaCategory,
   MediaItem,
   MusicTrack,
@@ -22,6 +23,7 @@ import type {
   PlayerSession,
   PixabayVideo,
   QualityOption,
+  TraktItem,
   TvmazeShow,
   UserPreferences,
   VaultEntry,
@@ -41,7 +43,12 @@ import {
   fetchTmdbDetails,
   getEffectiveTmdbApiKey,
 } from './utils/tmdb';
+import {
+  extractYouTubeIdFromTrailer,
+  getEffectiveTraktClientId,
+} from './utils/trakt';
 import { getEffectiveVimeoToken } from './utils/vimeo';
+import { getEffectiveWatchmodeApiKey } from './utils/watchmode';
 import {
   findArchiveDirectMp4ForTitle,
   sanitizeDownloadFilename,
@@ -73,6 +80,7 @@ import { JamendoMusicSection } from './components/JamendoMusicSection';
 import { JikanAnimeModal } from './components/JikanAnimeModal';
 import { JikanAnimeSection } from './components/JikanAnimeSection';
 import { LibriVoxSection } from './components/LibriVoxSection';
+import { LiveNewsSection } from './components/LiveNewsSection';
 import { LiveRadioSection } from './components/LiveRadioSection';
 import { MediaDetailModal } from './components/MediaDetailModal';
 import { MediaRow } from './components/MediaRow';
@@ -83,6 +91,7 @@ import { OwnerAdminDashboardModal, OwnerPinModal } from './components/OwnerAdmin
 import { PixabaySection } from './components/PixabaySection';
 import { QuranTilawatSection } from './components/QuranTilawatSection';
 import { SettingsView } from './components/SettingsView';
+import { TraktTrendingSection } from './components/TraktTrendingSection';
 import { TVmazeSection } from './components/TVmazeSection';
 import { TVmazeShowModal } from './components/TVmazeShowModal';
 import { UserProfileModal } from './components/UserProfileModal';
@@ -106,6 +115,8 @@ const DEFAULT_PREFS: UserPreferences = {
   omdbApiKey: getEffectiveOmdbApiKey(),
   pixabayApiKey: '',
   freesoundApiKey: '',
+  traktClientId: '',
+  watchmodeApiKey: '',
   sjDownloaderUrl: '',
   defaultQuality: '1080p Full HD',
   defaultLanguage: 'ur',
@@ -730,6 +741,70 @@ export default function App() {
     });
   };
 
+  const openTraktPlayer = (item: TraktItem) => {
+    setSelectedMedia(null);
+    setPlayerQuality(preferences.defaultQuality);
+    setPlayerLanguage(preferences.defaultLanguage);
+
+    const trailerYtId = extractYouTubeIdFromTrailer(item.trailerUrl);
+    const searchQuery =
+      item.kind === 'show'
+        ? `${item.title} full episode`
+        : `${item.title}${item.year ? ` ${item.year}` : ''} full movie`;
+
+    const mappedMedia: MediaItem = {
+      id: `trakt-${item.kind}-${item.id}`,
+      tmdbId: item.tmdbId,
+      mediaType: item.kind === 'show' ? 'tv' : 'movie',
+      title: item.title,
+      category: item.kind === 'show' ? 'series' : 'movie',
+      year: item.year || new Date().getFullYear(),
+      rating: item.rating || 7.5,
+      duration: item.runtime ? `${item.runtime} min` : item.kind === 'show' ? 'Series' : 'Feature',
+      genre: item.genres.slice(0, 2).join(' · ') || (item.kind === 'show' ? 'TV Show' : 'Movie'),
+      language: 'Multi Language',
+      ageRating: item.certification || 'PG',
+      overview: item.overview,
+      cast: [],
+      posterUrl: item.posterUrl,
+      accentTone: item.accentTone || 'crimson',
+      youtubeId: trailerYtId,
+      source: 'curated',
+    };
+
+    const metaParts = [
+      item.kind === 'show' ? 'Trakt Trending Show' : 'Trakt Trending Movie',
+      item.year ? String(item.year) : null,
+      item.rating > 0 ? `★ ${item.rating.toFixed(1)}` : null,
+      typeof item.watchers === 'number' && item.watchers > 0
+        ? `${item.watchers.toLocaleString()} watching`
+        : null,
+    ].filter(Boolean);
+
+    setPlayerSession({
+      title: item.title,
+      subtitle: metaParts.join(' · '),
+      overview: item.overview,
+      youtubeId: trailerYtId,
+      customSearchQuery: searchQuery,
+      mediaItem: mappedMedia,
+      initialMode: trailerYtId ? 'trailer' : 'full',
+    });
+  };
+
+  const openLiveNewsPlayer = (channel: LiveNewsChannel) => {
+    setSelectedMedia(null);
+    setPlayerQuality(preferences.defaultQuality);
+    setPlayerLanguage(preferences.defaultLanguage);
+    setPlayerSession({
+      title: channel.name,
+      subtitle: `${channel.region} · ${channel.language} · 24/7 Live News`,
+      overview: channel.tagline,
+      customSearchQuery: channel.youtubeQuery,
+      initialMode: 'full',
+    });
+  };
+
   const openJikanPlayer = (
     anime: JikanAnime,
     mode: 'episodes' | 'trailer' | 'archive' = 'episodes'
@@ -1034,8 +1109,52 @@ export default function App() {
                   onNotify={showToast}
                 />
               </div>
+            ) : globalCategory === 'trakt_trending' ? (
+              <div className="mx-auto max-w-[1440px] space-y-10 py-6">
+                <TraktTrendingSection
+                  defaultTab="movies"
+                  traktClientId={getEffectiveTraktClientId(preferences.traktClientId)}
+                  watchmodeApiKey={getEffectiveWatchmodeApiKey(preferences.watchmodeApiKey)}
+                  tmdbApiKey={getEffectiveTmdbApiKey(preferences.tmdbApiKey)}
+                  onPlayItem={openTraktPlayer}
+                  onNotify={showToast}
+                />
+                {!getEffectiveTraktClientId(preferences.traktClientId) ? (
+                  <div className="mx-4 rounded-2xl border border-white/10 bg-[#121216] p-6 text-center sm:mx-6 lg:mx-10">
+                    <h2 className="font-display text-lg font-bold text-white">
+                      Trakt.tv Live Trending
+                    </h2>
+                    <p className="mx-auto mt-1 max-w-lg text-xs text-zinc-400 sm:text-sm">
+                      Live Trakt trending rankings and ratings will appear automatically once{' '}
+                      <code className="font-mono text-zinc-200">VITE_TRAKT_CLIENT_ID</code> is configured. Enjoy the full catalog below in the meantime!
+                    </p>
+                  </div>
+                ) : null}
+                <GlobalCategoryFeed
+                  category={
+                    GLOBAL_CATEGORY_TABS.find((t) => t.id === 'movies') ??
+                    GLOBAL_CATEGORY_TABS[1]
+                  }
+                  youtubeApiKey={getEffectiveYoutubeApiKey(preferences.youtubeApiKey)}
+                  onPlayYouTubeVideo={openCategoryYouTubePlayer}
+                  onPlayDailymotionVideo={openDailymotionPlayer}
+                  onOpenSearchPlayer={(q, isMusic) =>
+                    openYouTubeSearchPlayer(q, { isMusic })
+                  }
+                  onPlayArchiveItem={openArchivePlayer}
+                  onPlayAudiusTrack={handlePlayAudiusTrack}
+                />
+              </div>
             ) : globalCategory === 'tv_shows' ? (
               <div className="mx-auto max-w-[1440px] space-y-10 py-6">
+                <TraktTrendingSection
+                  defaultTab="shows"
+                  traktClientId={getEffectiveTraktClientId(preferences.traktClientId)}
+                  watchmodeApiKey={getEffectiveWatchmodeApiKey(preferences.watchmodeApiKey)}
+                  tmdbApiKey={getEffectiveTmdbApiKey(preferences.tmdbApiKey)}
+                  onPlayItem={openTraktPlayer}
+                  onNotify={showToast}
+                />
                 <TVmazeSection
                   onSelectShow={(show) => setSelectedTvmazeShow(show)}
                   onPlayShowYouTube={(q) => openYouTubeSearchPlayer(q)}
@@ -1085,6 +1204,14 @@ export default function App() {
               </div>
             ) : globalCategory === 'movies' ? (
               <div className="mx-auto max-w-[1440px] space-y-10 py-6">
+                <TraktTrendingSection
+                  defaultTab="movies"
+                  traktClientId={getEffectiveTraktClientId(preferences.traktClientId)}
+                  watchmodeApiKey={getEffectiveWatchmodeApiKey(preferences.watchmodeApiKey)}
+                  tmdbApiKey={getEffectiveTmdbApiKey(preferences.tmdbApiKey)}
+                  onPlayItem={openTraktPlayer}
+                  onNotify={showToast}
+                />
                 <GlobalCategoryFeed
                   category={
                     GLOBAL_CATEGORY_TABS.find((t) => t.id === 'movies') ??
@@ -1161,6 +1288,11 @@ export default function App() {
                 activeTrackId={activeAudiusTrack?.id}
                 isPlaying={audiusIsPlaying}
                 onPlayAudioTrack={handlePlayAudiusTrack}
+                onNotify={showToast}
+              />
+            ) : globalCategory === 'live_news' ? (
+              <LiveNewsSection
+                onPlayChannel={openLiveNewsPlayer}
                 onNotify={showToast}
               />
             ) : globalCategory === 'live_radio' ? (
@@ -1615,6 +1747,7 @@ export default function App() {
           vimeoToken={getEffectiveVimeoToken(preferences.vimeoToken)}
           jamendoClientId={getEffectiveJamendoClientId(preferences.jamendoClientId)}
           omdbApiKey={getEffectiveOmdbApiKey(preferences.omdbApiKey)}
+          watchmodeApiKey={getEffectiveWatchmodeApiKey(preferences.watchmodeApiKey)}
           sjDownloaderUrl={preferences.sjDownloaderUrl}
           quality={playerQuality}
           languageCode={playerLanguage}

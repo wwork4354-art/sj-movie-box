@@ -90,6 +90,9 @@ export const TRUSTED_MEDIA_DOMAINS: readonly string[] = [
   'openlibrary.org',
   'covers.openlibrary.org',
   'nasa.gov',
+  'trakt.tv',
+  'watchmode.com',
+  'rss2json.com',
 ];
 
 const BUILTIN_SAFE_DEMO_URLS = new Set<string>([

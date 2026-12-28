@@ -3,6 +3,7 @@ import {
   CheckCircle2,
   ExternalLink,
   Film,
+  Flame,
   Image as ImageIcon,
   KeyRound,
   Link2,
@@ -43,6 +44,16 @@ import {
   hasEnvFreesoundApiKey,
   verifyFreesoundApiKey,
 } from '../utils/freesound';
+import {
+  getEffectiveTraktClientId,
+  hasEnvTraktClientId,
+  verifyTraktClientId,
+} from '../utils/trakt';
+import {
+  getEffectiveWatchmodeApiKey,
+  hasEnvWatchmodeApiKey,
+  verifyWatchmodeApiKey,
+} from '../utils/watchmode';
 import {
   getEffectiveTmdbApiKey,
   hasEnvTmdbApiKey,
@@ -163,6 +174,24 @@ function AdminApiSettingsPanel({
   } | null>(null);
   const envHasFreesoundKey = hasEnvFreesoundApiKey();
   const effectiveFreesoundKey = getEffectiveFreesoundApiKey(preferences.freesoundApiKey);
+
+  const [traktDraft, setTraktDraft] = useState(preferences.traktClientId ?? '');
+  const [traktTesting, setTraktTesting] = useState(false);
+  const [traktTestResult, setTraktTestResult] = useState<{
+    ok: boolean;
+    message: string;
+  } | null>(null);
+  const envHasTraktKey = hasEnvTraktClientId();
+  const effectiveTraktKey = getEffectiveTraktClientId(preferences.traktClientId);
+
+  const [watchmodeDraft, setWatchmodeDraft] = useState(preferences.watchmodeApiKey ?? '');
+  const [watchmodeTesting, setWatchmodeTesting] = useState(false);
+  const [watchmodeTestResult, setWatchmodeTestResult] = useState<{
+    ok: boolean;
+    message: string;
+  } | null>(null);
+  const envHasWatchmodeKey = hasEnvWatchmodeApiKey();
+  const effectiveWatchmodeKey = getEffectiveWatchmodeApiKey(preferences.watchmodeApiKey);
 
   const [downloaderUrlDraft, setDownloaderUrlDraft] = useState(
     preferences.sjDownloaderUrl ?? ''
@@ -342,6 +371,36 @@ function AdminApiSettingsPanel({
     const res = await verifyFreesoundApiKey(keyToVerify);
     setFreesoundTestResult(res);
     setFreesoundTesting(false);
+  };
+
+  const handleSaveAndTestTrakt = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleaned = traktDraft.trim();
+    onUpdatePreferences({ ...preferences, traktClientId: cleaned });
+    const keyToVerify = getEffectiveTraktClientId(cleaned);
+    if (!keyToVerify) {
+      setTraktTestResult({ ok: true, message: 'Cleared custom Trakt.tv Client ID.' });
+      return;
+    }
+    setTraktTesting(true);
+    const res = await verifyTraktClientId(keyToVerify);
+    setTraktTestResult(res);
+    setTraktTesting(false);
+  };
+
+  const handleSaveAndTestWatchmode = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleaned = watchmodeDraft.trim();
+    onUpdatePreferences({ ...preferences, watchmodeApiKey: cleaned });
+    const keyToVerify = getEffectiveWatchmodeApiKey(cleaned);
+    if (!keyToVerify) {
+      setWatchmodeTestResult({ ok: true, message: 'Cleared custom Watchmode API key.' });
+      return;
+    }
+    setWatchmodeTesting(true);
+    const res = await verifyWatchmodeApiKey(keyToVerify);
+    setWatchmodeTestResult(res);
+    setWatchmodeTesting(false);
   };
 
   return (
@@ -929,6 +988,158 @@ function AdminApiSettingsPanel({
         {freesoundTestResult ? (
           <p className={`text-xs ${freesoundTestResult.ok ? 'text-emerald-400' : 'text-amber-300'}`}>
             {freesoundTestResult.message}
+          </p>
+        ) : null}
+      </section>
+
+      {/* Trakt.tv API v2 Configuration (Trending Movies & TV Shows) */}
+      <section className="space-y-4 rounded-2xl border border-white/10 bg-[#121216] p-5 sm:p-6">
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+          <div className="space-y-1">
+            <h2 className="font-display flex items-center gap-2 text-lg font-semibold text-white">
+              <Flame className="h-5 w-5 text-[#e50914]" aria-hidden="true" />
+              Trakt.tv API (Trending Movies &amp; Shows)
+            </h2>
+            <p className="max-w-xl text-sm text-zinc-400">
+              Unlocks real-time trending movies, trending TV shows, ratings, watcher counts, and search. Reads{' '}
+              <code className="font-mono text-zinc-200">VITE_TRAKT_CLIENT_ID</code> automatically if configured.
+            </p>
+          </div>
+          <a
+            href="https://trakt.tv/oauth/applications"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="inline-flex min-h-[38px] shrink-0 items-center gap-1.5 rounded-lg border border-white/15 bg-zinc-900 px-3 text-xs font-medium text-zinc-200 transition-colors hover:bg-zinc-800"
+          >
+            <span>Get Client ID</span>
+            <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+          </a>
+        </div>
+
+        <form onSubmit={(e) => void handleSaveAndTestTrakt(e)} className="space-y-3">
+          <label htmlFor="trakt-client-id" className="block text-xs font-medium text-zinc-300">
+            Trakt.tv Client ID (Optional)
+          </label>
+          <div className="flex flex-col gap-2.5 sm:flex-row">
+            <input
+              id="trakt-client-id"
+              type="password"
+              autoComplete="off"
+              value={traktDraft}
+              onChange={(e) => setTraktDraft(e.target.value)}
+              placeholder={
+                envHasTraktKey
+                  ? 'Loaded from VITE_TRAKT_CLIENT_ID'
+                  : 'Paste Trakt.tv Client ID...'
+              }
+              className="min-h-[44px] flex-1 rounded-lg border border-white/10 bg-zinc-950 px-3.5 font-mono text-sm text-white placeholder-zinc-500 focus:border-[#e50914] focus:outline-none"
+            />
+            <button
+              type="submit"
+              disabled={traktTesting}
+              className="inline-flex min-h-[44px] shrink-0 cursor-pointer items-center justify-center gap-2 rounded-lg bg-[#e50914] px-5 text-sm font-semibold text-white transition-colors hover:bg-[#c80711] disabled:opacity-60"
+            >
+              {traktTesting ? <RefreshCw className="h-4 w-4 animate-spin" aria-hidden="true" /> : null}
+              <span>{traktTesting ? 'Checking...' : 'Save & Verify'}</span>
+            </button>
+          </div>
+        </form>
+
+        <p className="border-t border-white/5 pt-3 text-xs text-zinc-400">
+          Status:{' '}
+          <span className="font-medium text-zinc-200">
+            {effectiveTraktKey
+              ? envHasTraktKey && !preferences.traktClientId
+                ? 'Active via VITE_TRAKT_CLIENT_ID'
+                : 'Active via custom Trakt Client ID'
+              : 'Not configured (optional)'}
+          </span>
+          {effectiveTraktKey ? (
+            <span className="ml-2 font-mono text-[11px] text-zinc-500">
+              ({maskApiKey(effectiveTraktKey)})
+            </span>
+          ) : null}
+        </p>
+
+        {traktTestResult ? (
+          <p className={`text-xs ${traktTestResult.ok ? 'text-emerald-400' : 'text-amber-300'}`}>
+            {traktTestResult.message}
+          </p>
+        ) : null}
+      </section>
+
+      {/* Watchmode API v1 Configuration (Streaming Availability) */}
+      <section className="space-y-4 rounded-2xl border border-white/10 bg-[#121216] p-5 sm:p-6">
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+          <div className="space-y-1">
+            <h2 className="font-display flex items-center gap-2 text-lg font-semibold text-white">
+              <Tv className="h-5 w-5 text-sky-400" aria-hidden="true" />
+              Watchmode API (Streaming Availability)
+            </h2>
+            <p className="max-w-xl text-sm text-zinc-400">
+              Shows official platforms (subscription, free, rent, buy) where movies &amp; TV shows are available alongside the built-in player. Reads{' '}
+              <code className="font-mono text-zinc-200">VITE_WATCHMODE_API_KEY</code> automatically if configured.
+            </p>
+          </div>
+          <a
+            href="https://api.watchmode.com/"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="inline-flex min-h-[38px] shrink-0 items-center gap-1.5 rounded-lg border border-white/15 bg-zinc-900 px-3 text-xs font-medium text-zinc-200 transition-colors hover:bg-zinc-800"
+          >
+            <span>Get API Key</span>
+            <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+          </a>
+        </div>
+
+        <form onSubmit={(e) => void handleSaveAndTestWatchmode(e)} className="space-y-3">
+          <label htmlFor="watchmode-api-key" className="block text-xs font-medium text-zinc-300">
+            Watchmode API Key (Optional)
+          </label>
+          <div className="flex flex-col gap-2.5 sm:flex-row">
+            <input
+              id="watchmode-api-key"
+              type="password"
+              autoComplete="off"
+              value={watchmodeDraft}
+              onChange={(e) => setWatchmodeDraft(e.target.value)}
+              placeholder={
+                envHasWatchmodeKey
+                  ? 'Loaded from VITE_WATCHMODE_API_KEY'
+                  : 'Paste Watchmode API key...'
+              }
+              className="min-h-[44px] flex-1 rounded-lg border border-white/10 bg-zinc-950 px-3.5 font-mono text-sm text-white placeholder-zinc-500 focus:border-sky-400 focus:outline-none"
+            />
+            <button
+              type="submit"
+              disabled={watchmodeTesting}
+              className="inline-flex min-h-[44px] shrink-0 cursor-pointer items-center justify-center gap-2 rounded-lg bg-[#e50914] px-5 text-sm font-semibold text-white transition-colors hover:bg-[#c80711] disabled:opacity-60"
+            >
+              {watchmodeTesting ? <RefreshCw className="h-4 w-4 animate-spin" aria-hidden="true" /> : null}
+              <span>{watchmodeTesting ? 'Checking...' : 'Save & Verify'}</span>
+            </button>
+          </div>
+        </form>
+
+        <p className="border-t border-white/5 pt-3 text-xs text-zinc-400">
+          Status:{' '}
+          <span className="font-medium text-zinc-200">
+            {effectiveWatchmodeKey
+              ? envHasWatchmodeKey && !preferences.watchmodeApiKey
+                ? 'Active via VITE_WATCHMODE_API_KEY'
+                : 'Active via custom Watchmode API key'
+              : 'Not configured (optional)'}
+          </span>
+          {effectiveWatchmodeKey ? (
+            <span className="ml-2 font-mono text-[11px] text-zinc-500">
+              ({maskApiKey(effectiveWatchmodeKey)})
+            </span>
+          ) : null}
+        </p>
+
+        {watchmodeTestResult ? (
+          <p className={`text-xs ${watchmodeTestResult.ok ? 'text-emerald-400' : 'text-amber-300'}`}>
+            {watchmodeTestResult.message}
           </p>
         ) : null}
       </section>

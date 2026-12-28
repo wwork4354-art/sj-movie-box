@@ -6,9 +6,11 @@ import {
   BookOpen,
   Clapperboard,
   Film,
+  Flame,
   LayoutGrid,
   Music,
   Music2,
+  Newspaper,
   Radio,
   Rocket,
   Sparkles,
@@ -21,6 +23,7 @@ import {
 export type GlobalCategoryId =
   | 'all'
   | 'movies'
+  | 'trakt_trending'
   | 'tv_shows'
   | 'dramas'
   | 'archive_vault'
@@ -33,6 +36,7 @@ export type GlobalCategoryId =
   | 'naat_qawwali'
   | 'quran_tilawat'
   | 'live_radio'
+  | 'live_news'
   | 'cartoons'
   | 'anime'
   | 'rhymes';
@@ -63,6 +67,14 @@ export const GLOBAL_CATEGORY_TABS: GlobalCategoryDefinition[] = [
     query: 'Bollywood Hollywood South Indian full movie Hindi dubbed 4K Full HD',
     subtitle: 'Bollywood, Hollywood, South Indian, Punjabi, Korean & world full movies in 4K / Full HD',
     Icon: Film,
+  },
+  {
+    id: 'trakt_trending',
+    label: 'Trakt Trending',
+    shortLabel: 'Trakt',
+    query: '',
+    subtitle: 'Live global trending movies & TV shows with ratings, watcher counts & Watchmode availability',
+    Icon: Flame,
   },
   {
     id: 'tv_shows',
@@ -159,6 +171,14 @@ export const GLOBAL_CATEGORY_TABS: GlobalCategoryDefinition[] = [
     query: '',
     subtitle: 'Live Pakistani FM & top global radio stations via Radio Browser API',
     Icon: Radio,
+  },
+  {
+    id: 'live_news',
+    label: 'Live News & Headlines',
+    shortLabel: 'Live News',
+    query: '',
+    subtitle: 'Live Pakistani & world news TV (Geo, ARY, Samaa, Express, Al Jazeera) plus latest headlines',
+    Icon: Newspaper,
   },
   {
     id: 'cartoons',

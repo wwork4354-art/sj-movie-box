@@ -378,6 +378,65 @@ export interface FreesoundClip {
   pageUrl: string;
 }
 
+export interface TraktItem {
+  id: number;
+  kind: 'movie' | 'show';
+  title: string;
+  year: number | null;
+  slug: string;
+  imdbId?: string;
+  tmdbId?: number;
+  rating: number;
+  votes: number;
+  watchers?: number;
+  overview: string;
+  genres: string[];
+  runtime?: number | null;
+  certification?: string;
+  tagline?: string;
+  trailerUrl?: string;
+  posterUrl?: string;
+  accentTone?: 'amber' | 'crimson' | 'emerald' | 'indigo' | 'teal' | 'slate' | 'rose';
+}
+
+export interface WatchmodeSource {
+  sourceId: number;
+  name: string;
+  type: 'sub' | 'free' | 'buy' | 'rent' | 'tve' | 'other';
+  typeLabel: string;
+  region: string;
+  webUrl: string;
+  format?: string;
+  price?: number | null;
+}
+
+export interface NewsArticle {
+  id: string;
+  title: string;
+  source: string;
+  region: 'pakistan' | 'world';
+  category: string;
+  link: string;
+  pubDate: string;
+  timestampMs: number;
+  thumbnailUrl?: string;
+  summary: string;
+  contentText: string;
+  author?: string;
+  accentTone?: 'amber' | 'crimson' | 'emerald' | 'indigo' | 'teal' | 'slate' | 'rose';
+}
+
+export interface LiveNewsChannel {
+  id: string;
+  name: string;
+  shortName: string;
+  region: 'Pakistan' | 'World';
+  language: string;
+  tagline: string;
+  youtubeQuery: string;
+  accentClass: string;
+}
+
 export interface MusicTrack {
   id: string;
   title: string;
@@ -446,6 +505,8 @@ export interface UserPreferences {
   omdbApiKey?: string;
   pixabayApiKey?: string;
   freesoundApiKey?: string;
+  traktClientId?: string;
+  watchmodeApiKey?: string;
   sjDownloaderUrl?: string;
   defaultQuality: QualityOption;
   defaultLanguage: string;
