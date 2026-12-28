@@ -283,7 +283,14 @@ export interface GutendexBook {
   htmlUrl?: string;
   epubUrl?: string;
   textUrl?: string;
+  pdfUrl?: string;
   readUrl: string;
+  source?: 'gutendex' | 'openlibrary' | 'archive';
+  openLibraryKey?: string;
+  archiveId?: string;
+  description?: string;
+  firstPublishYear?: number;
+  editionCount?: number;
 }
 
 export interface NasaVideoItem {

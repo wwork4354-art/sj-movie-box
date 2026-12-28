@@ -281,38 +281,38 @@ export function VideoPlayerModal({
   const stageFrameClass = (() => {
     switch (aspectMode) {
       case '21:9':
-        return 'relative z-10 mx-auto flex aspect-[21/9] w-full max-w-[1440px] min-h-[300px] md:min-h-[420px] items-center justify-center overflow-hidden bg-black';
+        return 'relative mx-auto block aspect-[21/9] w-full max-w-[1440px] min-h-[300px] md:min-h-[420px] overflow-hidden bg-black';
       case '18:9':
-        return 'relative z-10 mx-auto flex aspect-[2/1] w-full max-w-[1440px] min-h-[320px] md:min-h-[440px] items-center justify-center overflow-hidden bg-black';
+        return 'relative mx-auto block aspect-[2/1] w-full max-w-[1440px] min-h-[320px] md:min-h-[440px] overflow-hidden bg-black';
       case '4:3':
-        return 'relative z-10 mx-auto flex aspect-[4/3] w-full max-w-[960px] min-h-[360px] md:min-h-[480px] items-center justify-center overflow-hidden bg-black';
+        return 'relative mx-auto block aspect-[4/3] w-full max-w-[960px] min-h-[360px] md:min-h-[480px] overflow-hidden bg-black';
       case '3:2':
-        return 'relative z-10 mx-auto flex aspect-[3/2] w-full max-w-[1080px] min-h-[360px] md:min-h-[480px] items-center justify-center overflow-hidden bg-black';
+        return 'relative mx-auto block aspect-[3/2] w-full max-w-[1080px] min-h-[360px] md:min-h-[480px] overflow-hidden bg-black';
       case '1:1':
-        return 'relative z-10 mx-auto flex aspect-square w-full max-w-[680px] min-h-[360px] md:min-h-[480px] items-center justify-center overflow-hidden bg-black';
+        return 'relative mx-auto block aspect-square w-full max-w-[680px] min-h-[360px] md:min-h-[480px] overflow-hidden bg-black';
       case '9:16':
-        return 'relative z-10 mx-auto flex aspect-[9/16] w-full max-w-[420px] min-h-[420px] md:min-h-[540px] items-center justify-center overflow-hidden bg-black';
+        return 'relative mx-auto block aspect-[9/16] w-full max-w-[420px] min-h-[420px] md:min-h-[540px] overflow-hidden bg-black';
       case 'zoom':
       case 'fit':
       case 'stretch':
-        return 'relative z-10 flex aspect-video w-full min-h-[380px] md:min-h-[500px] max-h-[82vh] items-center justify-center overflow-hidden bg-black';
+        return 'relative block aspect-video w-full min-h-[380px] md:min-h-[480px] max-h-[82vh] overflow-hidden bg-black';
       default:
-        return 'relative z-10 mx-auto flex aspect-video w-full max-w-[1360px] min-h-[380px] md:min-h-[500px] max-h-[80vh] items-center justify-center overflow-hidden bg-black';
+        return 'relative mx-auto block aspect-video w-full max-w-[1360px] min-h-[380px] md:min-h-[480px] overflow-hidden bg-black';
     }
   })();
 
-  const mediaScaleClass = (() => {
+  const mediaTransformClass = (() => {
     switch (aspectMode) {
       case 'zoom':
-        return 'h-full w-full min-h-[380px] md:min-h-[500px] scale-[1.34] transition-transform duration-300';
+        return 'scale-[1.34]';
       case '21:9':
-        return 'h-full w-full min-h-[300px] md:min-h-[420px] scale-[1.16] transition-transform duration-300';
+        return 'scale-[1.16]';
       case '18:9':
-        return 'h-full w-full min-h-[320px] md:min-h-[440px] scale-[1.08] transition-transform duration-300';
+        return 'scale-[1.08]';
       case 'stretch':
-        return 'h-full w-full min-h-[380px] md:min-h-[500px] scale-x-[1.12] scale-y-[1.12] transition-transform duration-300';
+        return 'scale-x-[1.12] scale-y-[1.12]';
       default:
-        return 'h-full w-full min-h-[380px] md:min-h-[500px] transition-transform duration-300';
+        return '';
     }
   })();
 
@@ -1933,31 +1933,40 @@ export function VideoPlayerModal({
             </div>
           ) : activeYtVideoId ? (
             <div className={stageFrameClass}>
-              <div className={mediaScaleClass}>
+              {mediaTransformClass ? (
+                <div className={`h-full w-full ${mediaTransformClass}`}>
+                  <YouTubeEmbedStage
+                    key={`${playMode}-${activeYtVideoId}`}
+                    videoId={activeYtVideoId}
+                    title={activeTitle}
+                    langCode={selectedLang.ytCode}
+                    vq={ytVqParam}
+                    onEmbedError={handleYouTubeEmbedError}
+                  />
+                </div>
+              ) : (
                 <YouTubeEmbedStage
-                  key={`${playMode}-${activeYtVideoId}-${selectedQuality.tier}-${selectedLang.ytCode}`}
+                  key={`${playMode}-${activeYtVideoId}`}
                   videoId={activeYtVideoId}
                   title={activeTitle}
                   langCode={selectedLang.ytCode}
                   vq={ytVqParam}
                   onEmbedError={handleYouTubeEmbedError}
                 />
-              </div>
+              )}
             </div>
           ) : iframeSrc ? (
             <div className={stageFrameClass}>
-              <div className={mediaScaleClass}>
-                <iframe
-                  ref={embedIframeRef}
-                  key={`${playMode}-${channelPreset}-${selectedQuality.tier}-${activeVimeoId ?? 'novimeo'}-${activeDmId ?? 'nodm'}-${selectedLang.ytCode}`}
-                  src={iframeSrc}
-                  title={activeTitle}
-                  allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
-                  referrerPolicy="strict-origin-when-cross-origin"
-                  allowFullScreen
-                  className="block h-full w-full min-h-[380px] border-0 bg-black md:min-h-[500px]"
-                />
-              </div>
+              <iframe
+                ref={embedIframeRef}
+                key={`${playMode}-${channelPreset}-${selectedQuality.tier}-${activeVimeoId ?? 'novimeo'}-${activeDmId ?? 'nodm'}-${selectedLang.ytCode}`}
+                src={iframeSrc}
+                title={activeTitle}
+                allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share; fullscreen"
+                referrerPolicy="strict-origin-when-cross-origin"
+                allowFullScreen
+                className={`relative z-20 block h-full w-full min-h-[380px] border-0 bg-black md:min-h-[480px] ${mediaTransformClass}`}
+              />
             </div>
           ) : (
             <div className="max-w-md space-y-3 px-6 text-center">
@@ -2015,14 +2024,7 @@ export function VideoPlayerModal({
             </div>
           ) : null}
 
-          {/* Floating crisp quality badge on player stage */}
-          <div className="pointer-events-none absolute right-3 top-3 z-20 hidden sm:inline-flex">
-            <span
-              className={`rounded border px-2 py-1 font-mono text-[10px] font-bold tracking-widest uppercase shadow-lg backdrop-blur-md ${qualityBadgeClass}`}
-            >
-              {selectedQuality.badge}
-            </span>
-          </div>
+          {/* Quality label removed from floating overlay over iframe so nothing obscures video rendering */}
 
           {streamError ? (
             <div className="relative z-10 mx-4 my-2 max-w-lg rounded-lg border border-red-500/30 bg-zinc-950/95 px-4 py-3 text-xs text-red-200">

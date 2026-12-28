@@ -48,8 +48,9 @@ export function LibriVoxSection({ onPlayAudioTrack, onNotify }: LibriVoxSectionP
     setLoading(true);
     setErrorMsg(null);
     setBlockedMsg(null);
+    setActiveBookId(null);
 
-    void searchLibriVoxBooks(activePreset.query, controller.signal, 12)
+    void searchLibriVoxBooks(activePreset.query, controller.signal, 24)
       .then((res) => {
         if (controller.signal.aborted) return;
         setBooks(res.books);
@@ -75,13 +76,14 @@ export function LibriVoxSection({ onPlayAudioTrack, onNotify }: LibriVoxSectionP
     setLoading(true);
     setBlockedMsg(null);
     setErrorMsg(null);
-    const res = await searchLibriVoxBooks(trimmed, undefined, 16);
+    setActiveBookId(null);
+    const res = await searchLibriVoxBooks(trimmed, undefined, 24);
     setBooks(res.books);
     setLoading(false);
     if (res.blockedReason) setBlockedMsg(res.blockedReason);
     else if (res.error) setErrorMsg(res.error);
     else if (res.books.length === 0) {
-      onNotify?.(`No free audiobooks matched "${trimmed}" on LibriVox.`);
+      onNotify?.(`No free audiobooks matched "${trimmed}". Try another title or author.`);
     }
   };
 
@@ -92,17 +94,17 @@ export function LibriVoxSection({ onPlayAudioTrack, onNotify }: LibriVoxSectionP
     handle: 'librivox',
     genre: `Audiobook · ${book.language}`,
     durationSeconds: 0,
-    durationLabel: ch.durationLabel || book.totalTime,
+    durationLabel: ch.durationLabel || 'MP3 Chapter',
     playCount: 0,
     playCountLabel: '',
     artworkUrl: book.coverUrl || '',
     streamUrl: ch.mp3Url,
     permalink: book.librivoxUrl,
+    sourceLabel: 'LibriVox Audiobook',
   });
 
   const handleListenBook = async (book: LibriVoxBook) => {
     if (!book.archiveId) {
-      onNotify?.('Opening LibriVox book page for audio chapters.');
       window.open(book.librivoxUrl, '_blank', 'noopener,noreferrer');
       return;
     }
@@ -121,31 +123,33 @@ export function LibriVoxSection({ onPlayAudioTrack, onNotify }: LibriVoxSectionP
       onPlayAudioTrack(queue[0], queue);
       onNotify?.(`Playing "${book.title}" (${chapters.length} free MP3 chapters).`);
     } else {
-      onNotify?.('Direct chapter MP3s unavailable — use the ZIP download or LibriVox page.');
+      onNotify?.('No direct MP3 chapters found — open Internet Archive page for full files.');
     }
   };
 
+  const handleDownloadChapter = async (book: LibriVoxBook, ch: LibriVoxChapter, idx: number) => {
+    await triggerNativeBrowserDownload(
+      ch.mp3Url,
+      sanitizeDownloadFilename(`${book.title} - Ch${idx + 1}`, 'mp3'),
+      onNotify ?? (() => {})
+    );
+  };
+
   const handleDownloadBook = async (book: LibriVoxBook) => {
-    if (book.zipUrl) {
-      await triggerNativeBrowserDownload(
-        book.zipUrl,
-        sanitizeDownloadFilename(`${book.title} - Audiobook`, 'zip'),
-        onNotify ?? (() => {})
-      );
-      return;
-    }
     if (book.archiveId) {
+      setLoadingBookId(book.id);
       const chapters = chaptersMap[book.id] ?? (await resolveLibriVoxChapters(book.archiveId));
+      setLoadingBookId(null);
+      if (!chaptersMap[book.id]) {
+        setChaptersMap((prev) => ({ ...prev, [book.id]: chapters }));
+      }
       if (chapters[0]) {
-        await triggerNativeBrowserDownload(
-          chapters[0].mp3Url,
-          sanitizeDownloadFilename(`${book.title} - Ch1`, 'mp3'),
-          onNotify ?? (() => {})
-        );
+        await handleDownloadChapter(book, chapters[0], 0);
         return;
       }
     }
-    onNotify?.('Download link unavailable — opening LibriVox page.');
+    onNotify?.('Opening Internet Archive page for direct downloads.');
+    window.open(book.librivoxUrl, '_blank', 'noopener,noreferrer');
   };
 
   const expandedBook = books.find((b) => b.id === activeBookId) ?? null;
@@ -157,13 +161,13 @@ export function LibriVoxSection({ onPlayAudioTrack, onNotify }: LibriVoxSectionP
         <div className="space-y-1">
           <p className="flex items-center gap-1.5 text-xs font-medium text-amber-300">
             <ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" />
-            <span>LibriVox Public API · Zero API Key · Free MP3 Audiobooks</span>
+            <span>Internet Archive · LibriVox Collection · Zero CORS · Free MP3 Audiobooks</span>
           </p>
           <h2 className="font-display text-xl font-bold tracking-tight text-white sm:text-2xl">
             Audiobooks &amp; Stories (LibriVox)
           </h2>
           <p className="max-w-2xl text-xs text-zinc-400 sm:text-sm">
-            Listen to classic adventures, Sherlock Holmes, Arabian Nights, fairy tales, and world novels completely free with instant chapter playback and MP3/ZIP downloads.
+            Listen to classic adventures, Sherlock Holmes, Arabian Nights, fairy tales, and world novels directly via Internet Archive with instant MP3 chapter streaming and 1-click downloads.
           </p>
         </div>
 
@@ -260,8 +264,62 @@ export function LibriVoxSection({ onPlayAudioTrack, onNotify }: LibriVoxSectionP
         </div>
       ) : books.length > 0 ? (
         <>
+          {expandedBook && expandedChapters.length > 0 ? (
+            <div className="rounded-xl border border-amber-400/30 bg-[#141418] p-4">
+              <div className="mb-3 flex items-center justify-between gap-2">
+                <p className="flex items-center gap-1.5 text-xs font-semibold text-white">
+                  <BookOpen className="h-4 w-4 text-amber-300" aria-hidden="true" />
+                  <span>{expandedBook.title} — Chapters ({expandedChapters.length})</span>
+                </p>
+                <button
+                  type="button"
+                  onClick={() => setActiveBookId(null)}
+                  className="cursor-pointer text-xs text-zinc-400 hover:text-white"
+                >
+                  Hide
+                </button>
+              </div>
+              <div className="cinema-scroll flex max-h-60 flex-col gap-1 overflow-y-auto">
+                {expandedChapters.map((ch, idx) => (
+                  <div
+                    key={ch.mp3Url}
+                    className="flex items-center justify-between gap-2 rounded-lg px-2 py-1.5 transition-colors hover:bg-white/10"
+                  >
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const queue = expandedChapters.map((c, i) => toAudioTrack(expandedBook, c, i));
+                        onPlayAudioTrack(queue[idx], queue);
+                      }}
+                      className="flex min-w-0 flex-1 cursor-pointer items-center gap-2 text-left text-xs text-zinc-200"
+                    >
+                      <Play className="h-3 w-3 shrink-0 fill-current text-[#e50914]" aria-hidden="true" />
+                      <span className="truncate">{ch.title}</span>
+                    </button>
+                    <div className="flex shrink-0 items-center gap-2">
+                      {ch.durationLabel ? (
+                        <span className="font-mono text-[10px] text-zinc-400 tabular-nums">
+                          {ch.durationLabel}
+                        </span>
+                      ) : null}
+                      <button
+                        type="button"
+                        onClick={() => void handleDownloadChapter(expandedBook, ch, idx)}
+                        aria-label={`Download ${ch.title} MP3`}
+                        title="Download Chapter MP3"
+                        className="flex h-7 w-7 cursor-pointer items-center justify-center rounded border border-emerald-500/30 bg-emerald-950/40 text-emerald-300 hover:bg-emerald-900/60"
+                      >
+                        <Download className="h-3 w-3" aria-hidden="true" />
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          ) : null}
+
           <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-            {books.slice(0, 8).map((book, idx) => (
+            {books.slice(0, 24).map((book, idx) => (
               <article
                 key={book.id}
                 className="group flex flex-col overflow-hidden rounded-xl border border-white/10 bg-[#121216] transition-colors hover:border-amber-400/50"
@@ -308,10 +366,11 @@ export function LibriVoxSection({ onPlayAudioTrack, onNotify }: LibriVoxSectionP
 
                     <button
                       type="button"
+                      disabled={loadingBookId === book.id}
                       onClick={() => void handleDownloadBook(book)}
-                      aria-label={`Download ${book.title}`}
-                      title="Download Audiobook MP3 / ZIP"
-                      className="inline-flex min-h-[36px] min-w-[36px] cursor-pointer items-center justify-center rounded-lg border border-emerald-500/35 bg-emerald-950/40 text-emerald-200 hover:bg-emerald-900/60"
+                      aria-label={`Download ${book.title} MP3`}
+                      title="Download Chapter 1 MP3"
+                      className="inline-flex min-h-[36px] min-w-[36px] cursor-pointer items-center justify-center rounded-lg border border-emerald-500/35 bg-emerald-950/40 text-emerald-200 hover:bg-emerald-900/60 disabled:opacity-60"
                     >
                       <Download className="h-3.5 w-3.5" aria-hidden="true" />
                     </button>
@@ -320,7 +379,7 @@ export function LibriVoxSection({ onPlayAudioTrack, onNotify }: LibriVoxSectionP
                       href={book.librivoxUrl}
                       target="_blank"
                       rel="noopener noreferrer"
-                      aria-label={`Open ${book.title} on LibriVox`}
+                      aria-label={`Open ${book.title} on Internet Archive`}
                       className="inline-flex min-h-[36px] min-w-[36px] items-center justify-center rounded-lg border border-white/10 bg-zinc-900 text-zinc-300 hover:bg-zinc-800 hover:text-white"
                     >
                       <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
@@ -330,51 +389,10 @@ export function LibriVoxSection({ onPlayAudioTrack, onNotify }: LibriVoxSectionP
               </article>
             ))}
           </div>
-
-          {expandedBook && expandedChapters.length > 0 ? (
-            <div className="rounded-xl border border-amber-400/25 bg-[#141418] p-4">
-              <div className="mb-3 flex items-center justify-between gap-2">
-                <p className="flex items-center gap-1.5 text-xs font-semibold text-white">
-                  <BookOpen className="h-4 w-4 text-amber-300" aria-hidden="true" />
-                  <span>{expandedBook.title} — Chapters ({expandedChapters.length})</span>
-                </p>
-                <button
-                  type="button"
-                  onClick={() => setActiveBookId(null)}
-                  className="cursor-pointer text-xs text-zinc-400 hover:text-white"
-                >
-                  Hide
-                </button>
-              </div>
-              <div className="cinema-scroll flex max-h-56 flex-col gap-1 overflow-y-auto">
-                {expandedChapters.map((ch, idx) => (
-                  <button
-                    key={ch.mp3Url}
-                    type="button"
-                    onClick={() => {
-                      const queue = expandedChapters.map((c, i) => toAudioTrack(expandedBook, c, i));
-                      onPlayAudioTrack(queue[idx], queue);
-                    }}
-                    className="flex cursor-pointer items-center justify-between gap-3 rounded-lg px-3 py-2 text-left text-xs text-zinc-200 transition-colors hover:bg-white/10"
-                  >
-                    <span className="inline-flex min-w-0 items-center gap-2 truncate">
-                      <Play className="h-3 w-3 shrink-0 fill-current text-[#e50914]" aria-hidden="true" />
-                      <span className="truncate">{ch.title}</span>
-                    </span>
-                    {ch.durationLabel ? (
-                      <span className="shrink-0 font-mono text-[10px] text-zinc-400 tabular-nums">
-                        {ch.durationLabel}
-                      </span>
-                    ) : null}
-                  </button>
-                ))}
-              </div>
-            </div>
-          ) : null}
         </>
       ) : !blockedMsg && !errorMsg ? (
         <div className="rounded-xl border border-white/10 bg-[#121216] p-6 text-center text-xs text-zinc-400">
-          No audiobooks matched this query on LibriVox.
+          No audiobooks matched this query. Try searching another title or author.
         </div>
       ) : null}
     </section>

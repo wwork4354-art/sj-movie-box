@@ -3,26 +3,24 @@ import { getCached, hashKeyPart, setCached } from './cache';
 import { fetchWithTimeout } from './resilientFetch';
 import { isTextFamilySafe, sanitizeSearchQuery } from './safeFilter';
 
-const LIBRIVOX_API = 'https://librivox.org/api/feed/audiobooks/';
-const CORS_PROXY = 'https://api.allorigins.win/raw?url=';
+const IA_SEARCH_API = 'https://archive.org/advancedsearch.php';
 const LV_TTL = 30 * 60 * 1000;
 
-interface RawLibriVoxAuthor {
-  first_name?: string;
-  last_name?: string;
+interface RawArchiveAudioDoc {
+  identifier?: string;
+  title?: string;
+  creator?: string | string[];
+  description?: string | string[];
+  language?: string | string[];
+  downloads?: number;
 }
 
-interface RawLibriVoxBook {
-  id?: string | number;
+interface RawArchiveFile {
+  name?: string;
   title?: string;
-  description?: string;
-  language?: string;
-  totaltime?: string;
-  num_sections?: string | number;
-  url_zip_file?: string;
-  url_iarchive?: string;
-  url_librivox?: string;
-  authors?: RawLibriVoxAuthor[];
+  format?: string;
+  length?: string;
+  track?: string;
 }
 
 function stripHtml(raw?: string): string {
@@ -37,59 +35,110 @@ function stripHtml(raw?: string): string {
     .trim();
 }
 
-function extractArchiveId(urlIarchive?: string): string | undefined {
-  if (!urlIarchive) return undefined;
-  const match = urlIarchive.match(/archive\.org\/details\/([^/?#]+)/i);
-  return match?.[1];
+function firstString(value?: string | string[]): string {
+  if (typeof value === 'string') return value.trim();
+  if (Array.isArray(value)) {
+    return value
+      .map((v) => String(v ?? '').trim())
+      .filter(Boolean)
+      .join(', ');
+  }
+  return '';
 }
 
-function mapBook(raw: RawLibriVoxBook): LibriVoxBook | null {
-  const id = String(raw.id ?? '').trim();
-  const title = raw.title?.trim();
-  if (!id || !title) return null;
+function formatDownloads(count?: number): string {
+  if (!count || !Number.isFinite(count) || count <= 0) return 'Free MP3';
+  if (count >= 1_000_000) return `${(count / 1_000_000).toFixed(1)}M plays`;
+  if (count >= 1_000) return `${(count / 1_000).toFixed(count >= 10_000 ? 0 : 1)}K plays`;
+  return `${count} plays`;
+}
 
-  const description = stripHtml(raw.description) || 'Free public-domain audiobook from LibriVox.';
+function formatTrackDuration(raw?: string): string | undefined {
+  if (!raw) return undefined;
+  const trimmed = raw.trim();
+  if (!trimmed) return undefined;
+  if (trimmed.includes(':')) return trimmed;
+  const sec = Math.floor(Number(trimmed));
+  if (!Number.isFinite(sec) || sec <= 0) return undefined;
+  const h = Math.floor(sec / 3600);
+  const m = Math.floor((sec % 3600) / 60);
+  const s = sec % 60;
+  if (h > 0) return `${h}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+  return `${m}:${String(s).padStart(2, '0')}`;
+}
+
+function mapArchiveDoc(doc: RawArchiveAudioDoc): LibriVoxBook | null {
+  const identifier = doc.identifier?.trim();
+  const title = doc.title?.trim();
+  if (!identifier || !title) return null;
+
+  const rawDesc = firstString(doc.description);
+  const description =
+    stripHtml(rawDesc) || 'Free public-domain LibriVox audiobook hosted on Internet Archive.';
   if (!isTextFamilySafe(title) || !isTextFamilySafe(description)) return null;
 
-  const author =
-    Array.isArray(raw.authors) && raw.authors.length > 0
-      ? raw.authors
-          .map((a) => `${a.first_name ?? ''} ${a.last_name ?? ''}`.trim())
-          .filter(Boolean)
-          .join(', ')
-      : 'Classic Author';
-
-  const archiveId = extractArchiveId(raw.url_iarchive);
+  const author = firstString(doc.creator) || 'Classic Author';
+  const language = firstString(doc.language) || 'English';
 
   return {
-    id,
+    id: identifier,
     title,
-    author: author || 'Classic Author',
+    author,
     description,
-    language: raw.language?.trim() || 'English',
-    totalTime: raw.totaltime?.trim() || 'Full Audio',
-    numSections: Number(raw.num_sections || 0),
-    zipUrl: raw.url_zip_file?.replace(/^http:\/\//i, 'https://') || undefined,
-    archiveId,
-    librivoxUrl:
-      raw.url_librivox?.replace(/^http:\/\//i, 'https://') || 'https://librivox.org/',
-    coverUrl: archiveId ? `https://archive.org/services/img/${encodeURIComponent(archiveId)}` : undefined,
+    language: language.toUpperCase() === 'ENG' ? 'English' : language,
+    totalTime: formatDownloads(doc.downloads),
+    numSections: 0,
+    archiveId: identifier,
+    librivoxUrl: `https://archive.org/details/${encodeURIComponent(identifier)}`,
+    coverUrl: `https://archive.org/services/img/${encodeURIComponent(identifier)}`,
   };
 }
 
 export const LIBRIVOX_PRESETS = [
-  { id: 'adventure', label: 'Adventure', query: 'Adventure' },
-  { id: 'sherlock', label: 'Sherlock Holmes', query: 'Sherlock' },
-  { id: 'alice', label: 'Alice & Tales', query: 'Alice' },
-  { id: 'arabian', label: 'Arabian Nights', query: 'Arabian' },
-  { id: 'fables', label: 'Fairy Tales & Fables', query: 'Fairy' },
-  { id: 'pride', label: 'Classic Novels', query: 'Pride' },
+  { id: 'adventure', label: 'Adventure', query: 'adventure' },
+  { id: 'sherlock', label: 'Sherlock Holmes', query: 'sherlock holmes' },
+  { id: 'alice', label: 'Alice & Tales', query: 'alice wonderland' },
+  { id: 'arabian', label: 'Arabian Nights', query: 'arabian nights' },
+  { id: 'fables', label: 'Fairy Tales & Fables', query: 'fairy tales' },
+  { id: 'pride', label: 'Classic Novels', query: 'pride and prejudice' },
 ] as const;
 
+async function queryArchiveLibriVox(
+  expression: string,
+  limit: number,
+  signal?: AbortSignal
+): Promise<LibriVoxBook[]> {
+  const params = new URLSearchParams();
+  params.set('q', expression);
+  params.append('fl[]', 'identifier');
+  params.append('fl[]', 'title');
+  params.append('fl[]', 'creator');
+  params.append('fl[]', 'description');
+  params.append('fl[]', 'language');
+  params.append('fl[]', 'downloads');
+  params.set('rows', String(limit));
+  params.append('sort[]', 'downloads desc');
+  params.set('output', 'json');
+
+  const url = `${IA_SEARCH_API}?${params.toString()}`;
+  const res = await fetchWithTimeout(url, {}, 6000, signal);
+  if (!res.ok) return [];
+
+  const json = (await res.json()) as {
+    response?: { docs?: RawArchiveAudioDoc[] };
+  };
+  const docs = Array.isArray(json.response?.docs) ? json.response.docs : [];
+  return docs.map(mapArchiveDoc).filter((b): b is LibriVoxBook => b !== null);
+}
+
+/**
+ * Fetches free LibriVox audiobooks directly from Internet Archive's CORS-enabled
+ * advancedsearch.php API (collection:librivoxaudio). Zero CORS proxy needed.
+ */
 export async function searchLibriVoxBooks(
   rawQuery: string,
   signal?: AbortSignal,
-  limit = 16
+  limit = 24
 ): Promise<{ books: LibriVoxBook[]; error?: string; blockedReason?: string }> {
   const check = sanitizeSearchQuery(rawQuery);
   if (!check.safe) {
@@ -98,49 +147,44 @@ export async function searchLibriVoxBooks(
       blockedReason: check.reason ?? 'Blocked by strict Family-Safe Filter.',
     };
   }
-  const q = check.cleaned || 'Adventure';
+  const q = (check.cleaned || 'adventure').replace(/["'()]/g, ' ').trim() || 'adventure';
 
-  const cacheKey = `librivox:v1:${hashKeyPart(q.toLowerCase())}:${limit}`;
+  const cacheKey = `librivox:ia:v2:${hashKeyPart(q.toLowerCase())}:${limit}`;
   const cached = getCached<LibriVoxBook[]>(cacheKey);
   if (cached && cached.length > 0) return { books: cached };
 
-  const targetUrl = `${LIBRIVOX_API}?title=^${encodeURIComponent(q)}&format=json&limit=${limit}`;
-  const urlsToTry = [targetUrl, `${CORS_PROXY}${encodeURIComponent(targetUrl)}`];
+  try {
+    const safeFilter = 'NOT (subject:erotica OR subject:adult OR subject:nsfw)';
+    const primaryQuery = `collection:(librivoxaudio) AND (${q}) AND ${safeFilter}`;
+    let books = await queryArchiveLibriVox(primaryQuery, limit, signal);
 
-  for (const url of urlsToTry) {
-    try {
-      const res = await fetchWithTimeout(url, {}, 4000, signal);
-      if (!res.ok) continue;
-      const json = (await res.json()) as { books?: RawLibriVoxBook[] };
-      if (!Array.isArray(json.books)) continue;
-
-      const books = json.books
-        .map(mapBook)
-        .filter((b): b is LibriVoxBook => b !== null);
-
-      if (books.length > 0) {
-        setCached(cacheKey, books, LV_TTL);
-      }
-      return { books };
-    } catch (err) {
-      if ((err as DOMException)?.name === 'AbortError') return { books: [] };
+    if (books.length === 0 && !signal?.aborted) {
+      const broaderQuery = `mediatype:(audio) AND librivox AND (${q}) AND ${safeFilter}`;
+      books = await queryArchiveLibriVox(broaderQuery, limit, signal);
     }
-  }
 
-  return {
-    books: [],
-    error: 'Unable to reach LibriVox right now (CORS or network issue). Try again shortly.',
-  };
+    if (books.length > 0) {
+      setCached(cacheKey, books, LV_TTL);
+    }
+    return { books };
+  } catch (err) {
+    if ((err as DOMException)?.name === 'AbortError') return { books: [] };
+    return {
+      books: [],
+      error: 'Unable to reach Internet Archive audiobooks right now. Please try again in a moment.',
+    };
+  }
 }
 
 /**
- * Resolves playable MP3 chapter files for any LibriVox book via Internet Archive metadata.
+ * Resolves playable MP3 chapter files for any LibriVox audiobook directly via
+ * Internet Archive's CORS-enabled metadata API.
  */
 export async function resolveLibriVoxChapters(
   archiveId: string,
   signal?: AbortSignal
 ): Promise<LibriVoxChapter[]> {
-  const cacheKey = `librivox:chapters:v1:${archiveId}`;
+  const cacheKey = `librivox:ia:chapters:v2:${archiveId}`;
   const cached = getCached<LibriVoxChapter[]>(cacheKey);
   if (cached && cached.length > 0) return cached;
 
@@ -148,38 +192,47 @@ export async function resolveLibriVoxChapters(
     const res = await fetchWithTimeout(
       `https://archive.org/metadata/${encodeURIComponent(archiveId)}`,
       {},
-      4000,
+      6000,
       signal
     );
     if (!res.ok) return [];
-    const data = (await res.json()) as {
-      files?: Array<{ name?: string; title?: string; format?: string; length?: string }>;
-    };
+    const data = (await res.json()) as { files?: RawArchiveFile[] };
     const files = Array.isArray(data.files) ? data.files : [];
-    const mp3s = files
-      .filter((f) => f.name && /\.mp3$/i.test(f.name) && !/_64kb\.mp3$/i.test(f.name))
-      .slice(0, 40)
-      .map((f, idx) => ({
-        title: f.title?.trim() || f.name!.replace(/\.mp3$/i, '').replace(/[_-]+/g, ' ') || `Chapter ${idx + 1}`,
-        mp3Url: `https://archive.org/download/${encodeURIComponent(archiveId)}/${encodeURIComponent(f.name!)}`,
-        durationLabel: f.length || undefined,
-      }));
 
-    if (mp3s.length === 0) {
-      const fallback64 = files
-        .filter((f) => f.name && /\.mp3$/i.test(f.name))
-        .slice(0, 40)
-        .map((f, idx) => ({
-          title: f.title?.trim() || `Chapter ${idx + 1}`,
-          mp3Url: `https://archive.org/download/${encodeURIComponent(archiveId)}/${encodeURIComponent(f.name!)}`,
-          durationLabel: f.length || undefined,
-        }));
-      if (fallback64.length > 0) setCached(cacheKey, fallback64, LV_TTL);
-      return fallback64;
+    const allMp3 = files.filter((f) => Boolean(f.name && /\.mp3$/i.test(f.name)));
+    // Prefer 128kb / original MP3 over 64kb duplicates when available
+    const preferred = allMp3.filter((f) => !/_64kb\.mp3$/i.test(f.name!));
+    const selected = (preferred.length > 0 ? preferred : allMp3).sort((a, b) => {
+      const ta = Number.parseInt(a.track || '', 10);
+      const tb = Number.parseInt(b.track || '', 10);
+      if (Number.isFinite(ta) && Number.isFinite(tb) && ta !== tb) return ta - tb;
+      return (a.name || '').localeCompare(b.name || '', undefined, { numeric: true });
+    });
+
+    const chapters: LibriVoxChapter[] = selected.slice(0, 60).map((f, idx) => {
+      const safeName = f.name!;
+      const encodedPath = safeName
+        .split('/')
+        .map((segment) => encodeURIComponent(segment))
+        .join('/');
+      return {
+        title:
+          f.title?.trim() ||
+          safeName
+            .split('/')
+            .pop()
+            ?.replace(/\.mp3$/i, '')
+            .replace(/[_-]+/g, ' ') ||
+          `Chapter ${idx + 1}`,
+        mp3Url: `https://archive.org/download/${encodeURIComponent(archiveId)}/${encodedPath}`,
+        durationLabel: formatTrackDuration(f.length),
+      };
+    });
+
+    if (chapters.length > 0) {
+      setCached(cacheKey, chapters, LV_TTL);
     }
-
-    setCached(cacheKey, mp3s, LV_TTL);
-    return mp3s;
+    return chapters;
   } catch {
     return [];
   }

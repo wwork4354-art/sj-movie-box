@@ -17,7 +17,7 @@ export interface DirectDownloadMatch {
 
 export function sanitizeDownloadFilename(
   title: string,
-  ext: 'mp4' | 'mp3' | 'webm' | 'zip' | 'epub' | 'html' | 'txt'
+  ext: 'mp4' | 'mp3' | 'webm' | 'zip' | 'epub' | 'html' | 'txt' | 'pdf'
 ): string {
   const cleaned = cleanRequestedTitle(title || 'sj_movie_box')
     .replace(/[^a-z0-9]+/gi, '_')

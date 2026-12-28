@@ -1,7 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Archive,
+  BookOpen,
   Film,
+  Headphones,
+  Image as ImageIcon,
   Link2,
   Loader2,
   LogOut,
@@ -9,10 +12,13 @@ import {
   MicOff,
   Music2,
   Play,
+  Rocket,
   Search,
   ShieldCheck,
+  Sparkles,
   Star,
   Tv,
+  Volume2,
   X,
 } from 'lucide-react';
 import { CATEGORY_LABELS, CURATED_MUSIC } from '../constants';
@@ -21,9 +27,15 @@ import type {
   ArchiveItem,
   AudiusTrack,
   AuthUser,
+  FreesoundClip,
+  GutendexBook,
   JamendoTrack,
+  JikanAnime,
+  LibriVoxBook,
   MediaItem,
   MusicTrack,
+  NasaVideoItem,
+  PixabayVideo,
   TvmazeShow,
   YouTubeLongVideo,
 } from '../types';
@@ -33,12 +45,19 @@ import {
   searchArchiveOrgSafe,
 } from '../utils/archive';
 import { searchAudiusTracks } from '../utils/audius';
+import { searchFreesoundClips } from '../utils/freesound';
+import { fetchGutendexBooks } from '../utils/gutendex';
 import { searchJamendoTracks } from '../utils/jamendo';
+import { searchJikanAnime } from '../utils/jikan';
+import { resolveLibriVoxChapters, searchLibriVoxBooks } from '../utils/librivox';
+import { resolveNasaMp4Url, searchNasaVideos } from '../utils/nasa';
 import { searchOmdbFallback } from '../utils/omdb';
+import { searchPixabayVideos } from '../utils/pixabay';
 import { sanitizeSearchQuery } from '../utils/safeFilter';
 import { searchTmdbSafe } from '../utils/tmdb';
 import { searchTvmazeShows } from '../utils/tvmaze';
 import { isMusicSearchQuery, searchYouTubeLongVideos } from '../utils/youtubeApi';
+import type { GlobalCategoryId } from './GlobalCategoryTabs';
 import { PosterArtwork } from './PosterArtwork';
 import { PWAInstallButton } from './PWAInstallButton';
 import { SJLogoMark } from './SJLogo';
@@ -71,6 +90,8 @@ interface HeaderProps {
   omdbApiKey?: string;
   youtubeApiKey?: string;
   jamendoClientId?: string;
+  pixabayApiKey?: string;
+  freesoundApiKey?: string;
   user: AuthUser;
   searchInputRef?: React.RefObject<HTMLInputElement | null>;
   onSelectTab: (tab: AppTab) => void;
@@ -89,9 +110,41 @@ interface HeaderProps {
   ) => void;
   onPlayDailymotionSearch?: (query: string) => void;
   onSelectTvmazeShow?: (show: TvmazeShow) => void;
+  onSelectJikanAnime?: (anime: JikanAnime) => void;
+  onPlayNasaVideo?: (item: NasaVideoItem, mp4Url: string) => void;
+  onOpenGlobalCategory?: (category: GlobalCategoryId) => void;
   onOpenProfile: () => void;
   onSecretOwnerTrigger: () => void;
   onLogout: () => void;
+}
+
+const SEARCH_TIMEOUT_MS = 3500;
+
+function withSearchTimeout<T>(promise: Promise<T>, fallback: T, ms = SEARCH_TIMEOUT_MS): Promise<T> {
+  return new Promise<T>((resolve) => {
+    let settled = false;
+    const timer = window.setTimeout(() => {
+      if (!settled) {
+        settled = true;
+        resolve(fallback);
+      }
+    }, ms);
+    promise
+      .then((value) => {
+        if (!settled) {
+          settled = true;
+          window.clearTimeout(timer);
+          resolve(value);
+        }
+      })
+      .catch(() => {
+        if (!settled) {
+          settled = true;
+          window.clearTimeout(timer);
+          resolve(fallback);
+        }
+      });
+  });
 }
 
 function buildSmartYouTubeQuery(raw: string): string {
@@ -140,9 +193,11 @@ export function Header({
   activeTab,
   catalog,
   tmdbApiKey,
-  omdbApiKey,
+  omdbApiKey = '',
   youtubeApiKey = '',
   jamendoClientId = '',
+  pixabayApiKey = '',
+  freesoundApiKey = '',
   user,
   searchInputRef,
   onSelectTab,
@@ -156,6 +211,9 @@ export function Header({
   onPlayYouTubeVideo,
   onPlayDailymotionSearch,
   onSelectTvmazeShow,
+  onSelectJikanAnime,
+  onPlayNasaVideo,
+  onOpenGlobalCategory,
   onOpenProfile,
   onSecretOwnerTrigger,
   onLogout,
@@ -163,11 +221,18 @@ export function Header({
   const [query, setQuery] = useState('');
   const [isOpen, setIsOpen] = useState(false);
   const [tmdbHits, setTmdbHits] = useState<MediaItem[]>([]);
+  const [omdbHits, setOmdbHits] = useState<MediaItem[]>([]);
   const [youtubeHits, setYoutubeHits] = useState<YouTubeLongVideo[]>([]);
   const [tvmazeHits, setTvmazeHits] = useState<TvmazeShow[]>([]);
   const [archiveHits, setArchiveHits] = useState<ArchiveItem[]>([]);
   const [audiusHits, setAudiusHits] = useState<AudiusTrack[]>([]);
   const [jamendoHits, setJamendoHits] = useState<JamendoTrack[]>([]);
+  const [pixabayHits, setPixabayHits] = useState<PixabayVideo[]>([]);
+  const [freesoundHits, setFreesoundHits] = useState<FreesoundClip[]>([]);
+  const [jikanHits, setJikanHits] = useState<JikanAnime[]>([]);
+  const [nasaHits, setNasaHits] = useState<NasaVideoItem[]>([]);
+  const [bookHits, setBookHits] = useState<GutendexBook[]>([]);
+  const [audiobookHits, setAudiobookHits] = useState<LibriVoxBook[]>([]);
   const [searching, setSearching] = useState(false);
   const [instantNonce, setInstantNonce] = useState(0);
   const [isListening, setIsListening] = useState(false);
@@ -256,23 +321,30 @@ export function Header({
     return () => window.clearTimeout(t);
   }, [voiceNote]);
 
-  // Live 6-source global search: TMDB (+ OMDb fallback), YouTube, TVmaze, Internet Archive, Audius, Jamendo
+  // Unified Instant Global Search across all sources in parallel (3500ms timeout, progressive render, 30-min cache)
   useEffect(() => {
     if (!safetyCheck.safe || !safetyCheck.cleaned) {
       activeSearchAbortRef.current?.abort();
       setTmdbHits([]);
+      setOmdbHits([]);
       setYoutubeHits([]);
       setTvmazeHits([]);
       setArchiveHits([]);
       setAudiusHits([]);
       setJamendoHits([]);
+      setPixabayHits([]);
+      setFreesoundHits([]);
+      setJikanHits([]);
+      setNasaHits([]);
+      setBookHits([]);
+      setAudiobookHits([]);
       setSearching(false);
       return;
     }
 
     const cleanedQuery = safetyCheck.cleaned;
     const isInstant = instantNonce > 0;
-    const delayMs = isInstant ? 0 : 500;
+    const delayMs = isInstant ? 0 : 400;
     const controller = new AbortController();
     activeSearchAbortRef.current?.abort();
     activeSearchAbortRef.current = controller;
@@ -283,77 +355,130 @@ export function Header({
 
       const tmdbPromise = (
         tmdbApiKey.trim()
-          ? searchTmdbSafe(tmdbApiKey, cleanedQuery, controller.signal).then(async (res) => {
-              if (res.length > 0) return res;
-              return searchOmdbFallback(cleanedQuery, omdbApiKey, controller.signal);
-            })
-          : searchOmdbFallback(cleanedQuery, omdbApiKey, controller.signal)
-      )
-        .then((mediaRes) => {
-          if (!controller.signal.aborted) setTmdbHits(mediaRes);
-        })
-        .catch(() => {
-          if (!controller.signal.aborted) setTmdbHits([]);
-        });
+          ? withSearchTimeout(searchTmdbSafe(tmdbApiKey, cleanedQuery, controller.signal), [])
+          : Promise.resolve<MediaItem[]>([])
+      ).then((res) => {
+        if (!controller.signal.aborted) setTmdbHits(res);
+      });
+
+      const omdbPromise = withSearchTimeout(
+        searchOmdbFallback(cleanedQuery, omdbApiKey, controller.signal),
+        []
+      ).then((res) => {
+        if (!controller.signal.aborted) setOmdbHits(res);
+      });
 
       const ytPromise = (
         youtubeApiKey.trim()
-          ? searchYouTubeLongVideos(ytQuery, youtubeApiKey, controller.signal, 8).then(
-              (res) => res.videos
+          ? withSearchTimeout(
+              searchYouTubeLongVideos(ytQuery, youtubeApiKey, controller.signal, 8).then(
+                (res) => res.videos
+              ),
+              []
             )
           : Promise.resolve<YouTubeLongVideo[]>([])
-      )
-        .then((ytRes) => {
-          if (!controller.signal.aborted) setYoutubeHits(ytRes);
-        })
-        .catch(() => {
-          if (!controller.signal.aborted) setYoutubeHits([]);
-        });
+      ).then((res) => {
+        if (!controller.signal.aborted) setYoutubeHits(res);
+      });
 
-      const tvmazePromise = searchTvmazeShows(cleanedQuery, controller.signal, 6)
-        .then((res) => {
-          if (!controller.signal.aborted) setTvmazeHits(res.shows);
-        })
-        .catch(() => {
-          if (!controller.signal.aborted) setTvmazeHits([]);
-        });
+      const tvmazePromise = withSearchTimeout(
+        searchTvmazeShows(cleanedQuery, controller.signal, 6).then((r) => r.shows),
+        []
+      ).then((res) => {
+        if (!controller.signal.aborted) setTvmazeHits(res);
+      });
 
-      const archivePromise = searchArchiveOrgSafe(cleanedQuery, 'all', controller.signal)
-        .then((arcRes) => {
-          if (!controller.signal.aborted) setArchiveHits(arcRes);
-        })
-        .catch(() => {
-          if (!controller.signal.aborted) setArchiveHits([]);
-        });
+      const archivePromise = withSearchTimeout(
+        searchArchiveOrgSafe(cleanedQuery, 'all', controller.signal),
+        []
+      ).then((res) => {
+        if (!controller.signal.aborted) setArchiveHits(res);
+      });
 
-      const audiusPromise = searchAudiusTracks(cleanedQuery, controller.signal, 6)
-        .then((res) => {
-          if (!controller.signal.aborted) setAudiusHits(res.tracks);
-        })
-        .catch(() => {
-          if (!controller.signal.aborted) setAudiusHits([]);
-        });
+      const audiusPromise = withSearchTimeout(
+        searchAudiusTracks(cleanedQuery, controller.signal, 6).then((r) => r.tracks),
+        []
+      ).then((res) => {
+        if (!controller.signal.aborted) setAudiusHits(res);
+      });
 
-      const jamendoPromise = searchJamendoTracks(
-        cleanedQuery,
-        jamendoClientId,
-        controller.signal,
-        6
-      )
-        .then((res) => {
-          if (!controller.signal.aborted) setJamendoHits(res.tracks);
-        })
-        .catch(() => {
-          if (!controller.signal.aborted) setJamendoHits([]);
-        });
+      const jamendoPromise = withSearchTimeout(
+        searchJamendoTracks(cleanedQuery, jamendoClientId, controller.signal, 6).then(
+          (r) => r.tracks
+        ),
+        []
+      ).then((res) => {
+        if (!controller.signal.aborted) setJamendoHits(res);
+      });
+
+      const pixabayPromise = (
+        pixabayApiKey.trim()
+          ? withSearchTimeout(
+              searchPixabayVideos(cleanedQuery, pixabayApiKey, controller.signal, 6).then(
+                (r) => r.videos
+              ),
+              []
+            )
+          : Promise.resolve<PixabayVideo[]>([])
+      ).then((res) => {
+        if (!controller.signal.aborted) setPixabayHits(res);
+      });
+
+      const freesoundPromise = (
+        freesoundApiKey.trim()
+          ? withSearchTimeout(
+              searchFreesoundClips(cleanedQuery, freesoundApiKey, controller.signal, 6).then(
+                (r) => r.clips
+              ),
+              []
+            )
+          : Promise.resolve<FreesoundClip[]>([])
+      ).then((res) => {
+        if (!controller.signal.aborted) setFreesoundHits(res);
+      });
+
+      const jikanPromise = withSearchTimeout(
+        searchJikanAnime(cleanedQuery, controller.signal, 6).then((r) => r.items),
+        []
+      ).then((res) => {
+        if (!controller.signal.aborted) setJikanHits(res);
+      });
+
+      const nasaPromise = withSearchTimeout(
+        searchNasaVideos(cleanedQuery, controller.signal, 6).then((r) => r.items),
+        []
+      ).then((res) => {
+        if (!controller.signal.aborted) setNasaHits(res);
+      });
+
+      const booksPromise = withSearchTimeout(
+        fetchGutendexBooks(cleanedQuery, controller.signal).then((r) => r.books),
+        []
+      ).then((res) => {
+        if (!controller.signal.aborted) setBookHits(res);
+      });
+
+      const audiobooksPromise = withSearchTimeout(
+        searchLibriVoxBooks(cleanedQuery, controller.signal, 4).then((r) => r.books),
+        []
+      ).then((res) => {
+        if (!controller.signal.aborted) setAudiobookHits(res);
+      });
 
       void Promise.allSettled([
         tmdbPromise,
+        omdbPromise,
         ytPromise,
         tvmazePromise,
         archivePromise,
         audiusPromise,
         jamendoPromise,
+        pixabayPromise,
+        freesoundPromise,
+        jikanPromise,
+        nasaPromise,
+        booksPromise,
+        audiobooksPromise,
       ]).finally(() => {
         if (!controller.signal.aborted) setSearching(false);
       });
@@ -363,7 +488,16 @@ export function Header({
       window.clearTimeout(timer);
       controller.abort();
     };
-  }, [safetyCheck, tmdbApiKey, omdbApiKey, youtubeApiKey, jamendoClientId, instantNonce]);
+  }, [
+    safetyCheck,
+    tmdbApiKey,
+    omdbApiKey,
+    youtubeApiKey,
+    jamendoClientId,
+    pixabayApiKey,
+    freesoundApiKey,
+    instantNonce,
+  ]);
 
   const { mediaResults, archiveResults, musicResults } = useMemo(() => {
     if (!safetyCheck.safe || !safetyCheck.cleaned) {
@@ -386,6 +520,9 @@ export function Header({
 
     const merged = new Map<string, MediaItem>();
     for (const item of tmdbHits) merged.set(item.id, item);
+    for (const item of omdbHits) {
+      if (!merged.has(item.id)) merged.set(item.id, item);
+    }
     for (const item of localMedia) merged.set(item.id, item);
 
     const localArchive = CURATED_ARCHIVE_ITEMS.filter(
@@ -408,11 +545,11 @@ export function Header({
     );
 
     return {
-      mediaResults: Array.from(merged.values()).slice(0, 7),
+      mediaResults: Array.from(merged.values()).slice(0, 8),
       archiveResults: Array.from(mergedArchive.values()).slice(0, 6),
       musicResults: music.slice(0, 4),
     };
-  }, [safetyCheck, catalog, tmdbHits, archiveHits]);
+  }, [safetyCheck, catalog, tmdbHits, omdbHits, archiveHits]);
 
   const handleToggleVoice = () => {
     if (isListening) {
@@ -474,11 +611,18 @@ export function Header({
   const handleClear = () => {
     setQuery('');
     setTmdbHits([]);
+    setOmdbHits([]);
     setYoutubeHits([]);
     setTvmazeHits([]);
     setArchiveHits([]);
     setAudiusHits([]);
     setJamendoHits([]);
+    setPixabayHits([]);
+    setFreesoundHits([]);
+    setJikanHits([]);
+    setNasaHits([]);
+    setBookHits([]);
+    setAudiobookHits([]);
     setInstantNonce(0);
     setVoiceNote(null);
     if (window.matchMedia('(min-width: 768px)').matches) {
@@ -684,7 +828,7 @@ export function Header({
               {searching ? (
                 <div className="flex items-center gap-2 rounded-lg border border-white/10 bg-zinc-900/80 px-3 py-2 text-xs text-zinc-200">
                   <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-[#e50914]" aria-hidden="true" />
-                  <span>Searching TMDB, YouTube, TVmaze, Archive, Audius &amp; Jamendo...</span>
+                  <span>Searching all 14 sources in parallel (YouTube, TMDB, OMDb, Anime, NASA, Books &amp; Audio)...</span>
                 </div>
               ) : null}
 
@@ -1069,6 +1213,341 @@ export function Header({
                 </div>
               ) : null}
 
+              {/* Jikan Anime & Cartoons (SFW) */}
+              {jikanHits.length > 0 ? (
+                <div className="space-y-1.5 border-t border-white/5 pt-2.5">
+                  <div className="flex items-center justify-between px-1.5">
+                    <span className="flex items-center gap-1.5 text-[11px] font-semibold text-fuchsia-400">
+                      <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
+                      Anime &amp; Cartoons (Jikan SFW)
+                    </span>
+                    <span className="text-[11px] text-zinc-500">Family-safe</span>
+                  </div>
+                  <div className="space-y-1">
+                    {jikanHits.slice(0, 4).map((anime) => (
+                      <button
+                        key={`jikan-hit-${anime.malId}`}
+                        type="button"
+                        onClick={() => {
+                          setIsOpen(false);
+                          if (onSelectJikanAnime) {
+                            onSelectJikanAnime(anime);
+                          } else {
+                            onPlayYouTubeSearch(`${anime.title} full episode`);
+                          }
+                        }}
+                        className="group flex w-full cursor-pointer items-center gap-3 rounded-xl p-1.5 text-left transition-colors hover:bg-white/5"
+                      >
+                        <div className="h-12 w-9 shrink-0 overflow-hidden rounded-md bg-zinc-900">
+                          <PosterArtwork
+                            src={anime.posterUrl}
+                            alt={anime.title}
+                            title={anime.title}
+                            tone="indigo"
+                          />
+                        </div>
+                        <div className="min-w-0 flex-1">
+                          <p className="truncate text-sm font-medium text-zinc-100 group-hover:text-white">
+                            {anime.title}
+                          </p>
+                          <p className="truncate text-xs text-zinc-400 tabular-nums">
+                            {anime.type || 'Anime'}
+                            {anime.episodes ? ` · ${anime.episodes} ep` : ''}
+                            {anime.score ? ` · ★ ${anime.score.toFixed(1)}` : ''}
+                          </p>
+                        </div>
+                        <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-fuchsia-600 text-white">
+                          <Play className="h-3.5 w-3.5 translate-x-0.5 fill-current" aria-hidden="true" />
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              ) : null}
+
+              {/* NASA Space & Science Videos */}
+              {nasaHits.length > 0 ? (
+                <div className="space-y-1.5 border-t border-white/5 pt-2.5">
+                  <div className="flex items-center justify-between px-1.5">
+                    <span className="flex items-center gap-1.5 text-[11px] font-semibold text-sky-300">
+                      <Rocket className="h-3.5 w-3.5" aria-hidden="true" />
+                      Space &amp; Science (NASA HD)
+                    </span>
+                    <span className="text-[11px] text-zinc-500">MP4</span>
+                  </div>
+                  <div className="space-y-1">
+                    {nasaHits.slice(0, 3).map((item) => (
+                      <button
+                        key={`nasa-hit-${item.nasaId}`}
+                        type="button"
+                        onClick={() => {
+                          setIsOpen(false);
+                          void resolveNasaMp4Url(item.manifestUrl).then((mp4) => {
+                            if (mp4 && onPlayNasaVideo) {
+                              onPlayNasaVideo(item, mp4);
+                            } else if (onOpenGlobalCategory) {
+                              onOpenGlobalCategory('space_science');
+                            }
+                          });
+                        }}
+                        className="flex w-full cursor-pointer items-center gap-3 rounded-xl p-1.5 text-left transition-colors hover:bg-white/5"
+                      >
+                        <div className="h-10 w-16 shrink-0 overflow-hidden rounded-md bg-zinc-900">
+                          <PosterArtwork
+                            src={item.thumbnailUrl}
+                            alt={item.title}
+                            title={item.title}
+                            tone="slate"
+                          />
+                        </div>
+                        <div className="min-w-0 flex-1">
+                          <p className="truncate text-sm font-medium text-zinc-100">{item.title}</p>
+                          <p className="truncate text-xs text-zinc-400">
+                            NASA Video{item.dateCreated ? ` · ${item.dateCreated.slice(0, 4)}` : ''}
+                          </p>
+                        </div>
+                        <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-sky-600 text-white">
+                          <Play className="h-3.5 w-3.5 translate-x-0.5 fill-current" aria-hidden="true" />
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              ) : null}
+
+              {/* Pixabay HD Stock Video Clips */}
+              {pixabayHits.length > 0 ? (
+                <div className="space-y-1.5 border-t border-white/5 pt-2.5">
+                  <div className="px-1.5">
+                    <span className="flex items-center gap-1.5 text-[11px] font-semibold text-teal-300">
+                      <ImageIcon className="h-3.5 w-3.5" aria-hidden="true" />
+                      Pixabay 4K/HD Clips
+                    </span>
+                  </div>
+                  <div className="space-y-1">
+                    {pixabayHits.slice(0, 3).map((clip) => (
+                      <button
+                        key={`px-hit-${clip.id}`}
+                        type="button"
+                        onClick={() => {
+                          setIsOpen(false);
+                          onPlayArchive(
+                            {
+                              id: `px-${clip.id}`,
+                              identifier: `px-${clip.id}`,
+                              title: clip.tags || 'Pixabay HD Clip',
+                              year: new Date().getFullYear(),
+                              duration: clip.durationLabel,
+                              creator: 'Pixabay',
+                              description: clip.tags,
+                              thumbnailUrl: clip.thumbnailUrl,
+                              accentTone: 'teal',
+                              kind: 'movie',
+                            },
+                            clip.mp4Url
+                          );
+                        }}
+                        className="flex w-full cursor-pointer items-center gap-3 rounded-xl p-1.5 text-left transition-colors hover:bg-white/5"
+                      >
+                        <div className="h-10 w-16 shrink-0 overflow-hidden rounded-md bg-black">
+                          <img
+                            src={clip.thumbnailUrl}
+                            alt={clip.tags}
+                            loading="lazy"
+                            decoding="async"
+                            className="h-full w-full object-cover"
+                          />
+                        </div>
+                        <div className="min-w-0 flex-1">
+                          <p className="truncate text-sm font-medium text-zinc-100 capitalize">
+                            {clip.tags || 'HD Video Clip'}
+                          </p>
+                          <p className="truncate text-xs text-zinc-400">
+                            Pixabay · {clip.qualityLabel} · {clip.durationLabel}
+                          </p>
+                        </div>
+                        <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-teal-600 text-white">
+                          <Play className="h-3.5 w-3.5 translate-x-0.5 fill-current" aria-hidden="true" />
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              ) : null}
+
+              {/* Freesound Audio & SFX Clips */}
+              {freesoundHits.length > 0 ? (
+                <div className="space-y-1.5 border-t border-white/5 pt-2.5">
+                  <div className="px-1.5">
+                    <span className="flex items-center gap-1.5 text-[11px] font-semibold text-rose-300">
+                      <Volume2 className="h-3.5 w-3.5" aria-hidden="true" />
+                      Sound Effects (Freesound)
+                    </span>
+                  </div>
+                  <div className="space-y-1">
+                    {freesoundHits.slice(0, 3).map((clip) => (
+                      <button
+                        key={`fs-hit-${clip.id}`}
+                        type="button"
+                        onClick={() => {
+                          setIsOpen(false);
+                          if (onPlayAudiusTrack) {
+                            const mapped: AudiusTrack = {
+                              id: `fs-${clip.id}`,
+                              title: clip.name,
+                              artist: clip.username,
+                              handle: 'freesound',
+                              genre: 'Sound Effect',
+                              durationSeconds: clip.durationSeconds,
+                              durationLabel: clip.durationLabel,
+                              playCount: 0,
+                              playCountLabel: '',
+                              artworkUrl: '',
+                              streamUrl: clip.previewUrl,
+                              permalink: clip.pageUrl,
+                              sourceLabel: 'Freesound SFX',
+                            };
+                            onPlayAudiusTrack(mapped, [mapped]);
+                          }
+                        }}
+                        className="flex w-full cursor-pointer items-center gap-3 rounded-xl p-1.5 text-left transition-colors hover:bg-white/5"
+                      >
+                        <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-rose-500/15 text-rose-300">
+                          <Volume2 className="h-4 w-4" aria-hidden="true" />
+                        </span>
+                        <div className="min-w-0 flex-1">
+                          <p className="truncate text-sm font-medium text-zinc-100">{clip.name}</p>
+                          <p className="truncate text-xs text-zinc-400">
+                            Freesound · {clip.username} · {clip.durationLabel}
+                          </p>
+                        </div>
+                        <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-rose-600 text-white">
+                          <Play className="h-3.5 w-3.5 translate-x-0.5 fill-current" aria-hidden="true" />
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              ) : null}
+
+              {/* Free Books (Open Library & Project Gutenberg) */}
+              {bookHits.length > 0 ? (
+                <div className="space-y-1.5 border-t border-white/5 pt-2.5">
+                  <div className="flex items-center justify-between px-1.5">
+                    <span className="flex items-center gap-1.5 text-[11px] font-semibold text-amber-300">
+                      <BookOpen className="h-3.5 w-3.5" aria-hidden="true" />
+                      Free Books (Open Library &amp; Gutenberg)
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setIsOpen(false);
+                        if (onOpenGlobalCategory) onOpenGlobalCategory('free_books');
+                      }}
+                      className="cursor-pointer text-[11px] font-medium text-amber-200 hover:underline"
+                    >
+                      View tab
+                    </button>
+                  </div>
+                  <div className="space-y-1">
+                    {bookHits.slice(0, 4).map((book) => (
+                      <a
+                        key={`book-hit-${book.source ?? 'bk'}-${book.id}`}
+                        href={book.readUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        onClick={() => setIsOpen(false)}
+                        className="flex w-full items-center gap-3 rounded-xl p-1.5 text-left transition-colors hover:bg-white/5"
+                      >
+                        <div className="h-12 w-9 shrink-0 overflow-hidden rounded-md bg-zinc-900">
+                          <PosterArtwork
+                            src={book.coverUrl}
+                            alt={book.title}
+                            title={book.title}
+                            tone="amber"
+                          />
+                        </div>
+                        <div className="min-w-0 flex-1">
+                          <p className="truncate text-sm font-medium text-zinc-100">{book.title}</p>
+                          <p className="truncate text-xs text-zinc-400">
+                            {book.authors[0] || 'Classic Author'}
+                            {book.firstPublishYear ? ` · ${book.firstPublishYear}` : ''}
+                          </p>
+                        </div>
+                        <span className="rounded-md border border-amber-400/30 bg-amber-500/15 px-2 py-1 text-[10px] font-semibold text-amber-200">
+                          Read
+                        </span>
+                      </a>
+                    ))}
+                  </div>
+                </div>
+              ) : null}
+
+              {/* LibriVox Free Audiobooks (Internet Archive Zero-CORS) */}
+              {audiobookHits.length > 0 ? (
+                <div className="space-y-1.5 border-t border-white/5 pt-2.5">
+                  <div className="px-1.5">
+                    <span className="flex items-center gap-1.5 text-[11px] font-semibold text-amber-400">
+                      <Headphones className="h-3.5 w-3.5" aria-hidden="true" />
+                      Audiobooks (LibriVox / Archive)
+                    </span>
+                  </div>
+                  <div className="space-y-1">
+                    {audiobookHits.slice(0, 3).map((ab) => (
+                      <button
+                        key={`ab-hit-${ab.id}`}
+                        type="button"
+                        onClick={() => {
+                          setIsOpen(false);
+                          if (ab.archiveId && onPlayAudiusTrack) {
+                            void resolveLibriVoxChapters(ab.archiveId).then((chs) => {
+                              if (chs.length > 0) {
+                                const queue: AudiusTrack[] = chs.map((c, idx) => ({
+                                  id: `lv-${ab.id}-${idx}`,
+                                  title: `${ab.title} — ${c.title}`,
+                                  artist: ab.author,
+                                  handle: 'librivox',
+                                  genre: 'Audiobook',
+                                  durationSeconds: 0,
+                                  durationLabel: c.durationLabel || 'MP3',
+                                  playCount: 0,
+                                  playCountLabel: '',
+                                  artworkUrl: ab.coverUrl || '',
+                                  streamUrl: c.mp3Url,
+                                  permalink: ab.librivoxUrl,
+                                  sourceLabel: 'LibriVox Audiobook',
+                                }));
+                                onPlayAudiusTrack(queue[0], queue);
+                              }
+                            });
+                          }
+                        }}
+                        className="flex w-full cursor-pointer items-center gap-3 rounded-xl p-1.5 text-left transition-colors hover:bg-white/5"
+                      >
+                        <div className="h-10 w-10 shrink-0 overflow-hidden rounded-md bg-zinc-900">
+                          <PosterArtwork
+                            src={ab.coverUrl}
+                            alt={ab.title}
+                            title={ab.title}
+                            tone="amber"
+                            kind="music"
+                          />
+                        </div>
+                        <div className="min-w-0 flex-1">
+                          <p className="truncate text-sm font-medium text-zinc-100">{ab.title}</p>
+                          <p className="truncate text-xs text-zinc-400">
+                            {ab.author} · {ab.totalTime}
+                          </p>
+                        </div>
+                        <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-amber-600 text-white">
+                          <Play className="h-3.5 w-3.5 translate-x-0.5 fill-current" aria-hidden="true" />
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              ) : null}
+
               {!searching &&
               youtubeHits.length === 0 &&
               mediaResults.length === 0 &&
@@ -1076,6 +1555,12 @@ export function Header({
               archiveResults.length === 0 &&
               audiusHits.length === 0 &&
               jamendoHits.length === 0 &&
+              pixabayHits.length === 0 &&
+              freesoundHits.length === 0 &&
+              jikanHits.length === 0 &&
+              nasaHits.length === 0 &&
+              bookHits.length === 0 &&
+              audiobookHits.length === 0 &&
               musicResults.length === 0 ? (
                 <p className="px-2 pb-1 text-center text-xs text-zinc-400">
                   No direct matches found — click above to play &ldquo;{safetyCheck.cleaned}&rdquo; on YouTube or Dailymotion.

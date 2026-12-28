@@ -87,6 +87,8 @@ export const TRUSTED_MEDIA_DOMAINS: readonly string[] = [
   'alquran.cloud',
   'gutenberg.org',
   'gutendex.com',
+  'openlibrary.org',
+  'covers.openlibrary.org',
   'nasa.gov',
 ];
 

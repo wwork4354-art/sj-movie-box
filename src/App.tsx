@@ -951,6 +951,8 @@ export default function App() {
         omdbApiKey={getEffectiveOmdbApiKey(preferences.omdbApiKey)}
         youtubeApiKey={getEffectiveYoutubeApiKey(preferences.youtubeApiKey)}
         jamendoClientId={getEffectiveJamendoClientId(preferences.jamendoClientId)}
+        pixabayApiKey={getEffectivePixabayApiKey(preferences.pixabayApiKey)}
+        freesoundApiKey={getEffectiveFreesoundApiKey(preferences.freesoundApiKey)}
         user={currentUser}
         searchInputRef={searchInputRef}
         onSelectTab={handleSelectTab}
@@ -964,6 +966,13 @@ export default function App() {
         onPlayYouTubeVideo={openCategoryYouTubePlayer}
         onPlayDailymotionSearch={openDailymotionSearchPlayer}
         onSelectTvmazeShow={(show) => setSelectedTvmazeShow(show)}
+        onSelectJikanAnime={(anime) => setSelectedJikanAnime(anime)}
+        onPlayNasaVideo={openNasaVideoPlayer}
+        onOpenGlobalCategory={(category) => {
+          setActiveTab('home');
+          setGlobalCategory(category);
+          window.scrollTo({ top: 0, behavior: 'smooth' });
+        }}
         onOpenProfile={() => setProfileOpen(true)}
         onSecretOwnerTrigger={handleSecretOwnerTrigger}
         onLogout={handleLogout}

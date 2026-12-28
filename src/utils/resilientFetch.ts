@@ -24,6 +24,7 @@ export type ResilientApiName =
   | 'quran'
   | 'radio'
   | 'gutendex'
+  | 'openlibrary'
   | 'nasa';
 
 const COOLDOWN_PREFIX = 'sj_api_cooldown_v1:';

@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import {
   BookOpen,
   Download,
+  ExternalLink,
   Loader2,
   Search,
   Sparkles,
@@ -28,6 +29,7 @@ const ACCENT_TONES = ['amber', 'indigo', 'teal', 'rose', 'slate', 'crimson'] as 
 
 export function GutendexBooksSection({ onNotify }: GutendexBooksSectionProps) {
   const [books, setBooks] = useState<GutendexBook[]>([]);
+  const [sourceLabel, setSourceLabel] = useState('Open Library & Project Gutenberg');
   const [activePreset, setActivePreset] = useState('');
   const [query, setQuery] = useState('');
   const [loading, setLoading] = useState(true);
@@ -38,6 +40,7 @@ export function GutendexBooksSection({ onNotify }: GutendexBooksSectionProps) {
   const [readerBook, setReaderBook] = useState<GutendexBook | null>(null);
   const [readerText, setReaderText] = useState<string | null>(null);
   const [readerTruncated, setReaderTruncated] = useState(false);
+  const [readerIsSynopsis, setReaderIsSynopsis] = useState(false);
   const [readerLoading, setReaderLoading] = useState(false);
   const [fontSize, setFontSize] = useState<'sm' | 'base' | 'lg'>('base');
 
@@ -49,6 +52,7 @@ export function GutendexBooksSection({ onNotify }: GutendexBooksSectionProps) {
       .then((res) => {
         if (controller.signal.aborted) return;
         if (res.blockedReason) setBlockedMsg(res.blockedReason);
+        if (res.sourceLabel) setSourceLabel(res.sourceLabel);
         setBooks(res.books);
       })
       .finally(() => {
@@ -61,6 +65,7 @@ export function GutendexBooksSection({ onNotify }: GutendexBooksSectionProps) {
     if (!readerBook) {
       setReaderText(null);
       setReaderTruncated(false);
+      setReaderIsSynopsis(false);
       return;
     }
     const controller = new AbortController();
@@ -71,8 +76,10 @@ export function GutendexBooksSection({ onNotify }: GutendexBooksSectionProps) {
         if (res) {
           setReaderText(res.text);
           setReaderTruncated(res.truncated);
+          setReaderIsSynopsis(Boolean(res.isSynopsis));
         } else {
           setReaderText(null);
+          setReaderIsSynopsis(false);
         }
       })
       .finally(() => {
@@ -107,23 +114,36 @@ export function GutendexBooksSection({ onNotify }: GutendexBooksSectionProps) {
       setBooks([]);
       return;
     }
+    if (res.sourceLabel) setSourceLabel(res.sourceLabel);
     setBooks(res.books);
     if (res.books.length === 0) {
-      onNotify(`No free books matched "${trimmed}".`);
+      onNotify(`No free books matched "${trimmed}". Try another title or author.`);
     }
   };
 
-  const handleDownload = async (book: GutendexBook, prefer: 'epub' | 'html' = 'epub') => {
+  const handleDownload = async (
+    book: GutendexBook,
+    prefer: 'epub' | 'html' | 'pdf' = 'epub'
+  ) => {
     const url =
-      prefer === 'epub'
-        ? book.epubUrl || book.htmlUrl || book.textUrl
-        : book.htmlUrl || book.epubUrl || book.textUrl;
+      prefer === 'pdf'
+        ? book.pdfUrl || book.epubUrl || book.htmlUrl || book.textUrl
+        : prefer === 'html'
+          ? book.htmlUrl || book.epubUrl || book.pdfUrl || book.textUrl
+          : book.epubUrl || book.pdfUrl || book.htmlUrl || book.textUrl;
     if (!url) {
-      onNotify('No direct download format available for this book.');
+      window.open(book.readUrl, '_blank', 'noopener,noreferrer');
+      onNotify('Opening online book page for reading and downloads.');
       return;
     }
     const ext =
-      url === book.epubUrl ? 'epub' : url === book.htmlUrl ? 'html' : 'txt';
+      url === book.epubUrl
+        ? 'epub'
+        : url === book.pdfUrl
+          ? 'pdf'
+          : url === book.htmlUrl
+            ? 'html'
+            : 'txt';
     setDownloadingId(book.id);
     try {
       const filename = sanitizeDownloadFilename(book.title, ext);
@@ -133,19 +153,32 @@ export function GutendexBooksSection({ onNotify }: GutendexBooksSectionProps) {
     }
   };
 
+  const getBookStatLabel = (book: GutendexBook): string => {
+    if (book.downloadCount > 0) return `${formatDownloadCount(book.downloadCount)} downloads`;
+    if (book.editionCount && book.editionCount > 0) return `${book.editionCount} editions`;
+    if (book.firstPublishYear) return `${book.firstPublishYear}`;
+    return 'Free Read';
+  };
+
+  const getBookBadgeLabel = (book: GutendexBook): string => {
+    if (book.downloadCount > 0) return formatDownloadCount(book.downloadCount);
+    if (book.firstPublishYear) return String(book.firstPublishYear);
+    return 'FREE';
+  };
+
   return (
     <section id="gutendex-books-section" className="mx-auto max-w-[1440px] space-y-6 px-4 py-8 sm:px-6 lg:px-10">
       <div className="flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
         <div className="space-y-1.5">
           <p className="flex items-center gap-1.5 text-xs font-medium text-amber-300">
             <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
-            <span>Gutendex · Project Gutenberg · 100% Free &amp; Keyless</span>
+            <span>{sourceLabel} · 100% Free &amp; Keyless</span>
           </p>
           <h1 className="font-display text-2xl font-bold tracking-tight text-white sm:text-3xl">
             Free Books &amp; Stories
           </h1>
           <p className="max-w-2xl text-xs text-zinc-400 sm:text-sm">
-            Read classic world literature, adventures, and fairy tales online in a clean reader modal or download EPUB / HTML with one click.
+            Read classic world literature, adventures, and fairy tales online via Open Library, Project Gutenberg, and Internet Archive with 1-click EPUB, PDF &amp; HTML downloads.
           </p>
         </div>
 
@@ -240,7 +273,7 @@ export function GutendexBooksSection({ onNotify }: GutendexBooksSectionProps) {
           {books.map((book, idx) => {
             const isBusy = downloadingId === book.id;
             return (
-              <article key={book.id} className="group flex flex-col gap-2">
+              <article key={`${book.source ?? 'bk'}-${book.id}`} className="group flex flex-col gap-2">
                 <div className="relative aspect-[2/3] w-full overflow-hidden rounded-xl border border-white/[0.06] bg-zinc-900 transition-colors group-hover:border-amber-400/40">
                   <button
                     type="button"
@@ -259,8 +292,7 @@ export function GutendexBooksSection({ onNotify }: GutendexBooksSectionProps) {
                   </button>
 
                   <span className="pointer-events-none absolute right-2 top-2 inline-flex items-center gap-1 rounded bg-black/80 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-amber-200 tabular-nums backdrop-blur-sm">
-                    <Download className="h-2.5 w-2.5" aria-hidden="true" />
-                    {formatDownloadCount(book.downloadCount)}
+                    {getBookBadgeLabel(book)}
                   </span>
 
                   <div className="pointer-events-none absolute inset-x-0 bottom-0 flex items-center gap-1.5 bg-gradient-to-t from-black/95 via-black/60 to-transparent p-2.5 opacity-0 transition-opacity duration-200 group-hover:opacity-100">
@@ -282,8 +314,8 @@ export function GutendexBooksSection({ onNotify }: GutendexBooksSectionProps) {
                         e.stopPropagation();
                         void handleDownload(book, 'epub');
                       }}
-                      aria-label={`Download ${book.title} EPUB`}
-                      title="Download EPUB / HTML"
+                      aria-label={`Download ${book.title}`}
+                      title="Download / Open Book"
                       className="pointer-events-auto inline-flex h-[34px] w-[34px] shrink-0 cursor-pointer items-center justify-center rounded-lg border border-emerald-400/40 bg-emerald-950/80 text-emerald-200 transition-colors hover:bg-emerald-900 disabled:opacity-60"
                     >
                       {isBusy ? (
@@ -307,7 +339,7 @@ export function GutendexBooksSection({ onNotify }: GutendexBooksSectionProps) {
                   </button>
                   <p className="truncate text-[11px] text-zinc-400">{book.authors[0]}</p>
                   <p className="font-mono text-[10px] text-zinc-500 tabular-nums">
-                    {formatDownloadCount(book.downloadCount)} downloads · {book.languages[0]}
+                    {getBookStatLabel(book)} · {book.languages[0]}
                   </p>
                 </div>
               </article>
@@ -339,11 +371,11 @@ export function GutendexBooksSection({ onNotify }: GutendexBooksSectionProps) {
                   {readerBook.title}
                 </h2>
                 <p className="truncate text-xs text-zinc-400">
-                  {readerBook.authors.join(', ')} · {formatDownloadCount(readerBook.downloadCount)} downloads
+                  {readerBook.authors.join(', ')} · {getBookStatLabel(readerBook)}
                 </p>
               </div>
 
-              <div className="flex items-center gap-1.5">
+              <div className="flex flex-wrap items-center gap-1.5">
                 <div className="mr-1 hidden items-center rounded-lg border border-white/10 bg-zinc-900 p-0.5 sm:flex">
                   {(['sm', 'base', 'lg'] as const).map((sz) => (
                     <button
@@ -370,6 +402,16 @@ export function GutendexBooksSection({ onNotify }: GutendexBooksSectionProps) {
                     <span>EPUB</span>
                   </button>
                 ) : null}
+                {readerBook.pdfUrl ? (
+                  <button
+                    type="button"
+                    onClick={() => void handleDownload(readerBook, 'pdf')}
+                    className="inline-flex min-h-[34px] cursor-pointer items-center gap-1 rounded-lg border border-white/15 bg-zinc-900 px-3 text-xs font-semibold text-zinc-200 hover:bg-zinc-800"
+                  >
+                    <Download className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>PDF</span>
+                  </button>
+                ) : null}
                 {readerBook.htmlUrl ? (
                   <button
                     type="button"
@@ -380,6 +422,15 @@ export function GutendexBooksSection({ onNotify }: GutendexBooksSectionProps) {
                     <span>HTML</span>
                   </button>
                 ) : null}
+                <a
+                  href={readerBook.readUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex min-h-[34px] items-center gap-1 rounded-lg border border-amber-400/40 bg-amber-500/15 px-3 text-xs font-semibold text-amber-200 hover:bg-amber-500/25"
+                >
+                  <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>Open</span>
+                </a>
                 <button
                   type="button"
                   onClick={() => setReaderBook(null)}
@@ -407,11 +458,38 @@ export function GutendexBooksSection({ onNotify }: GutendexBooksSectionProps) {
                         : 'text-base leading-relaxed'
                   }`}
                 >
+                  {readerIsSynopsis ? (
+                    <p className="mb-3 font-sans text-xs font-semibold uppercase tracking-wide text-amber-300">
+                      About this Book
+                    </p>
+                  ) : null}
                   {readerText}
-                  {readerTruncated ? (
+                  {readerIsSynopsis ? (
+                    <div className="mt-8 flex flex-wrap items-center gap-2 font-sans">
+                      <a
+                        href={readerBook.readUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg bg-amber-500 px-4 text-xs font-semibold text-zinc-950 hover:bg-amber-400"
+                      >
+                        <ExternalLink className="h-4 w-4" aria-hidden="true" />
+                        <span>Read Full Book Online</span>
+                      </a>
+                      {readerBook.epubUrl ? (
+                        <button
+                          type="button"
+                          onClick={() => void handleDownload(readerBook, 'epub')}
+                          className="inline-flex min-h-[40px] cursor-pointer items-center gap-1.5 rounded-lg bg-emerald-600 px-4 text-xs font-semibold text-white hover:bg-emerald-500"
+                        >
+                          <Download className="h-4 w-4" aria-hidden="true" />
+                          <span>Download EPUB</span>
+                        </button>
+                      ) : null}
+                    </div>
+                  ) : readerTruncated ? (
                     <div className="mt-8 rounded-xl border border-amber-400/30 bg-amber-950/30 p-4 font-sans text-xs text-amber-100">
                       Previewing the opening chapters in-app for fast mobile loading. Download the full{' '}
-                      <strong>EPUB</strong> or <strong>HTML</strong> edition above to continue reading offline.
+                      <strong>EPUB</strong> or open online above to continue reading.
                     </div>
                   ) : null}
                 </article>
@@ -419,9 +497,18 @@ export function GutendexBooksSection({ onNotify }: GutendexBooksSectionProps) {
                 <div className="flex flex-col items-center justify-center gap-3 py-16 text-center">
                   <BookOpen className="h-8 w-8 text-amber-300" aria-hidden="true" />
                   <p className="max-w-md text-sm text-zinc-300">
-                    Inline preview is temporarily unavailable for this edition. Download the complete EPUB or HTML copy directly to read offline.
+                    Inline preview is unavailable for this edition. Open it online on Open Library / Internet Archive or download EPUB/PDF directly.
                   </p>
                   <div className="flex flex-wrap items-center justify-center gap-2">
+                    <a
+                      href={readerBook.readUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg bg-amber-500 px-4 text-xs font-semibold text-zinc-950 hover:bg-amber-400"
+                    >
+                      <ExternalLink className="h-4 w-4" aria-hidden="true" />
+                      <span>Read Online</span>
+                    </a>
                     {readerBook.epubUrl ? (
                       <button
                         type="button"
@@ -432,14 +519,14 @@ export function GutendexBooksSection({ onNotify }: GutendexBooksSectionProps) {
                         <span>Download EPUB</span>
                       </button>
                     ) : null}
-                    {readerBook.htmlUrl ? (
+                    {readerBook.pdfUrl ? (
                       <button
                         type="button"
-                        onClick={() => void handleDownload(readerBook, 'html')}
+                        onClick={() => void handleDownload(readerBook, 'pdf')}
                         className="inline-flex min-h-[40px] cursor-pointer items-center gap-1.5 rounded-lg border border-white/15 bg-zinc-800 px-4 text-xs font-semibold text-white hover:bg-zinc-700"
                       >
                         <Download className="h-4 w-4" aria-hidden="true" />
-                        <span>Download HTML</span>
+                        <span>Download PDF</span>
                       </button>
                     ) : null}
                   </div>
