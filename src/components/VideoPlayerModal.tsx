@@ -169,6 +169,7 @@ export function VideoPlayerModal({
     null
   );
   const [ytFallbackNotice, setYtFallbackNotice] = useState<string | null>(null);
+  const [officialPrintOnly, setOfficialPrintOnly] = useState(false);
   const failedYtIdsRef = useRef<Set<string>>(new Set());
   const autoFallbackTriggeredRef = useRef(false);
 
@@ -252,6 +253,11 @@ export function VideoPlayerModal({
                 ? 'border-emerald-400/40 bg-emerald-500/15 text-emerald-200'
                 : 'border-white/20 bg-white/10 text-zinc-100';
 
+  const officialYtMatches = ytLongMatches.filter((v) => v.isOfficialVerified);
+  const displayedYtMatches =
+    officialPrintOnly && officialYtMatches.length > 0
+      ? officialYtMatches
+      : ytLongMatches;
   const activeYtMatch = ytLongMatches.find((v) => v.videoId === selectedYtLongId) ?? null;
   const isCuratedOfficial = Boolean(
     session.mediaItem?.playExactYoutube &&
@@ -1578,6 +1584,53 @@ export function VideoPlayerModal({
 
             {playMode === 'full' || playMode === 'trailer' ? (
               <div className="flex flex-wrap items-center gap-1.5">
+                {ytLongMatches.length > 0 ? (
+                  <div
+                    role="group"
+                    aria-label="Filter print versions"
+                    className="inline-flex items-center rounded-lg border border-white/10 bg-zinc-950 p-0.5"
+                  >
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (officialYtMatches.length === 0) {
+                          onNotify?.('No verified studio upload matched this title yet — showing all versions.');
+                          setOfficialPrintOnly(false);
+                          return;
+                        }
+                        setOfficialPrintOnly(true);
+                        if (activeYtMatch && !activeYtMatch.isOfficialVerified) {
+                          setYtEmbedError(null);
+                          setYtFallbackNotice(null);
+                          setSelectedYtLongId(officialYtMatches[0].videoId);
+                        }
+                      }}
+                      className={`inline-flex min-h-[30px] cursor-pointer items-center gap-1 rounded-md px-2.5 text-[11px] font-semibold transition-colors ${
+                        officialPrintOnly && officialYtMatches.length > 0
+                          ? 'bg-emerald-600 text-white'
+                          : 'text-zinc-400 hover:text-white'
+                      }`}
+                    >
+                      <BadgeCheck className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                      <span>
+                        Official Print
+                        {officialYtMatches.length > 0 ? ` (${officialYtMatches.length})` : ''}
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setOfficialPrintOnly(false)}
+                      className={`inline-flex min-h-[30px] cursor-pointer items-center rounded-md px-2.5 text-[11px] font-semibold transition-colors ${
+                        !officialPrintOnly || officialYtMatches.length === 0
+                          ? 'bg-zinc-800 text-white'
+                          : 'text-zinc-400 hover:text-white'
+                      }`}
+                    >
+                      All Versions
+                    </button>
+                  </div>
+                ) : null}
+
                 <button
                   type="button"
                   onClick={() => void handleSwitchToDailymotionOrArchive()}
@@ -2143,14 +2196,16 @@ export function VideoPlayerModal({
         >
           <div className="mb-2 flex items-center justify-between gap-2">
             <span className="text-[11px] font-semibold tracking-wide text-zinc-200 uppercase">
-              Matching Videos ({ytLongMatches.length})
+              {officialPrintOnly && officialYtMatches.length > 0
+                ? `Official Prints (${displayedYtMatches.length})`
+                : `Matching Videos (${displayedYtMatches.length})`}
             </span>
             <span className="hidden text-[11px] text-zinc-500 sm:inline">
-              Click any thumbnail to switch immediately (including 3-hour full movies)
+              Verified studios &amp; official channels appear #1 first
             </span>
           </div>
           <div className="cinema-scroll flex gap-2.5 overflow-x-auto pb-1">
-            {ytLongMatches.map((vid) => {
+            {displayedYtMatches.map((vid) => {
               const isPicked = selectedYtLongId === vid.videoId;
               return (
                 <button

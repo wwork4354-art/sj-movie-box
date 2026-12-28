@@ -114,19 +114,80 @@ export function isMusicSearchQuery(query: string): boolean {
 
 export const OFFICIAL_VERIFIED_STUDIOS: { name: string; pattern: RegExp }[] = [
   { name: 'Goldmines', pattern: /\bgoldmines\b/i },
-  { name: 'Shemaroo Movies', pattern: /\bshemaroo\b/i },
-  { name: 'Yash Raj Films', pattern: /\b(yash\s*raj\s*films|yrf)\b/i },
   { name: 'T-Series', pattern: /\bt[\s-]?series\b/i },
-  { name: 'Sony Pictures', pattern: /\bsony\s*pictures\b/i },
-  { name: 'Sony Music India', pattern: /\bsony\s*music\b/i },
+  { name: 'Yash Raj Films', pattern: /\b(yash\s*raj\s*films|yrf)\b/i },
+  { name: 'Pen Movies', pattern: /\bpen\s*(movies|bhakti|marathi|multiplex|studios)?\b/i },
+  { name: 'Sony Pictures', pattern: /\bsony\s*(pictures|max|sab|liv|tv|entertainment)\b|\bset\s*india\b/i },
+  { name: 'Sony Music', pattern: /\bsony\s*music\b/i },
+  { name: 'Zee Studios', pattern: /\bzee\s*(music|studios|cinema|tv|bangla|marathi|telugu|tamil|classic|anmol|5)?\b|\bzee5\b/i },
+  { name: 'Shemaroo Movies', pattern: /\bshemaroo\b/i },
   { name: 'Eros Now', pattern: /\beros\s*now\b/i },
   { name: 'Rajshri', pattern: /\brajshri\b/i },
-  { name: 'Hum TV', pattern: /\bhum\s*tv\b/i },
+  { name: 'Dharma Productions', pattern: /\bdharma\s*productions\b/i },
+  { name: 'Red Chillies Entertainment', pattern: /\bred\s*chillies\b/i },
+  { name: 'Tips Official', pattern: /\btips\s*(official|films|music)\b/i },
+  { name: 'Saregama', pattern: /\bsaregama\b/i },
+  { name: 'Ultra Movie Parlour', pattern: /\bultra\s*(movie|cinema|bollywood|music)\b/i },
+  { name: 'Speed Records', pattern: /\bspeed\s*records\b/i },
+  { name: 'White Hill', pattern: /\bwhite\s*hill\b/i },
+  { name: 'Aditya Movies', pattern: /\baditya\s*(movies|music)\b/i },
+  { name: 'Star Studios', pattern: /\bstar\s*(studios|plus|gold|india)\b/i },
   { name: 'ARY Digital', pattern: /\bary\s*digital\b/i },
+  { name: 'ARY News', pattern: /\bary\s*news\b/i },
+  { name: 'Hum TV', pattern: /\bhum\s*tv\b/i },
   { name: 'Har Pal Geo', pattern: /\b(har\s*pal\s*geo|geo\s*entertainment)\b/i },
+  { name: 'Geo News', pattern: /\bgeo\s*news\b/i },
+  { name: 'Samaa TV', pattern: /\bsamaa\s*(tv|news)\b/i },
+  { name: 'Express News', pattern: /\bexpress\s*(news|entertainment)\b/i },
   { name: 'Green TV Entertainment', pattern: /\bgreen\s*(tv|entertainment)\b/i },
+  { name: 'Al Jazeera', pattern: /\bal\s*jazeera\b/i },
+  { name: 'BBC News', pattern: /\bbbc(\s*news|\s*world|\s*urdu)?\b/i },
+  { name: 'Netflix', pattern: /\bnetflix\b/i },
+  { name: 'Prime Video', pattern: /\b(prime\s*video|amazon\s*mini\s*tv)\b/i },
+  { name: 'Warner Bros.', pattern: /\bwarner\s*bros\b/i },
+  { name: 'Universal Pictures', pattern: /\buniversal\s*pictures\b/i },
+  { name: 'Paramount Pictures', pattern: /\bparamount\s*pictures\b/i },
+  { name: 'Disney', pattern: /\b(walt\s*)?disney\b/i },
+  { name: 'Marvel Entertainment', pattern: /\bmarvel\b/i },
+  { name: 'Lionsgate', pattern: /\blionsgate\b/i },
+  { name: 'Crunchyroll', pattern: /\bcrunchyroll\b/i },
+  { name: 'Muse Asia', pattern: /\bmuse\s*(asia|india)\b/i },
+  { name: 'Ani-One', pattern: /\bani[\s-]?one\b/i },
+  { name: 'Cartoon Network', pattern: /\bcartoon\s*network\b/i },
+  { name: 'Nickelodeon', pattern: /\bnickelodeon\b/i },
   { name: 'Blender Foundation', pattern: /\bblender(\s*foundation|\s*studio)?\b/i },
 ];
+
+const FAKE_OFFICIAL_CHANNEL_REGEX =
+  /\b(fan|fans|fanmade|fan-made|reaction|reacts|roast|review|edits?|clipz+|status|memes?|parody|spoof|unofficial|tribute)\b/i;
+
+const SPAM_CLICKBAIT_TITLE_REGEX =
+  /\b(reaction|reacts|review|explained|ending\s*explained|roast|prank|spoof|parody|fan\s*made|fan-made|fan\s*trailer|concept\s*trailer|#shorts|shorts|whatsapp\s*status|status\s*video|tiktok|reels?|leaked|camrip|hdcam|tribute|mashup|screen\s*record|how\s*to\s*download|free\s*download|download\s*link|fake|meme|funny\s*dub|amv|gacha)\b/i;
+
+const GENERIC_QUERY_WORDS = new Set([
+  'full',
+  'movie',
+  'movies',
+  'episode',
+  'episodes',
+  'hd',
+  '4k',
+  '1080p',
+  'hindi',
+  'urdu',
+  'dubbed',
+  'official',
+  'trailer',
+  'new',
+  'latest',
+  'stream',
+  'live',
+  'video',
+  'the',
+  'and',
+  'for',
+  'with',
+]);
 
 export function matchOfficialStudio(channelTitle: string): string | null {
   for (const studio of OFFICIAL_VERIFIED_STUDIOS) {
@@ -134,7 +195,69 @@ export function matchOfficialStudio(channelTitle: string): string | null {
       return studio.name;
     }
   }
+  if (/\bofficial\b/i.test(channelTitle) && !FAKE_OFFICIAL_CHANNEL_REGEX.test(channelTitle)) {
+    return 'Official Channel';
+  }
   return null;
+}
+
+function scoreYouTubeCandidate(
+  video: YouTubeLongVideo,
+  baseQuery: string,
+  options?: { isMusic?: boolean; isTrailer?: boolean; isNews?: boolean }
+): number {
+  let score = 0;
+  const titleLower = video.title.toLowerCase();
+  const channelLower = video.channelTitle.toLowerCase();
+
+  // 1. Official / Verified Studio priority
+  if (video.isOfficialVerified) {
+    score += video.officialStudio === 'Official Channel' ? 620 : 1000;
+  }
+
+  // 2. Title quality & exact match signals
+  if (/\bofficial\b/i.test(titleLower)) score += 120;
+  if (/\b(4k|2160p|1080p|full\s*hd|uhd)\b/i.test(titleLower)) score += 65;
+  if (/\b(full\s*movie|full\s*episode)\b/i.test(titleLower)) score += 80;
+
+  // Query keyword overlap so mismatched titles sink quickly
+  const queryWords = baseQuery
+    .toLowerCase()
+    .split(/[^a-z0-9]+/)
+    .filter((w) => w.length >= 2 && !GENERIC_QUERY_WORDS.has(w));
+  if (queryWords.length > 0) {
+    let matches = 0;
+    for (const w of queryWords) {
+      if (titleLower.includes(w) || channelLower.includes(w)) matches += 1;
+    }
+    const ratio = matches / queryWords.length;
+    score += Math.round(ratio * 160);
+    if (ratio === 0) score -= 220;
+  }
+
+  // 3. Duration sanity (prefer real full-length prints for movies/shows)
+  const isLongFormQuery = !options?.isMusic && !options?.isTrailer && !options?.isNews;
+  if (isLongFormQuery && video.durationSeconds) {
+    if (video.durationSeconds >= 3600) score += 110;
+    else if (video.durationSeconds >= 1800) score += 85;
+    else if (video.durationSeconds < 120) score -= 350;
+    else if (video.durationSeconds < 300) score -= 180;
+  }
+
+  // 4. Genuine popularity tie-breaker (logarithmic)
+  if (video.viewCount && video.viewCount > 0) {
+    score += Math.min(100, Math.round(Math.log10(video.viewCount + 1) * 16));
+  }
+
+  // 5. Heavy penalty for spam / clickbait / fake uploads
+  if (SPAM_CLICKBAIT_TITLE_REGEX.test(titleLower) && !SPAM_CLICKBAIT_TITLE_REGEX.test(baseQuery.toLowerCase())) {
+    score -= 450;
+  }
+  if (FAKE_OFFICIAL_CHANNEL_REGEX.test(channelLower)) {
+    score -= 320;
+  }
+
+  return score;
 }
 
 function detectYouTubeDefinitionLabel(title: string, apiDefinition?: string): string | undefined {
@@ -208,7 +331,7 @@ export async function searchYouTubeLongVideos(
 
   const count = Math.min(Math.max(1, maxResults), 25);
   const videoCategoryId = options?.videoCategoryId;
-  const cacheKey = `yt:v10:${hashKeyPart(cleanedKey)}:${count}:${videoCategoryId ?? 'all'}:${baseQuery.toLowerCase()}`;
+  const cacheKey = `yt:v11:${hashKeyPart(cleanedKey)}:${count}:${videoCategoryId ?? 'all'}:${baseQuery.toLowerCase()}`;
   const cached = getCached<YouTubeLongVideo[]>(cacheKey);
   if (cached && cached.length > 0) {
     return { videos: cached };
@@ -317,6 +440,18 @@ export async function searchYouTubeLongVideos(
         viewCountLabel: formatViewCount(viewCount),
       });
     }
+
+    const isMusic = Boolean(options?.isMusic || isMusicSearchQuery(baseQuery));
+    const isTrailer = /\b(trailer|teaser)\b/i.test(baseQuery);
+    const isNews = /\b(news|live\s*stream|headlines)\b/i.test(baseQuery);
+
+    enriched.sort((a, b) => {
+      const scoreDiff =
+        scoreYouTubeCandidate(b, baseQuery, { isMusic, isTrailer, isNews }) -
+        scoreYouTubeCandidate(a, baseQuery, { isMusic, isTrailer, isNews });
+      if (scoreDiff !== 0) return scoreDiff;
+      return (b.viewCount ?? 0) - (a.viewCount ?? 0);
+    });
 
     const finalVideos = enriched.slice(0, count);
     if (finalVideos.length > 0) {
