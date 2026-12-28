@@ -54,12 +54,7 @@ import {
   buildDailymotionWatchUrl,
   searchDailymotionDirect,
 } from '../utils/dailymotion';
-import {
-  findArchiveDirectMp4ForTitle,
-  findJamendoDirectMp3ForTitle,
-  sanitizeDownloadFilename,
-  triggerNativeBrowserDownload,
-} from '../utils/directDownload';
+import { handleSmartDownload } from '../utils/smartDownload';
 import {
   parseM3UPlaylist,
   validateStreamUrl,
@@ -1373,67 +1368,34 @@ export function VideoPlayerModal({
     };
   }, [is4KSelected]);
 
-  const isDirectMp4Downloadable =
-    Boolean(activeDirectUrl) &&
-    activeDirectUrl!.toLowerCase().includes('.mp4');
-
-  const handleDirectActiveMp4Download = async () => {
-    if (!activeDirectUrl || downloadingDirect) return;
-    setDownloadingDirect(true);
-    await triggerNativeBrowserDownload(
-      activeDirectUrl,
-      sanitizeDownloadFilename(activeTitle, 'mp4'),
-      showDownloadToast
-    );
-    setDownloadingDirect(false);
-  };
-
-  const handleSmartDownload = async () => {
+  const handleUniversalDownloadClick = async () => {
     if (downloadingDirect) return;
-
-    // 1) If already playing a direct .mp4 file, download it straight to Downloads folder
-    if (isDirectMp4Downloadable && activeDirectUrl) {
-      await handleDirectActiveMp4Download();
-      return;
-    }
-
     setDownloadingDirect(true);
-    const searchTitle = requestedExactTitle || activeTitle;
-    const isAudioDownload = isMusicSearch || isMusicSession;
-
     try {
-      if (isAudioDownload) {
-        showDownloadToast('Searching Jamendo for direct MP3 download...');
-        const mp3Match = await findJamendoDirectMp3ForTitle(searchTitle, jamendoClientId);
-        if (mp3Match) {
-          await triggerNativeBrowserDownload(mp3Match.url, mp3Match.filename, showDownloadToast);
-          return;
-        }
-      } else {
-        showDownloadToast('Searching Archive.org for direct MP4 download...');
-        const mp4Match = await findArchiveDirectMp4ForTitle(searchTitle);
-        if (mp4Match) {
-          await triggerNativeBrowserDownload(mp4Match.url, mp4Match.filename, showDownloadToast);
-          return;
-        }
+      const ytId = activeYtVideoId || session.youtubeId || undefined;
+      const currentUrl =
+        playMode === 'mp4' && activeDirectUrl
+          ? activeDirectUrl
+          : playMode === 'dailymotion' && activeDmId
+            ? buildDailymotionWatchUrl(activeDmId)
+            : playMode === 'vimeo' && activeVimeoId
+              ? buildVimeoWatchUrl(activeVimeoId)
+              : ytId
+                ? `https://www.youtube.com/watch?v=${encodeURIComponent(ytId)}`
+                : activeDirectUrl || customInput.trim() || '';
+
+      if (!currentUrl) {
+        setDownloadModalTarget({
+          title: activeTitle,
+          youtubeId: ytId,
+          isAudio: isMusicSearch || isMusicSession,
+        });
+        return;
       }
 
-      // 2) Fallback: open sleek in-app Download Popup with pre-loaded SSYouTube button for YouTube-only videos
-      const ytId = activeYtVideoId || session.youtubeId || undefined;
-      const fallbackUrl =
-        playMode === 'dailymotion' && activeDmId
-          ? buildDailymotionWatchUrl(activeDmId)
-          : playMode === 'vimeo' && activeVimeoId
-            ? buildVimeoWatchUrl(activeVimeoId)
-            : ytId
-              ? `https://www.youtube.com/watch?v=${encodeURIComponent(ytId)}`
-              : undefined;
-
-      setDownloadModalTarget({
+      await handleSmartDownload({
         title: activeTitle,
-        youtubeId: ytId,
-        fallbackVideoUrl: fallbackUrl,
-        isAudio: isAudioDownload,
+        url: currentUrl,
       });
     } finally {
       setDownloadingDirect(false);
@@ -2698,41 +2660,17 @@ export function VideoPlayerModal({
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            {isDirectMp4Downloadable ? (
-              <button
-                type="button"
-                disabled={downloadingDirect}
-                onClick={() => void handleDirectActiveMp4Download()}
-                className="inline-flex min-h-[40px] cursor-pointer items-center gap-1.5 rounded-lg bg-emerald-600 px-3.5 text-xs font-semibold text-white transition-colors hover:bg-emerald-500 disabled:opacity-60"
-              >
-                {downloadingDirect ? (
-                  <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
-                ) : (
-                  <Download className="h-4 w-4" aria-hidden="true" />
-                )}
-                <span>{downloadingDirect ? 'Downloading...' : 'Download MP4'}</span>
-              </button>
-            ) : (
-              <button
-                type="button"
-                disabled={downloadingDirect}
-                onClick={() => void handleSmartDownload()}
-                className="inline-flex min-h-[40px] cursor-pointer items-center gap-1.5 rounded-lg bg-[#e50914] px-3.5 text-xs font-semibold text-white transition-colors hover:bg-[#c80711] disabled:opacity-60"
-              >
-                {downloadingDirect ? (
-                  <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
-                ) : (
-                  <Download className="h-4 w-4" aria-hidden="true" />
-                )}
-                <span>
-                  {downloadingDirect
-                    ? 'Finding file...'
-                    : isMusicSearch || isMusicSession
-                      ? 'Download MP3'
-                      : 'Download'}
-                </span>
-              </button>
-            )}
+            <button
+              type="button"
+              disabled={downloadingDirect}
+              onClick={() => void handleUniversalDownloadClick()}
+              className="inline-flex min-h-[44px] cursor-pointer items-center gap-1.5 rounded-lg bg-[#e50914] px-4 text-xs font-semibold text-white transition-colors hover:bg-[#c80711] active:scale-[0.98] disabled:opacity-60"
+            >
+              {downloadingDirect ? (
+                <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+              ) : null}
+              <span>{downloadingDirect ? 'Preparing...' : '⬇ Download'}</span>
+            </button>
 
             {!session.isCustomStream ? (
               <>
