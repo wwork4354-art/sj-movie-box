@@ -1,12 +1,37 @@
+import { useRef } from 'react';
 import { ShieldCheck } from 'lucide-react';
 import type { AppTab } from '../types';
 
 interface FooterProps {
   onSelectTab: (tab: AppTab) => void;
   onOpenCustomStream: () => void;
+  onVersionSecretTrigger?: () => void;
 }
 
-export function Footer({ onSelectTab, onOpenCustomStream }: FooterProps) {
+export function Footer({
+  onSelectTab,
+  onOpenCustomStream,
+  onVersionSecretTrigger,
+}: FooterProps) {
+  const tapCountRef = useRef(0);
+  const tapTimerRef = useRef<number | null>(null);
+
+  const handleVersionClick = () => {
+    if (!onVersionSecretTrigger) return;
+    tapCountRef.current += 1;
+    if (tapTimerRef.current) {
+      window.clearTimeout(tapTimerRef.current);
+    }
+    if (tapCountRef.current >= 5) {
+      tapCountRef.current = 0;
+      onVersionSecretTrigger();
+      return;
+    }
+    tapTimerRef.current = window.setTimeout(() => {
+      tapCountRef.current = 0;
+    }, 3000);
+  };
+
   return (
     <footer className="mt-16 border-t border-white/5 bg-[#09090b] pb-24 pt-10 md:pb-12">
       <div className="mx-auto max-w-[1440px] space-y-6 px-4 sm:px-6 lg:px-10">
@@ -23,9 +48,13 @@ export function Footer({ onSelectTab, onOpenCustomStream }: FooterProps) {
               <p className="font-display text-lg font-bold tracking-tight text-white">
                 <span className="text-[#e50914]">SJ</span> Movie Box
               </p>
-              <span className="inline-flex items-center rounded border border-emerald-400/35 bg-emerald-500/15 px-1.5 py-0.5 font-mono text-[10px] font-semibold tracking-wide text-emerald-300">
+              <button
+                type="button"
+                onClick={handleVersionClick}
+                className="inline-flex cursor-default select-none items-center rounded border border-emerald-400/35 bg-emerald-500/15 px-1.5 py-0.5 font-mono text-[10px] font-semibold tracking-wide text-emerald-300"
+              >
                 Live v2
-              </span>
+              </button>
             </div>
             <p className="text-sm text-zinc-400">
               Created &amp; Developed by <span className="font-medium text-zinc-200">Salman Jatt</span>

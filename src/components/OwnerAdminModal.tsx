@@ -37,11 +37,22 @@ import {
 } from '../utils/ownerRegistry';
 
 interface OwnerPinModalProps {
+  title?: string;
+  subtitle?: string;
+  placeholder?: string;
+  submitLabel?: string;
   onUnlocked: () => void;
   onClose: () => void;
 }
 
-export function OwnerPinModal({ onUnlocked, onClose }: OwnerPinModalProps) {
+export function OwnerPinModal({
+  title = 'Owner Verification',
+  subtitle = 'Enter owner PIN to continue',
+  placeholder = 'Owner PIN',
+  submitLabel = 'Unlock Dashboard',
+  onUnlocked,
+  onClose,
+}: OwnerPinModalProps) {
   const [pin, setPin] = useState('');
   const [checking, setChecking] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -73,11 +84,11 @@ export function OwnerPinModal({ onUnlocked, onClose }: OwnerPinModalProps) {
       setPin('');
       if (updated.isLocked) {
         setError(
-          `Too many wrong PIN attempts. Admin access is locked for 24 hours (${formatRemainingDuration(updated.remainingMs)} remaining).`
+          `Too many wrong code attempts. Admin access is locked for 24 hours (${formatRemainingDuration(updated.remainingMs)} remaining).`
         );
       } else {
         setError(
-          `Invalid verification PIN. ${updated.attemptsLeft} attempt${updated.attemptsLeft === 1 ? '' : 's'} left before 24-hour lockout.`
+          `Invalid verification code. ${updated.attemptsLeft} attempt${updated.attemptsLeft === 1 ? '' : 's'} left before 24-hour lockout.`
         );
       }
       return;
@@ -115,12 +126,12 @@ export function OwnerPinModal({ onUnlocked, onClose }: OwnerPinModalProps) {
             </span>
             <div>
               <h2 id="owner-pin-title" className="text-base font-semibold text-white">
-                {lockStatus.isLocked ? 'Admin Access Locked' : 'Owner Verification'}
+                {lockStatus.isLocked ? 'Admin Access Locked' : title}
               </h2>
               <p className="text-xs text-zinc-400">
                 {lockStatus.isLocked
                   ? 'Anti-hack 24-hour brute-force lockout active'
-                  : 'Enter owner PIN to continue'}
+                  : subtitle}
               </p>
             </div>
           </div>
@@ -137,7 +148,7 @@ export function OwnerPinModal({ onUnlocked, onClose }: OwnerPinModalProps) {
         {lockStatus.isLocked ? (
           <div className="mt-5 space-y-3 rounded-xl border border-red-500/35 bg-red-950/35 p-4 text-center">
             <p className="text-xs leading-relaxed text-red-200">
-              5 wrong PIN attempts were detected and logged. Try again after the security cooldown expires.
+              5 wrong code attempts were detected and logged. Try again after the security cooldown expires.
             </p>
             <p className="font-mono text-lg font-bold text-red-300 tabular-nums">
               {formatRemainingDuration(lockStatus.remainingMs)}
@@ -150,8 +161,8 @@ export function OwnerPinModal({ onUnlocked, onClose }: OwnerPinModalProps) {
               autoFocus
               value={pin}
               onChange={(e) => setPin(e.target.value)}
-              placeholder="Owner PIN"
-              aria-label="Owner PIN"
+              placeholder={placeholder}
+              aria-label={placeholder}
               autoComplete="off"
               className="min-h-[44px] w-full rounded-xl border border-white/15 bg-zinc-950 px-3.5 text-sm text-white placeholder-zinc-500 focus:border-amber-400/70 focus:outline-none"
             />
@@ -171,7 +182,7 @@ export function OwnerPinModal({ onUnlocked, onClose }: OwnerPinModalProps) {
               className="inline-flex min-h-[44px] w-full cursor-pointer items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-amber-500 to-yellow-500 px-4 text-sm font-semibold text-zinc-950 transition-all hover:brightness-105 disabled:cursor-not-allowed disabled:opacity-50"
             >
               <Shield className="h-4 w-4" aria-hidden="true" />
-              <span>{checking ? 'Verifying...' : 'Unlock Dashboard'}</span>
+              <span>{checking ? 'Verifying...' : submitLabel}</span>
             </button>
           </form>
         )}

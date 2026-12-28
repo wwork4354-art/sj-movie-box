@@ -168,6 +168,14 @@ export default function App() {
   const [toast, setToast] = useState<string | null>(null);
   const [profileOpen, setProfileOpen] = useState(false);
   const [ownerPinOpen, setOwnerPinOpen] = useState(false);
+  const [adminUnlockOpen, setAdminUnlockOpen] = useState(false);
+  const [adminUnlocked, setAdminUnlocked] = useState(() => {
+    try {
+      return window.sessionStorage.getItem('sj_admin_unlocked') === '1';
+    } catch {
+      return false;
+    }
+  });
   const [ownerDashboardOpen, setOwnerDashboardOpen] = useState(false);
   const [downloadModalTarget, setDownloadModalTarget] = useState<DownloadModalTarget | null>(null);
   const [audiusQueue, setAudiusQueue] = useState<AudiusTrack[]>([]);
@@ -879,8 +887,19 @@ export default function App() {
   const activePlayerEntryId =
     playerSession?.mediaItem?.id ?? playerSession?.musicTrack?.id ?? '';
 
+  const isOwnerAccount = Boolean(currentUser && isOwnerEmail(currentUser.contact));
+  const isSettingsAdmin = isOwnerAccount || adminUnlocked;
+
+  const handleVersionSecretTrigger = () => {
+    if (isSettingsAdmin) {
+      showToast('Developer Admin panel is already unlocked');
+      return;
+    }
+    setAdminUnlockOpen(true);
+  };
+
   const handleSecretOwnerTrigger = () => {
-    if (currentUser && isOwnerEmail(currentUser.contact)) {
+    if (isOwnerAccount) {
       setOwnerDashboardOpen(true);
       return;
     }
@@ -888,11 +907,18 @@ export default function App() {
   };
 
   const handleLogout = () => {
+    try {
+      window.sessionStorage.removeItem('sj_admin_unlocked');
+    } catch {
+      // ignore storage errors
+    }
     logoutUser();
     setPlayerSession(null);
     setSelectedMedia(null);
     setProfileOpen(false);
     setOwnerPinOpen(false);
+    setAdminUnlockOpen(false);
+    setAdminUnlocked(false);
     setOwnerDashboardOpen(false);
     setActiveTab('home');
     setCurrentUser(null);
@@ -1472,6 +1498,9 @@ export default function App() {
             preferences={preferences}
             tmdbStatus={tmdbStatus}
             liveCount={tmdbItems.length}
+            isAdmin={isSettingsAdmin}
+            isOwnerAccount={isOwnerAccount}
+            isUnlockedByCode={adminUnlocked}
             onUpdatePreferences={(next) => {
               setPreferences(next);
               setPlayerQuality(next.defaultQuality);
@@ -1479,6 +1508,17 @@ export default function App() {
             }}
             onRefreshCatalog={() => void loadTmdbCatalog(preferences.tmdbApiKey, undefined, true)}
             onOpenCustomStream={openCustomStreamPlayer}
+            onVersionSecretTrigger={handleVersionSecretTrigger}
+            onLockAdmin={() => {
+              try {
+                window.sessionStorage.removeItem('sj_admin_unlocked');
+              } catch {
+                // ignore storage errors
+              }
+              setAdminUnlocked(false);
+              showToast('Developer Admin panel locked');
+            }}
+            onOpenOwnerDashboard={() => setOwnerDashboardOpen(true)}
           />
         ) : null}
       </main>
@@ -1486,6 +1526,7 @@ export default function App() {
       <Footer
         onSelectTab={handleSelectTab}
         onOpenCustomStream={openCustomStreamPlayer}
+        onVersionSecretTrigger={handleVersionSecretTrigger}
       />
 
       <BottomNav
@@ -1607,6 +1648,27 @@ export default function App() {
             setOwnerDashboardOpen(true);
           }}
           onClose={() => setOwnerPinOpen(false)}
+        />
+      ) : null}
+
+      {adminUnlockOpen ? (
+        <OwnerPinModal
+          title="Admin Unlock"
+          subtitle="Enter admin code to reveal developer settings"
+          placeholder="Admin unlock code"
+          submitLabel="Unlock Admin Panel"
+          onUnlocked={() => {
+            try {
+              window.sessionStorage.setItem('sj_admin_unlocked', '1');
+            } catch {
+              // ignore storage errors
+            }
+            setAdminUnlockOpen(false);
+            setAdminUnlocked(true);
+            setActiveTab('settings');
+            showToast('Developer Admin panel unlocked');
+          }}
+          onClose={() => setAdminUnlockOpen(false)}
         />
       ) : null}
 

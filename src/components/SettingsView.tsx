@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   CheckCircle2,
   ExternalLink,
@@ -6,8 +6,10 @@ import {
   Image as ImageIcon,
   KeyRound,
   Link2,
+  Lock,
   Music2,
   RefreshCw,
+  Shield,
   ShieldCheck,
   Star,
   Tv,
@@ -16,7 +18,6 @@ import {
 import {
   DEFAULT_JAMENDO_CLIENT_ID,
   DEFAULT_OMDB_API_KEY,
-  DEFAULT_TMDB_API_KEY,
   DEFAULT_VIMEO_TOKEN,
   LANGUAGES_13,
   QUALITY_OPTIONS,
@@ -63,23 +64,48 @@ import {
   verifyYouTubeApiKey,
 } from '../utils/youtubeApi';
 
+const APP_VERSION = 'v2.0.0';
+
 interface SettingsViewProps {
   preferences: UserPreferences;
   tmdbStatus: 'fallback' | 'loading' | 'live' | 'error';
   liveCount: number;
+  isAdmin: boolean;
+  isOwnerAccount: boolean;
+  isUnlockedByCode: boolean;
   onUpdatePreferences: (next: UserPreferences) => void;
   onRefreshCatalog: () => void;
   onOpenCustomStream: () => void;
+  onVersionSecretTrigger: () => void;
+  onLockAdmin: () => void;
+  onOpenOwnerDashboard: () => void;
 }
 
-export function SettingsView({
+interface AdminApiSettingsPanelProps {
+  preferences: UserPreferences;
+  tmdbStatus: 'fallback' | 'loading' | 'live' | 'error';
+  liveCount: number;
+  isOwnerAccount: boolean;
+  isUnlockedByCode: boolean;
+  onUpdatePreferences: (next: UserPreferences) => void;
+  onRefreshCatalog: () => void;
+  onOpenCustomStream: () => void;
+  onLockAdmin: () => void;
+  onOpenOwnerDashboard: () => void;
+}
+
+function AdminApiSettingsPanel({
   preferences,
   tmdbStatus,
   liveCount,
+  isOwnerAccount,
+  isUnlockedByCode,
   onUpdatePreferences,
   onRefreshCatalog,
   onOpenCustomStream,
-}: SettingsViewProps) {
+  onLockAdmin,
+  onOpenOwnerDashboard,
+}: AdminApiSettingsPanelProps) {
   const [keyDraft, setKeyDraft] = useState(preferences.tmdbApiKey);
   const [testing, setTesting] = useState(false);
   const [testResult, setTestResult] = useState<{ ok: boolean; message: string } | null>(null);
@@ -161,7 +187,8 @@ export function SettingsView({
     if (!cleaned.startsWith('https://') || !isTrustedExternalUrl(cleaned)) {
       setDownloaderResult({
         ok: false,
-        message: 'Please enter a valid https:// workers.dev URL (e.g. https://ai-downloader.wwork4354.workers.dev).',
+        message:
+          'Please enter a valid https:// workers.dev URL (e.g. https://ai-downloader.wwork4354.workers.dev).',
       });
       return;
     }
@@ -318,31 +345,44 @@ export function SettingsView({
   };
 
   return (
-    <div className="mx-auto max-w-4xl space-y-8 px-4 pb-12 pt-30 sm:px-6 md:pt-24 lg:px-8">
-      <div className="space-y-1">
-        <h1 className="font-display text-2xl font-bold tracking-tight text-white sm:text-3xl">
-          Profile &amp; Settings
-        </h1>
-        <p className="text-sm text-zinc-400">
-          Manage your SJ Movie Box profile, TMDB catalog connection, playback quality, and preferred language.
-        </p>
-      </div>
-
-      {/* Profile & Creator Credit Card */}
-      <section className="flex flex-col gap-4 rounded-2xl border border-white/10 bg-[#121216] p-5 sm:flex-row sm:items-center sm:justify-between sm:p-6">
-        <div className="flex items-center gap-4">
-          <div className="flex h-14 w-14 shrink-0 items-center justify-center rounded-full bg-[#e50914] font-display text-xl font-bold tracking-tight text-white">
-            SJ
-          </div>
+    <div className="space-y-8 border-t border-amber-400/20 pt-8">
+      {/* Developer Admin Header Bar */}
+      <section className="flex flex-col gap-4 rounded-2xl border border-amber-400/30 bg-amber-950/20 p-5 sm:flex-row sm:items-center sm:justify-between sm:p-6">
+        <div className="flex items-start gap-3">
+          <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-amber-500/20 text-amber-300">
+            <Shield className="h-5 w-5" aria-hidden="true" />
+          </span>
           <div className="space-y-0.5">
-            <h2 className="font-display text-lg font-bold text-white">SJ Movie Box</h2>
-            <p className="text-sm text-zinc-300">
-              Created &amp; Developed by <span className="font-semibold text-white">Salman Jatt</span>
-            </p>
-            <p className="text-xs text-zinc-400">
-              Family-safe streaming profile · 13 languages · Offline Vault enabled
+            <h2 className="font-display text-lg font-bold text-white">
+              API Keys &amp; Developer Admin
+            </h2>
+            <p className="text-xs text-amber-100/80">
+              {isOwnerAccount
+                ? 'Signed in as verified owner account. These controls are hidden from regular users.'
+                : 'Unlocked for this session via admin code. These controls are hidden from regular users.'}
             </p>
           </div>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={onOpenOwnerDashboard}
+            className="inline-flex min-h-[40px] cursor-pointer items-center gap-1.5 rounded-lg border border-amber-400/40 bg-amber-500/15 px-3.5 text-xs font-semibold text-amber-100 transition-colors hover:bg-amber-500/25"
+          >
+            <Shield className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>Admin Dashboard</span>
+          </button>
+          {isUnlockedByCode && !isOwnerAccount ? (
+            <button
+              type="button"
+              onClick={onLockAdmin}
+              className="inline-flex min-h-[40px] cursor-pointer items-center gap-1.5 rounded-lg border border-white/15 bg-zinc-900 px-3.5 text-xs font-semibold text-zinc-200 transition-colors hover:bg-zinc-800"
+            >
+              <Lock className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>Lock Panel</span>
+            </button>
+          ) : null}
         </div>
       </section>
 
@@ -427,11 +467,7 @@ export function SettingsView({
         </div>
 
         {testResult ? (
-          <p
-            className={`text-xs ${
-              testResult.ok ? 'text-emerald-400' : 'text-amber-300'
-            }`}
-          >
+          <p className={`text-xs ${testResult.ok ? 'text-emerald-400' : 'text-amber-300'}`}>
             {testResult.message}
           </p>
         ) : null}
@@ -508,11 +544,7 @@ export function SettingsView({
         </p>
 
         {ytTestResult ? (
-          <p
-            className={`text-xs ${
-              ytTestResult.ok ? 'text-emerald-400' : 'text-amber-300'
-            }`}
-          >
+          <p className={`text-xs ${ytTestResult.ok ? 'text-emerald-400' : 'text-amber-300'}`}>
             {ytTestResult.message}
           </p>
         ) : null}
@@ -589,11 +621,7 @@ export function SettingsView({
         </p>
 
         {vimeoTestResult ? (
-          <p
-            className={`text-xs ${
-              vimeoTestResult.ok ? 'text-emerald-400' : 'text-amber-300'
-            }`}
-          >
+          <p className={`text-xs ${vimeoTestResult.ok ? 'text-emerald-400' : 'text-amber-300'}`}>
             {vimeoTestResult.message}
           </p>
         ) : null}
@@ -670,11 +698,7 @@ export function SettingsView({
         </p>
 
         {jamendoTestResult ? (
-          <p
-            className={`text-xs ${
-              jamendoTestResult.ok ? 'text-emerald-400' : 'text-amber-300'
-            }`}
-          >
+          <p className={`text-xs ${jamendoTestResult.ok ? 'text-emerald-400' : 'text-amber-300'}`}>
             {jamendoTestResult.message}
           </p>
         ) : null}
@@ -715,9 +739,7 @@ export function SettingsView({
               value={omdbKeyDraft}
               onChange={(e) => setOmdbKeyDraft(e.target.value)}
               placeholder={
-                envHasOmdbKey
-                  ? 'Loaded from VITE_OMDB_API_KEY'
-                  : 'Enter OMDb API key...'
+                envHasOmdbKey ? 'Loaded from VITE_OMDB_API_KEY' : 'Enter OMDb API key...'
               }
               className="min-h-[44px] flex-1 rounded-lg border border-white/10 bg-zinc-950 px-3.5 font-mono text-sm text-white placeholder-zinc-500 focus:border-amber-400 focus:outline-none"
             />
@@ -751,11 +773,7 @@ export function SettingsView({
         </p>
 
         {omdbTestResult ? (
-          <p
-            className={`text-xs ${
-              omdbTestResult.ok ? 'text-emerald-400' : 'text-amber-300'
-            }`}
-          >
+          <p className={`text-xs ${omdbTestResult.ok ? 'text-emerald-400' : 'text-amber-300'}`}>
             {omdbTestResult.message}
           </p>
         ) : null}
@@ -832,11 +850,7 @@ export function SettingsView({
         </p>
 
         {pixabayTestResult ? (
-          <p
-            className={`text-xs ${
-              pixabayTestResult.ok ? 'text-emerald-400' : 'text-amber-300'
-            }`}
-          >
+          <p className={`text-xs ${pixabayTestResult.ok ? 'text-emerald-400' : 'text-amber-300'}`}>
             {pixabayTestResult.message}
           </p>
         ) : null}
@@ -913,14 +927,160 @@ export function SettingsView({
         </p>
 
         {freesoundTestResult ? (
-          <p
-            className={`text-xs ${
-              freesoundTestResult.ok ? 'text-emerald-400' : 'text-amber-300'
-            }`}
-          >
+          <p className={`text-xs ${freesoundTestResult.ok ? 'text-emerald-400' : 'text-amber-300'}`}>
             {freesoundTestResult.message}
           </p>
         ) : null}
+      </section>
+
+      {/* SJ Downloader URL Configuration */}
+      <section className="space-y-4 rounded-2xl border border-white/10 bg-[#121216] p-5 sm:p-6">
+        <div className="space-y-1">
+          <h2 className="font-display flex items-center gap-2 text-lg font-semibold text-white">
+            <Link2 className="h-5 w-5 text-[#e50914]" aria-hidden="true" />
+            <span>SJ Downloader App URL</span>
+          </h2>
+          <p className="max-w-xl text-sm text-zinc-400">
+            Set your deployed Cloudflare Worker URL (ending in <code className="font-mono text-zinc-200">.workers.dev</code>). Every &ldquo;Download via SJ Downloader&rdquo; button automatically passes the active video link as <code className="font-mono text-zinc-200">?url=...</code>.
+          </p>
+        </div>
+
+        <form onSubmit={handleSaveDownloaderUrl} className="space-y-3">
+          <label htmlFor="sj-downloader-url" className="block text-xs font-medium text-zinc-300">
+            SJ Downloader URL
+          </label>
+          <div className="flex flex-col gap-2.5 sm:flex-row">
+            <input
+              id="sj-downloader-url"
+              type="url"
+              autoComplete="off"
+              value={downloaderUrlDraft}
+              onChange={(e) => setDownloaderUrlDraft(e.target.value)}
+              placeholder="https://ai-downloader.wwork4354.workers.dev"
+              className="min-h-[44px] flex-1 rounded-lg border border-white/10 bg-zinc-950 px-3.5 font-mono text-sm text-white placeholder-zinc-500 focus:border-[#e50914] focus:outline-none"
+            />
+            <button
+              type="submit"
+              className="inline-flex min-h-[44px] shrink-0 cursor-pointer items-center justify-center rounded-lg bg-[#e50914] px-5 text-sm font-semibold text-white transition-colors hover:bg-[#c80711]"
+            >
+              Save URL
+            </button>
+          </div>
+        </form>
+
+        <p className="border-t border-white/5 pt-3 text-xs text-zinc-400">
+          Active URL:{' '}
+          <span className="font-mono text-zinc-200">{effectiveDownloaderUrl}</span>
+        </p>
+
+        {downloaderResult ? (
+          <p className={`text-xs ${downloaderResult.ok ? 'text-emerald-400' : 'text-amber-300'}`}>
+            {downloaderResult.message}
+          </p>
+        ) : null}
+      </section>
+
+      {/* Custom Stream / M3U Launcher */}
+      <section className="flex flex-col gap-4 rounded-2xl border border-white/10 bg-[#121216] p-5 sm:flex-row sm:items-center sm:justify-between sm:p-6">
+        <div className="space-y-1">
+          <h2 className="font-display text-base font-semibold text-white">
+            Custom Stream &amp; M3U Playlist Player
+          </h2>
+          <p className="text-xs text-zinc-400 sm:text-sm">
+            Open your own `.m3u8`, `.m3u` playlist file, `.mp4`/`.webm` link, or official YouTube URL in the landscape player.
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={onOpenCustomStream}
+          className="inline-flex min-h-[42px] shrink-0 cursor-pointer items-center justify-center gap-2 rounded-lg bg-[#e50914] px-5 text-sm font-semibold text-white hover:bg-[#c80711]"
+        >
+          <Link2 className="h-4 w-4" aria-hidden="true" />
+          <span>Launch Player</span>
+        </button>
+      </section>
+    </div>
+  );
+}
+
+export function SettingsView({
+  preferences,
+  tmdbStatus,
+  liveCount,
+  isAdmin,
+  isOwnerAccount,
+  isUnlockedByCode,
+  onUpdatePreferences,
+  onRefreshCatalog,
+  onOpenCustomStream,
+  onVersionSecretTrigger,
+  onLockAdmin,
+  onOpenOwnerDashboard,
+}: SettingsViewProps) {
+  const versionClicksRef = useRef(0);
+  const resetTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (resetTimerRef.current) {
+        window.clearTimeout(resetTimerRef.current);
+      }
+    };
+  }, []);
+
+  const handleVersionClick = () => {
+    versionClicksRef.current += 1;
+    if (resetTimerRef.current) {
+      window.clearTimeout(resetTimerRef.current);
+    }
+    if (versionClicksRef.current >= 5) {
+      versionClicksRef.current = 0;
+      onVersionSecretTrigger();
+      return;
+    }
+    resetTimerRef.current = window.setTimeout(() => {
+      versionClicksRef.current = 0;
+    }, 3000);
+  };
+
+  return (
+    <div className="mx-auto max-w-4xl space-y-8 px-4 pb-12 pt-30 sm:px-6 md:pt-24 lg:px-8">
+      <div className="space-y-1">
+        <h1 className="font-display text-2xl font-bold tracking-tight text-white sm:text-3xl">
+          Profile &amp; Settings
+        </h1>
+        <p className="text-sm text-zinc-400">
+          {isAdmin
+            ? 'Manage your playback preferences, API keys, and developer admin controls.'
+            : 'Manage your playback quality, preferred language, and family-safe viewing preferences.'}
+        </p>
+      </div>
+
+      {/* Profile & Creator Credit Card */}
+      <section className="flex flex-col gap-4 rounded-2xl border border-white/10 bg-[#121216] p-5 sm:flex-row sm:items-center sm:justify-between sm:p-6">
+        <div className="flex items-center gap-4">
+          <div className="flex h-14 w-14 shrink-0 items-center justify-center rounded-full bg-[#e50914] font-display text-xl font-bold tracking-tight text-white">
+            SJ
+          </div>
+          <div className="space-y-0.5">
+            <div className="flex items-center gap-2">
+              <h2 className="font-display text-lg font-bold text-white">SJ Movie Box</h2>
+              <button
+                type="button"
+                onClick={handleVersionClick}
+                className="cursor-default select-none rounded border border-white/10 bg-zinc-900 px-1.5 py-0.5 font-mono text-[10px] font-medium text-zinc-400"
+              >
+                {APP_VERSION}
+              </button>
+            </div>
+            <p className="text-sm text-zinc-300">
+              Created &amp; Developed by <span className="font-semibold text-white">Salman Jatt</span>
+            </p>
+            <p className="text-xs text-zinc-400">
+              Family-safe streaming profile · 13 languages · Offline Vault enabled
+            </p>
+          </div>
+        </div>
       </section>
 
       {/* Default Playback Quality & Language */}
@@ -989,20 +1149,20 @@ export function SettingsView({
             ))}
           </select>
           <p className="text-xs text-zinc-400">
-            Applied automatically to subtitles, YouTube caption preferences, and the fullscreen player.
+            Applied automatically to subtitles, caption preferences, and the fullscreen player.
           </p>
         </div>
       </section>
 
-      {/* Strict 100% Family-Safe Filter Lock */}
+      {/* Strict 100% Family-Friendly Safe Filter Lock */}
       <section className="flex flex-col gap-4 rounded-2xl border border-emerald-500/20 bg-emerald-950/20 p-5 sm:flex-row sm:items-center sm:justify-between sm:p-6">
         <div className="space-y-1">
           <h2 className="font-display flex items-center gap-2 text-base font-semibold text-emerald-200">
             <ShieldCheck className="h-5 w-5 text-emerald-400" aria-hidden="true" />
-            <span>100% Family-Friendly Safe Filter</span>
+            <span>100% Family-Friendly Safe Mode</span>
           </h2>
           <p className="max-w-xl text-xs leading-relaxed text-emerald-100/80 sm:text-sm">
-            Permanently locked ON across all 6 sources: TMDB (<code className="font-mono text-emerald-200">include_adult=false</code>), YouTube (<code className="font-mono text-emerald-200">safeSearch=strict</code>), Internet Archive (adult subject exclusions), Dailymotion (<code className="font-mono text-emerald-200">family_filter=true</code>), Vimeo (<code className="font-mono text-emerald-200">filter_content_rating=safe</code>), and Jamendo (family-safe keyword filtering).
+            Always enabled across movies, dramas, cartoons, anime, music, radio, books, and space videos so every viewing session stays clean and suitable for all ages.
           </p>
         </div>
         <span className="inline-flex shrink-0 items-center gap-1.5 text-xs font-semibold text-emerald-300">
@@ -1011,79 +1171,32 @@ export function SettingsView({
         </span>
       </section>
 
-      {/* SJ Downloader URL Configuration */}
-      <section className="space-y-4 rounded-2xl border border-white/10 bg-[#121216] p-5 sm:p-6">
-        <div className="space-y-1">
-          <h2 className="font-display flex items-center gap-2 text-lg font-semibold text-white">
-            <Link2 className="h-5 w-5 text-[#e50914]" aria-hidden="true" />
-            <span>SJ Downloader App URL</span>
-          </h2>
-          <p className="max-w-xl text-sm text-zinc-400">
-            Set your deployed Cloudflare Worker URL (ending in <code className="font-mono text-zinc-200">.workers.dev</code>). Every &ldquo;Download via SJ Downloader&rdquo; button automatically passes the active video link as <code className="font-mono text-zinc-200">?url=...</code>.
-          </p>
-        </div>
-
-        <form onSubmit={handleSaveDownloaderUrl} className="space-y-3">
-          <label htmlFor="sj-downloader-url" className="block text-xs font-medium text-zinc-300">
-            SJ Downloader URL
-          </label>
-          <div className="flex flex-col gap-2.5 sm:flex-row">
-            <input
-              id="sj-downloader-url"
-              type="url"
-              autoComplete="off"
-              value={downloaderUrlDraft}
-              onChange={(e) => setDownloaderUrlDraft(e.target.value)}
-              placeholder="https://ai-downloader.wwork4354.workers.dev"
-              className="min-h-[44px] flex-1 rounded-lg border border-white/10 bg-zinc-950 px-3.5 font-mono text-sm text-white placeholder-zinc-500 focus:border-[#e50914] focus:outline-none"
-            />
-            <button
-              type="submit"
-              className="inline-flex min-h-[44px] shrink-0 cursor-pointer items-center justify-center rounded-lg bg-[#e50914] px-5 text-sm font-semibold text-white transition-colors hover:bg-[#c80711]"
-            >
-              Save URL
-            </button>
-          </div>
-        </form>
-
-        <p className="border-t border-white/5 pt-3 text-xs text-zinc-400">
-          Active URL:{' '}
-          <span className="font-mono text-zinc-200">{effectiveDownloaderUrl}</span>
-        </p>
-
-        {downloaderResult ? (
-          <p
-            className={`text-xs ${
-              downloaderResult.ok ? 'text-emerald-400' : 'text-amber-300'
-            }`}
-          >
-            {downloaderResult.message}
-          </p>
-        ) : null}
-      </section>
-
-      {/* Custom Stream / M3U Launcher */}
-      <section className="flex flex-col gap-4 rounded-2xl border border-white/10 bg-[#121216] p-5 sm:flex-row sm:items-center sm:justify-between sm:p-6">
-        <div className="space-y-1">
-          <h2 className="font-display text-base font-semibold text-white">
-            Custom Stream &amp; M3U Playlist Player
-          </h2>
-          <p className="text-xs text-zinc-400 sm:text-sm">
-            Open your own `.m3u8`, `.m3u` playlist file, `.mp4`/`.webm` link, or official YouTube URL in the landscape player.
-          </p>
-        </div>
-        <button
-          type="button"
-          onClick={onOpenCustomStream}
-          className="inline-flex min-h-[42px] shrink-0 cursor-pointer items-center justify-center gap-2 rounded-lg bg-[#e50914] px-5 text-sm font-semibold text-white hover:bg-[#c80711]"
-        >
-          <Link2 className="h-4 w-4" aria-hidden="true" />
-          <span>Launch Player</span>
-        </button>
-      </section>
+      {/* Admin-Only API Keys & Developer Panel (completely unmounted for regular users) */}
+      {isAdmin ? (
+        <AdminApiSettingsPanel
+          preferences={preferences}
+          tmdbStatus={tmdbStatus}
+          liveCount={liveCount}
+          isOwnerAccount={isOwnerAccount}
+          isUnlockedByCode={isUnlockedByCode}
+          onUpdatePreferences={onUpdatePreferences}
+          onRefreshCatalog={onRefreshCatalog}
+          onOpenCustomStream={onOpenCustomStream}
+          onLockAdmin={onLockAdmin}
+          onOpenOwnerDashboard={onOpenOwnerDashboard}
+        />
+      ) : null}
 
       <p className="text-center text-xs text-zinc-500">
-        SJ Movie Box · Created &amp; Developed by Salman Jatt
+        SJ Movie Box ·{' '}
+        <button
+          type="button"
+          onClick={handleVersionClick}
+          className="cursor-default select-none font-mono text-xs text-zinc-500"
+        >
+          {APP_VERSION}
+        </button>{' '}
+        · Created &amp; Developed by Salman Jatt
       </p>
     </div>
   );
