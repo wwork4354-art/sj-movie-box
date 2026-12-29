@@ -372,30 +372,19 @@ export function buildOrchestratedVideoQuery({
 
   switch (category) {
     case 'pak_drama':
-      return [safeTitle, 'full episode official'].filter(Boolean).join(' ');
+      return [safeTitle, 'full episode'].filter(Boolean).join(' ');
     case 'turkish_drama':
-      return [safeTitle, langToken || 'urdu dubbed', 'full episode official']
+      return [safeTitle, langToken || 'urdu dubbed', 'full episode']
         .filter(Boolean)
         .join(' ');
     case 'series':
-      return [safeTitle, yearToken, 'episode 1 full official'].filter(Boolean).join(' ');
+      return [safeTitle, 'full episode'].filter(Boolean).join(' ');
     case 'cartoon':
-      return [safeTitle, 'cartoon full episode official'].filter(Boolean).join(' ');
+      return [safeTitle, yearToken, 'cartoon full episode official'].filter(Boolean).join(' ');
     case 'bollywood':
-      return [safeTitle, yearToken, langToken || 'Hindi', 'full movie official']
-        .filter(Boolean)
-        .join(' ');
     case 'south_indian':
-      return [safeTitle, yearToken, langToken || 'Hindi dubbed', 'full movie official']
-        .filter(Boolean)
-        .join(' ');
     case 'punjabi':
-      return [safeTitle, yearToken, 'Punjabi', 'full movie official']
-        .filter(Boolean)
-        .join(' ');
     default:
-      return [safeTitle, yearToken, langToken, 'full movie official']
-        .filter(Boolean)
-        .join(' ');
+      return [safeTitle, yearToken, 'full movie official'].filter(Boolean).join(' ');
   }
 }

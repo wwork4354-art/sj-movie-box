@@ -6,7 +6,12 @@ import {
 } from './apiOrchestrator';
 import { getCached, setCached } from './cache';
 import { fetchWithTimeout } from './resilientFetch';
-import { isTextFamilySafe, sanitizeSearchQuery } from './safeFilter';
+import {
+  isGenuineRealVideo,
+  isReleasedContent,
+  isTextFamilySafe,
+  sanitizeSearchQuery,
+} from './safeFilter';
 import { getTmdbKeyPool } from './tmdb';
 
 const TRAKT_API_BASE = 'https://api.trakt.tv';
@@ -85,7 +90,9 @@ function buildHeaders(clientId: string): HeadersInit {
 
 function isSafeTraktMedia(raw: TraktMediaRaw): boolean {
   if (!raw.title) return false;
+  if (!isReleasedContent(undefined, raw.year)) return false;
   if (!isTextFamilySafe(raw.title) || !isTextFamilySafe(raw.overview || '')) return false;
+  if (!isGenuineRealVideo({ title: raw.title, description: raw.overview })) return false;
   const cert = raw.certification?.trim().toUpperCase();
   if (cert && BLOCKED_CERTIFICATIONS.has(cert)) return false;
   return true;

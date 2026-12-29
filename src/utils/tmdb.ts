@@ -9,6 +9,8 @@ import { getCached, setCached } from './cache';
 import { fetchWithTimeout } from './resilientFetch';
 import {
   filterMediaItems,
+  isGenuineRealVideo,
+  isReleasedContent,
   isTextFamilySafe,
   isTmdbRecordFamilySafe,
 } from './safeFilter';
@@ -213,6 +215,7 @@ export async function fetchAutoUpdatingTmdbCatalog(
     signal,
     async (activeKey) => {
       const key = encodeURIComponent(activeKey);
+      const todayIso = new Date().toISOString().slice(0, 10);
       const params = `api_key=${key}&include_adult=false&language=en-US&page=1`;
 
       const [
@@ -231,35 +234,35 @@ export async function fetchAutoUpdatingTmdbCatalog(
           signal
         ),
         fetchTmdbJson<{ results: TmdbResult[] }>(
-          `${TMDB_BASE}/discover/movie?${params}&with_original_language=en&sort_by=popularity.desc&certification_country=US&certification.lte=PG-13`,
+          `${TMDB_BASE}/discover/movie?${params}&release_date.lte=${todayIso}&with_original_language=en&sort_by=popularity.desc&certification_country=US&certification.lte=PG-13`,
           signal
         ),
         fetchTmdbJson<{ results: TmdbResult[] }>(
-          `${TMDB_BASE}/discover/movie?${params}&with_original_language=hi&with_origin_country=IN&sort_by=popularity.desc`,
+          `${TMDB_BASE}/discover/movie?${params}&release_date.lte=${todayIso}&with_original_language=hi&with_origin_country=IN&sort_by=popularity.desc`,
           signal
         ),
         fetchTmdbJson<{ results: TmdbResult[] }>(
-          `${TMDB_BASE}/discover/movie?${params}&with_original_language=pa&sort_by=popularity.desc`,
+          `${TMDB_BASE}/discover/movie?${params}&release_date.lte=${todayIso}&with_original_language=pa&sort_by=popularity.desc`,
           signal
         ),
         fetchTmdbJson<{ results: TmdbResult[] }>(
-          `${TMDB_BASE}/discover/movie?${params}&with_original_language=ta|te|ml|kn&with_origin_country=IN&sort_by=popularity.desc`,
+          `${TMDB_BASE}/discover/movie?${params}&release_date.lte=${todayIso}&with_original_language=ta|te|ml|kn&with_origin_country=IN&sort_by=popularity.desc`,
           signal
         ),
         fetchTmdbJson<{ results: TmdbResult[] }>(
-          `${TMDB_BASE}/discover/tv?${params}&sort_by=popularity.desc&without_genres=10767,10764`,
+          `${TMDB_BASE}/discover/tv?${params}&first_air_date.lte=${todayIso}&sort_by=popularity.desc&without_genres=10767,10764`,
           signal
         ),
         fetchTmdbJson<{ results: TmdbResult[] }>(
-          `${TMDB_BASE}/discover/tv?${params}&with_origin_country=PK&sort_by=popularity.desc`,
+          `${TMDB_BASE}/discover/tv?${params}&first_air_date.lte=${todayIso}&with_origin_country=PK&sort_by=popularity.desc`,
           signal
         ),
         fetchTmdbJson<{ results: TmdbResult[] }>(
-          `${TMDB_BASE}/discover/tv?${params}&with_origin_country=TR&sort_by=popularity.desc`,
+          `${TMDB_BASE}/discover/tv?${params}&first_air_date.lte=${todayIso}&with_origin_country=TR&sort_by=popularity.desc`,
           signal
         ),
         fetchTmdbJson<{ results: TmdbResult[] }>(
-          `${TMDB_BASE}/discover/movie?${params}&with_genres=16,10751&sort_by=popularity.desc`,
+          `${TMDB_BASE}/discover/movie?${params}&release_date.lte=${todayIso}&with_genres=16,10751&sort_by=popularity.desc`,
           signal
         ),
       ]);
@@ -294,6 +297,8 @@ export async function fetchAutoUpdatingTmdbCatalog(
             (r) =>
               (r.media_type === undefined || r.media_type === 'movie' || r.media_type === 'tv') &&
               isTmdbRecordFamilySafe(r) &&
+              isReleasedContent(r.release_date || r.first_air_date) &&
+              isGenuineRealVideo({ title: r.title || r.name, description: r.overview }) &&
               Boolean(r.poster_path)
           )
           .slice(0, 14);
@@ -384,7 +389,13 @@ export async function searchTmdbSafe(
     if (!data) return [];
 
     const results = (data.results ?? [])
-      .filter((r) => (r.media_type === 'movie' || r.media_type === 'tv') && isTmdbRecordFamilySafe(r))
+      .filter(
+        (r) =>
+          (r.media_type === 'movie' || r.media_type === 'tv') &&
+          isTmdbRecordFamilySafe(r) &&
+          isReleasedContent(r.release_date || r.first_air_date) &&
+          isGenuineRealVideo({ title: r.title || r.name, description: r.overview })
+      )
       .slice(0, 18)
       .map((r) => {
         const lang = r.original_language;

@@ -165,7 +165,7 @@ function buildSmartYouTubeQuery(raw: string): string {
   if (/\b(drama|season|episode|ep\s*\d+|serial|hum\s*tv|ary|geo\s*tv|green\s*tv|show)\b/i.test(cleaned)) {
     return `${cleaned} full episode`;
   }
-  return `${cleaned} full movie`;
+  return `${cleaned} full movie official`;
 }
 
 function mapJamendoToAudiusTrack(t: JamendoTrack): AudiusTrack {

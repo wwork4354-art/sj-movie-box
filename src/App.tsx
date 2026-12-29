@@ -37,7 +37,11 @@ import { getEffectiveFreesoundApiKey } from './utils/freesound';
 import { getEffectiveJamendoClientId } from './utils/jamendo';
 import { getEffectiveOmdbApiKey } from './utils/omdb';
 import { getEffectivePixabayApiKey } from './utils/pixabay';
-import { filterMediaItems } from './utils/safeFilter';
+import {
+  filterMediaItems,
+  isGenuineRealVideo,
+  isReleasedContent,
+} from './utils/safeFilter';
 import {
   fetchAutoUpdatingTmdbCatalog,
   fetchTmdbDetails,
@@ -336,7 +340,9 @@ export default function App() {
     return () => window.clearInterval(timer);
   }, [downloads]);
 
-  // Strictly filtered & deduplicated merged catalog: verified full-length uploads + live TMDB titles + fallbacks
+  const currentYear = new Date().getFullYear();
+
+  // Strictly filtered & deduplicated merged catalog: verified full-length uploads + live released TMDB titles + fallbacks
   const catalog = useMemo(() => {
     const unique = new Map<string, MediaItem>();
     for (const item of [
@@ -345,6 +351,8 @@ export default function App() {
       ...tmdbItems,
       ...FALLBACK_CATALOG,
     ]) {
+      if (!isReleasedContent(undefined, item.year)) continue;
+      if (!isGenuineRealVideo({ title: item.title, description: item.overview })) continue;
       if (!unique.has(item.id)) {
         unique.set(item.id, item);
       }
@@ -352,13 +360,41 @@ export default function App() {
     return filterMediaItems(Array.from(unique.values()));
   }, [tmdbItems]);
 
+  // Prioritize already released, verified playable full movies first on Home Hero banner
   const featuredItem =
-    tmdbItems.find((i) => i.category === 'movie' && i.backdropUrl) ??
-    catalog.find((i) => i.isFeatured) ??
+    catalog.find(
+      (i) =>
+        i.category !== 'cartoon' &&
+        i.category !== 'pak_drama' &&
+        i.category !== 'turkish_drama' &&
+        i.year <= currentYear &&
+        Boolean(i.playExactYoutube || i.directVideoUrl) &&
+        Boolean(i.backdropUrl || i.posterUrl)
+    ) ??
+    tmdbItems.find(
+      (i) =>
+        i.category === 'movie' &&
+        isReleasedContent(undefined, i.year) &&
+        i.year < currentYear &&
+        Boolean(i.backdropUrl)
+    ) ??
+    catalog.find((i) => i.isFeatured && isReleasedContent(undefined, i.year)) ??
     catalog[0];
+
   const trendingRow = useMemo(
-    () => catalog.filter((i) => i.isTrending),
-    [catalog]
+    () =>
+      catalog
+        .filter((i) => i.isTrending && isReleasedContent(undefined, i.year))
+        .sort((a, b) => {
+          const aPlayable = a.playExactYoutube || a.directVideoUrl ? 1 : 0;
+          const bPlayable = b.playExactYoutube || b.directVideoUrl ? 1 : 0;
+          if (bPlayable !== aPlayable) return bPlayable - aPlayable;
+          const aPriorYear = a.year < currentYear ? 1 : 0;
+          const bPriorYear = b.year < currentYear ? 1 : 0;
+          if (bPriorYear !== aPriorYear) return bPriorYear - aPriorYear;
+          return b.rating - a.rating;
+        }),
+    [catalog, currentYear]
   );
   const hollywoodRow = useMemo(
     () => catalog.filter((i) => i.category === 'movie' && !i.isTrending),

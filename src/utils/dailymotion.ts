@@ -1,7 +1,7 @@
 import type { DailymotionVideo } from '../types';
 import { getCached, setCached } from './cache';
 import { fetchWithTimeout } from './resilientFetch';
-import { isTextFamilySafe } from './safeFilter';
+import { isGenuineRealVideo, isTextFamilySafe } from './safeFilter';
 import { cleanRequestedTitle, isUnwantedCartoonResult, scoreTitleMatch } from './titleMatch';
 
 const DM_API_BASE = 'https://api.dailymotion.com/videos';
@@ -134,7 +134,8 @@ export async function searchDailymotionLongVideos(
         item.explicit === true ||
         durationSeconds < minDurationSeconds ||
         !isTextFamilySafe(title) ||
-        !isTextFamilySafe(owner)
+        !isTextFamilySafe(owner) ||
+        !isGenuineRealVideo({ title, channelTitle: owner })
       ) {
         continue;
       }
@@ -189,27 +190,35 @@ export async function searchDailymotionLongVideos(
  */
 export async function searchDailymotionFullMovies(
   title: string,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  year?: number | null
 ): Promise<{ videos: DailymotionVideo[]; error?: string }> {
   const cleanedTitle = cleanRequestedTitle(title);
   if (!cleanedTitle) {
     return { videos: [] };
   }
-  return searchDailymotionLongVideos(`${cleanedTitle} full movie`, signal, 10, {
-    minDurationSeconds: 0,
+  const yearToken =
+    typeof year === 'number' && year >= 1920 && year <= new Date().getFullYear()
+      ? ` ${year}`
+      : '';
+  return searchDailymotionLongVideos(`${cleanedTitle}${yearToken} full movie`, signal, 10, {
+    expectedTitle: cleanedTitle,
+    minDurationSeconds: 2400,
   });
 }
 
 /**
- * Direct keyless Dailymotion search (`limit=10`) with no strict duration or title rejections
- * so any movie, drama, song, naat, qawwali, or cartoon plays smoothly as a backup source.
+ * Direct keyless Dailymotion search (`limit=10`), honoring optional `minDurationSeconds`
+ * (e.g. 2400s for 40+ min movies & dramas) and anti-fake title filtering.
  */
 export async function searchDailymotionDirect(
   query: string,
   signal?: AbortSignal,
-  limit = 10
+  limit = 10,
+  options?: { expectedTitle?: string; minDurationSeconds?: number }
 ): Promise<{ videos: DailymotionVideo[]; error?: string }> {
   return searchDailymotionLongVideos(query, signal, limit, {
-    minDurationSeconds: 0,
+    expectedTitle: options?.expectedTitle,
+    minDurationSeconds: options?.minDurationSeconds ?? 0,
   });
 }

@@ -71,6 +71,65 @@ export function isTextFamilySafe(text: string | undefined | null): boolean {
   return !BLOCKED_REGEX.test(normalized);
 }
 
+const FAKE_OR_UNOFFICIAL_PHRASES: readonly string[] = [
+  'fan made',
+  'fan-made',
+  'fanmade',
+  'concept trailer',
+  'teaser concept',
+  'ai trailer',
+  'ai generated',
+  'ai-generated',
+  'ending explained',
+  '#shorts',
+];
+
+const FAKE_OR_UNOFFICIAL_WORD_REGEX =
+  /\b(fan\s*made|fanmade|concept\s*trailer|teaser\s*concept|ai\s*trailer|ai\s*generated|fake|spoof|parody|reaction|review|ending\s*explained|explained|shorts|status|edits?)\b/i;
+
+/**
+ * Rejects fan-made, AI-generated, concept trailers, reactions, reviews, shorts, and status edits
+ * so only genuine original movies, dramas, and official uploads appear.
+ */
+export function isGenuineRealVideo(input: {
+  title?: string | null;
+  description?: string | null;
+  channelTitle?: string | null;
+}): boolean {
+  const combined = [input.title, input.description, input.channelTitle]
+    .filter(Boolean)
+    .join(' ')
+    .toLowerCase();
+  if (!combined) return true;
+
+  for (const phrase of FAKE_OR_UNOFFICIAL_PHRASES) {
+    if (combined.includes(phrase)) return false;
+  }
+  return !FAKE_OR_UNOFFICIAL_WORD_REGEX.test(combined);
+}
+
+/**
+ * Excludes unreleased future placeholder titles (e.g. upcoming 2027 concepts that have no full movie yet).
+ */
+export function isReleasedContent(
+  releaseDate?: string | null,
+  year?: number | null
+): boolean {
+  const now = new Date();
+  const currentYear = now.getFullYear();
+  if (typeof year === 'number' && Number.isFinite(year) && year > currentYear) {
+    return false;
+  }
+  const trimmedDate = releaseDate?.trim();
+  if (trimmedDate && /^\d{4}-\d{2}-\d{2}/.test(trimmedDate)) {
+    const todayIso = now.toISOString().slice(0, 10);
+    if (trimmedDate.slice(0, 10) > todayIso) {
+      return false;
+    }
+  }
+  return true;
+}
+
 export const TRUSTED_MEDIA_DOMAINS: readonly string[] = [
   'youtube.com',
   'youtube-nocookie.com',

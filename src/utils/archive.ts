@@ -1,7 +1,7 @@
 import type { ArchiveItem, MediaCategory } from '../types';
 import { getCached, setCached } from './cache';
 import { fetchWithTimeout } from './resilientFetch';
-import { isTextFamilySafe } from './safeFilter';
+import { isGenuineRealVideo, isTextFamilySafe } from './safeFilter';
 import { scoreTitleMatch } from './titleMatch';
 
 const ARCHIVE_MP4_TTL = 60 * 60 * 1000;
@@ -309,7 +309,8 @@ export async function searchArchiveOrgSafe(
         !d.identifier ||
         !isTextFamilySafe(d.title) ||
         !isTextFamilySafe(desc) ||
-        !isTextFamilySafe(d.identifier)
+        !isTextFamilySafe(d.identifier) ||
+        !isGenuineRealVideo({ title: d.title, description: desc })
       ) {
         continue;
       }

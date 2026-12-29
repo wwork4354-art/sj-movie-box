@@ -156,10 +156,16 @@ export function GlobalCategoryFeed({
           : 'all';
     const backupQuery = buildShortBackupQuery(category.id, activeChipQuery);
 
+    const isMovieOrDramaCategory =
+      category.id === 'movies' || category.id === 'dramas' || category.id === 'tv_shows';
+    const minDurationSeconds = isMovieOrDramaCategory ? 2400 : 0;
+
     const ytTask =
       getYoutubeKeyPool(youtubeApiKey).length > 0
         ? searchYouTubeLongVideos(activeChipQuery, youtubeApiKey, controller.signal, 20, {
           isMusic: Boolean(category.isMusic),
+          videoDuration: isMovieOrDramaCategory ? 'long' : undefined,
+          minDurationSeconds,
         }).then((res) => {
           if (controller.signal.aborted) return;
           if (res.videos.length > 0) {
@@ -169,7 +175,9 @@ export function GlobalCategoryFeed({
         })
       : Promise.resolve();
 
-    const dmTask = searchDailymotionDirect(activeChipQuery, controller.signal, 12).then(
+    const dmTask = searchDailymotionDirect(activeChipQuery, controller.signal, 12, {
+      minDurationSeconds,
+    }).then(
       (dmRes) => {
         if (controller.signal.aborted) return;
         if (dmRes.videos.length > 0) {

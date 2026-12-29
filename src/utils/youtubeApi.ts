@@ -6,7 +6,7 @@ import {
 } from './apiOrchestrator';
 import { getCached, setCached } from './cache';
 import { fetchWithTimeout } from './resilientFetch';
-import { isTextFamilySafe } from './safeFilter';
+import { isGenuineRealVideo, isTextFamilySafe } from './safeFilter';
 
 const YT_API_BASE = 'https://www.googleapis.com/youtube/v3';
 const YT_CACHE_TTL = 30 * 60 * 1000;
@@ -120,6 +120,7 @@ export interface YouTubeSearchOptions {
   videoDefinition?: 'any' | 'high' | 'standard';
   prefer4K?: boolean;
   videoDuration?: 'any' | 'long' | 'medium' | 'short';
+  minDurationSeconds?: number;
   videoCategoryId?: string;
   isMusic?: boolean;
   expectedTitle?: string;
@@ -263,7 +264,10 @@ export async function searchYouTubeLongVideos(
 
   const count = Math.min(Math.max(1, maxResults), 25);
   const videoCategoryId = options?.videoCategoryId;
-  const cacheKey = `yt:v13:${count}:${videoCategoryId ?? 'all'}:${baseQuery.toLowerCase()}`;
+  const minDurationSeconds = Math.max(0, options?.minDurationSeconds ?? 0);
+  const videoDurationParam =
+    options?.videoDuration ?? (minDurationSeconds >= 1200 ? 'long' : undefined);
+  const cacheKey = `yt:v14:${count}:${videoCategoryId ?? 'all'}:${videoDurationParam ?? 'any'}:${minDurationSeconds}:${baseQuery.toLowerCase()}`;
   const cached = getCached<YouTubeLongVideo[]>(cacheKey);
   if (cached && cached.length > 0) {
     reportStreamSource('YouTube', 1, keyPool.length);
@@ -286,6 +290,9 @@ export async function searchYouTubeLongVideos(
         q: baseQuery,
         key: activeKey,
       });
+      if (videoDurationParam && videoDurationParam !== 'any') {
+        params.set('videoDuration', videoDurationParam);
+      }
       if (videoCategoryId) {
         params.set('videoCategoryId', videoCategoryId);
       }
@@ -322,7 +329,12 @@ export async function searchYouTubeLongVideos(
         const desc = decodeHtmlEntities(item.snippet?.description ?? '');
         const channel = decodeHtmlEntities(item.snippet?.channelTitle ?? '');
         if (!videoId || !/^[a-zA-Z0-9_-]{11}$/.test(videoId)) continue;
-        if (!isTextFamilySafe(title) || !isTextFamilySafe(desc) || !isTextFamilySafe(channel)) {
+        if (
+          !isTextFamilySafe(title) ||
+          !isTextFamilySafe(desc) ||
+          !isTextFamilySafe(channel) ||
+          !isGenuineRealVideo({ title, description: desc, channelTitle: channel })
+        ) {
           continue;
         }
 
@@ -372,6 +384,9 @@ export async function searchYouTubeLongVideos(
           continue;
         }
         const durationSeconds = parseIsoDurationSeconds(detail?.contentDetails?.duration);
+        if (minDurationSeconds > 0 && detailsMap && durationSeconds < minDurationSeconds) {
+          continue;
+        }
         const viewCount = Number(detail?.statistics?.viewCount ?? 0) || 0;
         const definitionLabel = detectYouTubeDefinitionLabel(
           v.title,

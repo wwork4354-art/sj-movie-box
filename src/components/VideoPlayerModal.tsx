@@ -183,6 +183,14 @@ export function VideoPlayerModal({
   const autoFallbackTriggeredRef = useRef(false);
   const triedArchiveFallbackRef = useRef(false);
   const triedDmFallbackRef = useRef(false);
+  const preResolvedArchiveRef = useRef<{
+    identifier: string;
+    mp4Url: string;
+    title: string;
+    year: number | string;
+  } | null>(null);
+  const dmMatchesRef = useRef<DailymotionVideo[]>([]);
+  const parallelLookupRef = useRef<Promise<void> | null>(null);
   const [orchestratorStatus, setOrchestratorStatus] = useState(() =>
     getOrchestratorStatus()
   );
@@ -724,6 +732,18 @@ export function VideoPlayerModal({
         });
 
   const fullSearchQuery = baseFullSearchQuery.trim();
+  const isLiveNewsSession =
+    /\b(live\s*news|live\s*tv|24\/7\s*live)\b/i.test(session.subtitle) ||
+    /\blive\b/i.test(customQueryTrimmed);
+  const isShortAllowedTopic =
+    isMusicSearch ||
+    isLiveNewsSession ||
+    session.mediaItem?.category === 'cartoon' ||
+    /\b(cartoon|cartoons|anime|rhymes?|nursery|quran|tilawat|surah|naat|nasheed|qawwali|nasa|space|documentary\s*short|live|news|clip|trailer)\b/i.test(
+      `${customQueryTrimmed} ${session.subtitle}`
+    );
+  const isMovieOrDramaFull = !isShortAllowedTopic;
+  const fullModeMinDurationSeconds = isMovieOrDramaFull ? 2400 : 0;
 
   const ytVqParam = encodeURIComponent(selectedQuality.ytVq);
 
@@ -823,11 +843,16 @@ export function VideoPlayerModal({
 
   const buildDmQueryForTitle = () => {
     const base = requestedExactTitle || cleanRequestedTitle(session.title);
+    const yearHint =
+      session.mediaItem?.year && session.mediaItem.year > 1920
+        ? ` ${session.mediaItem.year}`
+        : '';
     if (isMusicSearch) return base;
     if (session.mediaItem?.category === 'pak_drama') return `${base} full episode`;
     if (session.mediaItem?.category === 'turkish_drama') return `${base} urdu dubbed full episode`;
+    if (session.mediaItem?.category === 'series') return `${base} full episode`;
     if (session.mediaItem?.category === 'cartoon') return `${base} cartoon full episode`;
-    return `${base} full movie`;
+    return `${base}${yearHint} full movie`;
   };
 
   const getValidOfficialTrailerId = (): string | null => {
@@ -848,9 +873,27 @@ export function VideoPlayerModal({
     setDmNotice(null);
     setArchiveNotice(null);
 
-    // Source 2: Internet Archive (archive.org) direct MP4 — zero embed blocks worldwide
+    if (parallelLookupRef.current) {
+      await parallelLookupRef.current.catch(() => {});
+    }
+
+    // Source 2: Internet Archive (archive.org) direct MP4 — already fetched in parallel when available
     if (!triedArchiveFallbackRef.current) {
       triedArchiveFallbackRef.current = true;
+      if (preResolvedArchiveRef.current) {
+        const pre = preResolvedArchiveRef.current;
+        setActiveArchiveId(pre.identifier);
+        setActiveDirectUrl(pre.mp4Url);
+        setActiveSubtitle(`${pre.year} · Internet Archive MP4 (${selectedQuality.badge})`);
+        setYtEmbedError(null);
+        setPlayMode('mp4');
+        reportStreamSource('Archive.org MP4');
+        setYtFallbackNotice(
+          'Switched automatically to verified Source 2 (Archive.org Direct MP4) for uninterrupted playback.'
+        );
+        return;
+      }
+
       setArchiveLoading(true);
       try {
         const archiveKind =
@@ -890,18 +933,39 @@ export function VideoPlayerModal({
       }
     }
 
-    // Source 3: Dailymotion full-length stream fallback
+    // Source 3: Dailymotion full-length stream fallback (reusing parallel match when already loaded)
     if (!triedDmFallbackRef.current) {
       triedDmFallbackRef.current = true;
+      const cachedDm = dmMatchesRef.current;
+      if (cachedDm.length > 0) {
+        setDmMatches(cachedDm);
+        setActiveDmId(cachedDm[0].id);
+        setActiveSubtitle(
+          `${cachedDm[0].durationLabel} · ${cachedDm[0].ownerName} · Dailymotion`
+        );
+        setYtEmbedError(null);
+        setPlayMode('dailymotion');
+        reportStreamSource('Dailymotion');
+        setYtFallbackNotice(
+          'Switched automatically to verified full-length Source 3 (Dailymotion) for instant playback.'
+        );
+        return;
+      }
+
       setDmLoading(true);
       try {
         const dmQuery = session.customSearchQuery?.trim() || buildDmQueryForTitle();
-        let dmRes = await searchDailymotionDirect(dmQuery, undefined, 10);
+        const dmOptions = {
+          expectedTitle: cleanTitleForSearch,
+          minDurationSeconds: fullModeMinDurationSeconds,
+        };
+        let dmRes = await searchDailymotionDirect(dmQuery, undefined, 10, dmOptions);
         if ((dmRes.error || dmRes.videos.length === 0) && requestedExactTitle) {
-          dmRes = await searchDailymotionDirect(requestedExactTitle, undefined, 10);
+          dmRes = await searchDailymotionDirect(requestedExactTitle, undefined, 10, dmOptions);
         }
 
         if (!dmRes.error && dmRes.videos.length > 0) {
+          dmMatchesRef.current = dmRes.videos;
           setDmMatches(dmRes.videos);
           setActiveDmId(dmRes.videos[0].id);
           setActiveSubtitle(
@@ -936,8 +1000,8 @@ export function VideoPlayerModal({
     });
   };
 
-  // Directly query YouTube Data API v3 (maxResults=20, zero over-strict rejections) and immediately
-  // play the #1 top playable video while showing all 20 matching thumbnails below the player!
+  // Simultaneously check YouTube (long/official), Internet Archive (archive.org) & Dailymotion
+  // so only genuine full-length original prints play while fallback sources are pre-warmed.
   useEffect(() => {
     if (playMode !== 'full' || session.isCustomStream || isMusicSession) {
       return;
@@ -974,6 +1038,63 @@ export function VideoPlayerModal({
     }
 
     setYtEmbedError(null);
+    preResolvedArchiveRef.current = null;
+    dmMatchesRef.current = [];
+
+    const controller = new AbortController();
+    const arcKind: 'all' | 'movie' | 'cartoon' =
+      session.mediaItem?.category === 'cartoon'
+        ? 'cartoon'
+        : isMovieOrDramaFull
+          ? 'movie'
+          : 'all';
+    const arcTitle = requestedExactTitle || cleanRequestedTitle(session.title) || activeTitle;
+    const dmQuery = session.customSearchQuery?.trim() || buildDmQueryForTitle();
+    const dmOptions = {
+      expectedTitle: cleanTitleForSearch,
+      minDurationSeconds: fullModeMinDurationSeconds,
+    };
+
+    const archivePromise = searchArchiveOrgSafe(arcTitle, arcKind, controller.signal)
+      .then(async (hits) => {
+        if (controller.signal.aborted || hits.length === 0) return;
+        setArchiveMatches(hits);
+        const mp4 = await resolveArchiveMp4Url(hits[0].identifier, selectedQuality.tier);
+        if (!controller.signal.aborted && mp4) {
+          preResolvedArchiveRef.current = {
+            identifier: hits[0].identifier,
+            mp4Url: mp4,
+            title: hits[0].title,
+            year: hits[0].year,
+          };
+        }
+      })
+      .catch(() => {});
+
+    const dmPromise = searchDailymotionDirect(dmQuery, controller.signal, 10, dmOptions)
+      .then(async (dmRes) => {
+        if (controller.signal.aborted) return;
+        if ((!dmRes.error && dmRes.videos.length > 0) || !requestedExactTitle) {
+          if (!dmRes.error && dmRes.videos.length > 0) {
+            dmMatchesRef.current = dmRes.videos;
+            setDmMatches(dmRes.videos);
+          }
+          return;
+        }
+        const retryRes = await searchDailymotionDirect(
+          requestedExactTitle,
+          controller.signal,
+          10,
+          dmOptions
+        );
+        if (!controller.signal.aborted && !retryRes.error && retryRes.videos.length > 0) {
+          dmMatchesRef.current = retryRes.videos;
+          setDmMatches(retryRes.videos);
+        }
+      })
+      .catch(() => {});
+
+    parallelLookupRef.current = Promise.allSettled([archivePromise, dmPromise]).then(() => {});
 
     if (getYoutubeKeyPool(youtubeApiKey).length === 0) {
       setYtLongMatches([]);
@@ -991,15 +1112,17 @@ export function VideoPlayerModal({
             'Add VITE_YOUTUBE_API_KEY in Settings for direct YouTube Top-20 search, or switch to Source 2 (Archive.org MP4) / Source 3 (Dailymotion).',
         });
       }
-      return;
+      return () => controller.abort();
     }
 
-    const controller = new AbortController();
     setYtLoading(true);
     setSelectedYtLongId(null);
 
     void searchYouTubeLongVideos(fullSearchQuery, youtubeApiKey, controller.signal, 20, {
       isMusic: isMusicSearch,
+      videoDuration: isMovieOrDramaFull ? 'long' : undefined,
+      minDurationSeconds: fullModeMinDurationSeconds,
+      expectedTitle: cleanTitleForSearch,
     })
       .then((res) => {
         if (controller.signal.aborted) return;
@@ -1007,7 +1130,7 @@ export function VideoPlayerModal({
         setYtLongMatches(usable);
 
         if (usable.length > 0) {
-          // Immediately play the #1 top embeddable result (all 20 stay selectable below the player)
+          // Immediately play the #1 top embeddable full-length result (all matching prints stay below the player)
           const firstPlayable = usable.find((v) => v.embeddable !== false) ?? usable[0];
           setSelectedYtLongId(firstPlayable.videoId);
           setYtEmbedError(null);
@@ -1017,14 +1140,14 @@ export function VideoPlayerModal({
         if (!autoFallbackTriggeredRef.current) {
           autoFallbackTriggeredRef.current = true;
           void triggerSmartFallbackToDailymotionOrArchive(
-            res.error || 'No YouTube videos returned for this search.'
+            res.error || 'No verified full-length YouTube prints returned for this search.'
           );
           return;
         }
 
         setYtEmbedError({
           videoId: 'no-match',
-          reason: res.error || 'No YouTube videos matched this search.',
+          reason: res.error || 'No genuine full-length YouTube videos matched this search.',
         });
       })
       .finally(() => {
@@ -1042,6 +1165,9 @@ export function VideoPlayerModal({
     channelPreset,
     isMusicSession,
     isMusicSearch,
+    isMovieOrDramaFull,
+    fullModeMinDurationSeconds,
+    cleanTitleForSearch,
   ]);
 
   const handleYouTubeEmbedError = (failedId: string, reason: string, errorCode = 0) => {
@@ -1140,10 +1266,15 @@ export function VideoPlayerModal({
     const dmRes = await searchDailymotionDirect(
       session.customSearchQuery?.trim() || buildDmQueryForTitle(),
       undefined,
-      10
+      10,
+      {
+        expectedTitle: cleanTitleForSearch,
+        minDurationSeconds: fullModeMinDurationSeconds,
+      }
     );
     setDmLoading(false);
     if (!dmRes.error && dmRes.videos.length > 0) {
+      dmMatchesRef.current = dmRes.videos;
       setDmMatches(dmRes.videos);
       setActiveDmId(dmRes.videos[0].id);
       setActiveSubtitle(
@@ -1232,7 +1363,7 @@ export function VideoPlayerModal({
     };
   }, [playMode, activeArchiveId, selectedQuality.tier]);
 
-  // Search Dailymotion public API (no key required) for 20+ min full-length uploads of this title
+  // Search Dailymotion public API (no key required) for verified full-length uploads of this title
   const handleWatchOnDailymotion = async () => {
     setYtEmbedError(null);
     setPlayMode('dailymotion');
@@ -1243,19 +1374,24 @@ export function VideoPlayerModal({
     setDmLoading(true);
     setDmNotice(null);
     const dmQuery = session.customSearchQuery?.trim() || buildDmQueryForTitle();
-    let res = await searchDailymotionDirect(dmQuery, undefined, 10);
+    const dmOptions = {
+      expectedTitle: cleanTitleForSearch,
+      minDurationSeconds: fullModeMinDurationSeconds,
+    };
+    let res = await searchDailymotionDirect(dmQuery, undefined, 10, dmOptions);
     if (!res.error && res.videos.length === 0 && requestedExactTitle) {
-      res = await searchDailymotionDirect(requestedExactTitle, undefined, 10);
+      res = await searchDailymotionDirect(requestedExactTitle, undefined, 10, dmOptions);
     }
     setDmLoading(false);
     if (res.error) {
       setDmNotice(res.error);
       return;
     }
+    dmMatchesRef.current = res.videos;
     setDmMatches(res.videos);
     if (res.videos.length === 0) {
       setDmNotice(
-        `No family-safe Dailymotion results found for "${activeTitle}". Try Source 1 (YouTube) or Source 2 (Archive.org MP4).`
+        `No genuine full-length Dailymotion results found for "${activeTitle}". Try Source 1 (YouTube) or Source 2 (Archive.org MP4).`
       );
       return;
     }
