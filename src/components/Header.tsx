@@ -106,7 +106,10 @@ interface HeaderProps {
   onPlayTrack: (track: MusicTrack) => void;
   onPlayAudiusTrack?: (track: AudiusTrack, queue: AudiusTrack[]) => void;
   onPlayArchive: (item: ArchiveItem, mp4Url: string) => void;
-  onPlayYouTubeSearch: (query: string) => void;
+  onPlayYouTubeSearch: (
+    query: string,
+    options?: { isMusic?: boolean; officialHindiUrdu?: boolean }
+  ) => void;
   onPlayYouTubeVideo?: (
     video: YouTubeLongVideo,
     allMatches: YouTubeLongVideo[],
@@ -152,10 +155,14 @@ function withSearchTimeout<T>(promise: Promise<T>, fallback: T, ms = SEARCH_TIME
   });
 }
 
-function buildSmartYouTubeQuery(raw: string): string {
+function buildSmartYouTubeQuery(raw: string, officialHindiUrdu?: boolean): string {
   const cleaned = raw.trim();
   if (!cleaned) return '';
   if (isMusicSearchQuery(cleaned)) return cleaned;
+  if (officialHindiUrdu) {
+    const base = cleaned.replace(/\b(full\s*movie|full\s*episode|hindi|urdu|dubbed|official)\b/gi, '').trim();
+    return `${base || cleaned} full movie Hindi dubbed official`;
+  }
   if (
     /\b(full\s*movie|full\s*episode|trailer|teaser|cartoon|rhymes?|nursery|poem|song|music|naat|qawwali|nasheed|surah|quran|lyrics?|documentary|highlights?)\b/i.test(
       cleaned
@@ -245,6 +252,7 @@ export function Header({
   const [instantNonce, setInstantNonce] = useState(0);
   const [isListening, setIsListening] = useState(false);
   const [voiceNote, setVoiceNote] = useState<string | null>(null);
+  const [officialHindiUrduOnly, setOfficialHindiUrduOnly] = useState(false);
   const activeSearchAbortRef = useRef<AbortController | null>(null);
 
   const desktopContainerRef = useRef<HTMLDivElement>(null);
@@ -359,7 +367,7 @@ export function Header({
 
     const timer = window.setTimeout(() => {
       setSearching(true);
-      const ytQuery = buildSmartYouTubeQuery(cleanedQuery);
+      const ytQuery = buildSmartYouTubeQuery(cleanedQuery, officialHindiUrduOnly);
 
       const tmdbPromise = (
         getTmdbKeyPool(tmdbApiKey).length > 0
@@ -379,18 +387,26 @@ export function Header({
       const isMusicDropdownQuery = isMusicSearchQuery(cleanedQuery);
       const isShortDropdownTopic =
         isMusicDropdownQuery ||
-        /\b(trailer|teaser|clip|shorts?|cartoon|rhymes?|nursery|poem|song|music|naat|qawwali|nasheed|surah|quran|lyrics?|live|news|nasa|anime)\b/i.test(
-          cleanedQuery
-        );
+        (!officialHindiUrduOnly &&
+          /\b(trailer|teaser|clip|shorts?|cartoon|rhymes?|nursery|poem|song|music|naat|qawwali|nasheed|surah|quran|lyrics?|live|news|nasa|anime)\b/i.test(
+            cleanedQuery
+          ));
       const ytPromise = (
         getYoutubeKeyPool(youtubeApiKey).length > 0
           ? withSearchTimeout(
               searchYouTubeLongVideos(ytQuery, youtubeApiKey, controller.signal, 8, {
                 expectedTitle: cleanedQuery,
                 isMusic: isMusicDropdownQuery,
-                videoDuration: !isShortDropdownTopic ? 'long' : undefined,
-                minDurationSeconds: !isShortDropdownTopic ? 2700 : 0,
-              }).then((res) => res.videos),
+                videoDuration: !isShortDropdownTopic || officialHindiUrduOnly ? 'long' : undefined,
+                minDurationSeconds: !isShortDropdownTopic || officialHindiUrduOnly ? 2700 : 0,
+              }).then((res) => {
+                if (officialHindiUrduOnly) {
+                  return res.videos.filter(
+                    (v) => v.isOfficialVerified && (v.durationSeconds ?? 0) >= 2700
+                  );
+                }
+                return res.videos;
+              }),
               []
             )
           : Promise.resolve<YouTubeLongVideo[]>([])
@@ -514,6 +530,7 @@ export function Header({
     pixabayApiKey,
     freesoundApiKey,
     instantNonce,
+    officialHindiUrduOnly,
   ]);
 
   const { mediaResults, archiveResults, musicResults } = useMemo(() => {
@@ -1587,7 +1604,10 @@ export function Header({
                   type="button"
                   onClick={() => {
                     setIsOpen(false);
-                    onPlayYouTubeSearch(buildSmartYouTubeQuery(safetyCheck.cleaned));
+                    onPlayYouTubeSearch(
+                      buildSmartYouTubeQuery(safetyCheck.cleaned, officialHindiUrduOnly),
+                      { officialHindiUrdu: officialHindiUrduOnly }
+                    );
                   }}
                   className="flex w-full cursor-pointer items-center justify-center gap-2 rounded-lg border border-white/10 bg-zinc-900 px-3 py-2 text-xs font-medium text-zinc-200 transition-colors hover:bg-zinc-800 hover:text-white"
                 >
@@ -1623,9 +1643,26 @@ export function Header({
               </span>
             </button>
 
-            {/* Always-visible live Search Bar on desktop right next to SJ Movie Box */}
-            <div className="hidden min-w-0 flex-1 max-w-md md:block">
-              {renderSearchBar('desktop', 'w-full')}
+            {/* Always-visible live Search Bar on desktop right next to SJ Movie Box with Official Hindi/Urdu filter */}
+            <div className="hidden min-w-0 flex-1 max-w-2xl md:flex md:items-center md:gap-2">
+              <div className="min-w-0 flex-1 max-w-md">
+                {renderSearchBar('desktop', 'w-full')}
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setOfficialHindiUrduOnly((prev) => !prev);
+                  setInstantNonce((n) => n + 1);
+                }}
+                className={`min-h-[38px] shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-xl border px-3 text-xs font-semibold transition-colors ${
+                  officialHindiUrduOnly
+                    ? 'border-emerald-500 bg-emerald-500/20 text-emerald-100 shadow-sm'
+                    : 'border-white/10 bg-[#141418] text-zinc-300 hover:bg-zinc-800 hover:text-white'
+                }`}
+                title="Filter for Official Hindi/Urdu Full Movies Only"
+              >
+                <span>{officialHindiUrduOnly ? '✅ Official Hindi/Urdu Full Movies' : 'Official Hindi/Urdu Full Movies'}</span>
+              </button>
             </div>
           </div>
 
@@ -1710,7 +1747,28 @@ export function Header({
         </div>
 
         {/* Always-visible live Search Bar on mobile inside compact header */}
-        <div className="pb-2.5 md:hidden">{renderSearchBar('mobile', 'w-full')}</div>
+        <div className="flex flex-col gap-1.5 pb-2.5 md:hidden">
+          <div className="flex items-center gap-2">
+            <div className="min-w-0 flex-1">
+              {renderSearchBar('mobile', 'w-full')}
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                setOfficialHindiUrduOnly((prev) => !prev);
+                setInstantNonce((n) => n + 1);
+              }}
+              className={`min-h-[38px] shrink-0 cursor-pointer items-center gap-1 whitespace-nowrap rounded-xl border px-2.5 text-[11px] font-semibold transition-colors ${
+                officialHindiUrduOnly
+                  ? 'border-emerald-500 bg-emerald-500/20 text-emerald-100 shadow-sm'
+                  : 'border-white/10 bg-[#141418] text-zinc-300 hover:bg-zinc-800 hover:text-white'
+              }`}
+              title="Filter for Official Hindi/Urdu Full Movies Only"
+            >
+              <span>{officialHindiUrduOnly ? '✅ Official Hindi/Urdu' : 'Official Hindi/Urdu'}</span>
+            </button>
+          </div>
+        </div>
       </div>
     </header>
   );

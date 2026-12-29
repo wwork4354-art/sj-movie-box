@@ -495,6 +495,7 @@ export interface PlayerSession {
   musicTrack?: MusicTrack;
   initialPlaylist?: M3UChannel[];
   initialYtMatches?: YouTubeLongVideo[];
+  initialOfficialHindiUrdu?: boolean;
 }
 
 export interface UserPreferences {

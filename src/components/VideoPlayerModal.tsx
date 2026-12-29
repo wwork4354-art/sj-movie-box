@@ -185,6 +185,9 @@ export function VideoPlayerModal({
   );
   const [ytFallbackNotice, setYtFallbackNotice] = useState<string | null>(null);
   const [officialPrintOnly, setOfficialPrintOnly] = useState(false);
+  const [officialHindiUrduOnly, setOfficialHindiUrduOnly] = useState(() =>
+    Boolean(session.initialOfficialHindiUrdu)
+  );
   const failedYtIdsRef = useRef<Set<string>>(new Set());
   const autoFallbackTriggeredRef = useRef(false);
   const triedArchiveFallbackRef = useRef(false);
@@ -288,11 +291,24 @@ export function VideoPlayerModal({
                 ? 'border-emerald-400/40 bg-emerald-500/15 text-emerald-200'
                 : 'border-white/20 bg-white/10 text-zinc-100';
 
-  const officialYtMatches = ytLongMatches.filter((v) => v.isOfficialVerified);
+  const officialYtMatches = ytLongMatches.filter(
+    (v) =>
+      v.isOfficialVerified &&
+      (v.durationSeconds ?? 0) >= 2700 &&
+      isGenuineRealVideo({ title: v.title, channelTitle: v.channelTitle })
+  );
   const displayedYtMatches =
-    officialPrintOnly && officialYtMatches.length > 0
-      ? officialYtMatches
-      : ytLongMatches;
+    officialHindiUrduOnly
+      ? officialYtMatches.length > 0
+        ? officialYtMatches
+        : ytLongMatches.filter(
+            (v) =>
+              (v.durationSeconds ?? 0) >= 2700 &&
+              isGenuineRealVideo({ title: v.title, channelTitle: v.channelTitle })
+          )
+      : officialPrintOnly && officialYtMatches.length > 0
+        ? officialYtMatches
+        : ytLongMatches;
   const activeYtMatch = ytLongMatches.find((v) => v.videoId === selectedYtLongId) ?? null;
   const isCuratedOfficial = Boolean(
     session.mediaItem?.playExactYoutube &&
@@ -729,17 +745,19 @@ export function VideoPlayerModal({
     );
 
   const baseFullSearchQuery =
-    customQueryTrimmed && channelPreset === 'auto' && (hasExplicitPlaybackKeyword || isMusicSearch)
-      ? customQueryTrimmed
-      : buildOrchestratedVideoQuery({
-          title: customQueryTrimmed || cleanTitleForSearch,
-          year: session.mediaItem?.year,
-          language: session.mediaItem?.language,
-          appLanguageCode: languageCode,
-          category: session.mediaItem?.category,
-          isMusic: isMusicSearch,
-          channelPresetId: channelPreset,
-        });
+    officialHindiUrduOnly
+      ? `${cleanTitleForSearch}${session.mediaItem?.year ? ` ${session.mediaItem.year}` : ''} full movie Hindi dubbed official`
+      : customQueryTrimmed && channelPreset === 'auto' && (hasExplicitPlaybackKeyword || isMusicSearch)
+        ? customQueryTrimmed
+        : buildOrchestratedVideoQuery({
+            title: customQueryTrimmed || cleanTitleForSearch,
+            year: session.mediaItem?.year,
+            language: session.mediaItem?.language,
+            appLanguageCode: languageCode,
+            category: session.mediaItem?.category,
+            isMusic: isMusicSearch,
+            channelPresetId: channelPreset,
+          });
 
   const fullSearchQuery = baseFullSearchQuery.trim();
   const isLiveNewsSession =
@@ -1228,7 +1246,11 @@ export function VideoPlayerModal({
 
         if (usable.length > 0) {
           // Immediately play the #1 top embeddable full-length result (all matching prints stay below the player)
-          const firstPlayable = usable.find((v) => v.embeddable !== false) ?? usable[0];
+          const preferredOfficial = officialHindiUrduOnly
+            ? usable.find((v) => v.isOfficialVerified && (v.durationSeconds ?? 0) >= 2700 && v.embeddable !== false) ??
+              usable.find((v) => v.isOfficialVerified && (v.durationSeconds ?? 0) >= 2700)
+            : null;
+          const firstPlayable = preferredOfficial ?? usable.find((v) => v.embeddable !== false) ?? usable[0];
           setSelectedYtLongId(firstPlayable.videoId);
           setYtEmbedError(null);
           return;
@@ -1257,6 +1279,7 @@ export function VideoPlayerModal({
     fullSearchQuery,
     secondaryHindiYouTubeQuery,
     hindiUrduMovieContext,
+    officialHindiUrduOnly,
     youtubeApiKey,
     session.isCustomStream,
     session.initialYtMatches,
@@ -2789,6 +2812,37 @@ export function VideoPlayerModal({
                 </button>
               );
             })}
+
+            {/* Toggle button: Official Hindi/Urdu Full Movies */}
+            <button
+              type="button"
+              onClick={() => {
+                setOfficialHindiUrduOnly((prev) => {
+                  const next = !prev;
+                  if (next) {
+                    setOfficialPrintOnly(true);
+                    const official = ytLongMatches.find(
+                      (v) =>
+                        v.isOfficialVerified &&
+                        (v.durationSeconds ?? 0) >= 2700 &&
+                        isGenuineRealVideo({ title: v.title, channelTitle: v.channelTitle })
+                    );
+                    if (official) {
+                      setSelectedYtLongId(official.videoId);
+                    }
+                  }
+                  return next;
+                });
+              }}
+              className={`min-h-[30px] shrink-0 cursor-pointer whitespace-nowrap rounded-md border px-2.5 text-[11px] font-semibold transition-colors ${
+                officialHindiUrduOnly
+                  ? 'border-emerald-500 bg-emerald-500/20 text-emerald-100 shadow-sm'
+                  : 'border-white/10 bg-zinc-900/80 text-zinc-300 hover:bg-zinc-800 hover:text-white'
+              }`}
+              title="Toggle Official Hindi/Urdu Full Movies"
+            >
+              <span>{officialHindiUrduOnly ? '✅ Official Hindi/Urdu Full Movies' : 'Official Hindi/Urdu Full Movies'}</span>
+            </button>
           </div>
 
           <span className="hidden shrink-0 items-center gap-1.5 text-[11px] text-zinc-400 2xl:inline-flex">
@@ -2974,6 +3028,37 @@ export function VideoPlayerModal({
             >
               <Globe className="h-4 w-4" aria-hidden="true" />
               <span>{selectedLang.name}</span>
+            </button>
+
+            {/* Toggle button: Official Hindi/Urdu Full Movies right next to language/quality bar */}
+            <button
+              type="button"
+              onClick={() => {
+                setOfficialHindiUrduOnly((prev) => {
+                  const next = !prev;
+                  if (next) {
+                    setOfficialPrintOnly(true);
+                    const official = ytLongMatches.find(
+                      (v) =>
+                        v.isOfficialVerified &&
+                        (v.durationSeconds ?? 0) >= 2700 &&
+                        isGenuineRealVideo({ title: v.title, channelTitle: v.channelTitle })
+                    );
+                    if (official) {
+                      setSelectedYtLongId(official.videoId);
+                    }
+                  }
+                  return next;
+                });
+              }}
+              className={`inline-flex min-h-[40px] cursor-pointer items-center gap-1.5 rounded-lg border px-3 text-xs font-semibold transition-colors ${
+                officialHindiUrduOnly
+                  ? 'border-emerald-500 bg-emerald-500/20 text-emerald-100 shadow-sm'
+                  : 'border-white/10 bg-zinc-900 text-zinc-300 hover:bg-zinc-800 hover:text-white'
+              }`}
+              title="Toggle Official Hindi/Urdu Full Movies"
+            >
+              <span>{officialHindiUrduOnly ? '✅ Official Hindi/Urdu Full Movies' : 'Official Hindi/Urdu Full Movies'}</span>
             </button>
           </div>
 

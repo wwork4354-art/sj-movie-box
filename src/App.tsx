@@ -782,7 +782,10 @@ export default function App() {
     });
   };
 
-  const openYouTubeSearchPlayer = (searchQuery: string, options?: { isMusic?: boolean }) => {
+  const openYouTubeSearchPlayer = (
+    searchQuery: string,
+    options?: { isMusic?: boolean; officialHindiUrdu?: boolean }
+  ) => {
     const cleaned = searchQuery.trim();
     if (!cleaned) return;
     setSelectedMedia(null);
@@ -797,6 +800,7 @@ export default function App() {
       customSearchQuery: cleaned,
       isMusicSearch: musicIntent,
       initialMode: 'full',
+      initialOfficialHindiUrdu: options?.officialHindiUrdu,
     });
   };
 
@@ -1378,10 +1382,12 @@ export default function App() {
               <div className="space-y-10 sm:space-y-12">
                 <HeroBanner
                   item={featuredItem}
+                  savedIds={savedIds}
                   isSaved={savedIds.has(featuredItem.id)}
                   onPlay={(item) => openMediaPlayer(item)}
                   onToggleSave={toggleSaveMedia}
                   onOpenDetails={(item) => setSelectedMedia(item)}
+                  onPlaySearch={openYouTubeSearchPlayer}
                 />
 
                 <div className="mx-auto max-w-[1440px] space-y-10 sm:space-y-12">
