@@ -327,9 +327,44 @@ export interface OrchestratedQueryInput {
   title: string;
   year?: number | null;
   language?: string;
+  appLanguageCode?: string;
   category?: MediaCategory;
   isMusic?: boolean;
   channelPresetId?: string;
+}
+
+const SOUTH_ASIAN_LANG_REGEX =
+  /^(hi|ur|pa|ta|te|ml|kn|bn|mr|gu|hindi|urdu|punjabi|tamil|telugu|malayalam|kannada|hindi dubbed|urdu dubbed)$/i;
+
+const SOUTH_ASIAN_TITLE_HINT_REGEX =
+  /\b(hindi|urdu|bollywood|tollywood|kollywood|punjabi|pakistani|pushpa|baahubali|bahubali|kgf|rrr|kalki|salaar|jawan|pathaan|dunki|animal|stree|bhool|singham|devara|war\s*2|kabir|tiger\s*3|gadar|sholay|ddlj|3\s*idiots|dangal|pk|sultan|bajrangi|maula\s*jatt|dilwale|kantara|vikram|leo|jailer|drishyam|hera\s*pheri|munna\s*bhai)\b/i;
+
+export function isHindiOrUrduContext(input: {
+  category?: MediaCategory;
+  language?: string;
+  appLanguageCode?: string;
+  title?: string;
+}): boolean {
+  const appLang = (input.appLanguageCode ?? '').trim().toLowerCase();
+  if (appLang === 'hi' || appLang === 'ur' || appLang === 'pa') {
+    return true;
+  }
+  if (
+    input.category === 'bollywood' ||
+    input.category === 'south_indian' ||
+    input.category === 'punjabi' ||
+    input.category === 'pak_drama'
+  ) {
+    return true;
+  }
+  const mediaLang = (input.language ?? '').trim();
+  if (mediaLang && SOUTH_ASIAN_LANG_REGEX.test(mediaLang)) {
+    return true;
+  }
+  if (input.title && SOUTH_ASIAN_TITLE_HINT_REGEX.test(input.title)) {
+    return true;
+  }
+  return false;
 }
 
 /**
@@ -340,6 +375,7 @@ export function buildOrchestratedVideoQuery({
   title,
   year,
   language,
+  appLanguageCode,
   category,
   isMusic,
   channelPresetId,
@@ -370,6 +406,13 @@ export function buildOrchestratedVideoQuery({
     : false;
   const langToken = langHint && !hasLangInTitle ? langHint : '';
 
+  const preferHindiUrdu = isHindiOrUrduContext({
+    category,
+    language,
+    appLanguageCode,
+    title: safeTitle,
+  });
+
   switch (category) {
     case 'pak_drama':
       return [safeTitle, 'full episode'].filter(Boolean).join(' ');
@@ -385,6 +428,14 @@ export function buildOrchestratedVideoQuery({
     case 'south_indian':
     case 'punjabi':
     default:
+      if (preferHindiUrdu) {
+        if (/\bhindi\b|\burdu\b/i.test(safeTitle)) {
+          return [safeTitle, yearToken, 'full movie official'].filter(Boolean).join(' ');
+        }
+        return [safeTitle, yearToken, 'full movie Hindi dubbed official']
+          .filter(Boolean)
+          .join(' ');
+      }
       return [safeTitle, yearToken, 'full movie official'].filter(Boolean).join(' ');
   }
 }

@@ -81,15 +81,24 @@ const FAKE_OR_UNOFFICIAL_PHRASES: readonly string[] = [
   'ai generated',
   'ai-generated',
   'ending explained',
+  'full movie loop',
+  '1 hour loop',
+  '2 hour loop',
+  '3 hour loop',
+  'how to watch',
+  'download link in',
   '#shorts',
 ];
 
 const FAKE_OR_UNOFFICIAL_WORD_REGEX =
-  /\b(fan\s*made|fanmade|concept\s*trailer|teaser\s*concept|ai\s*trailer|ai\s*generated|fake|spoof|parody|reaction|review|ending\s*explained|explained|shorts|status|edits?)\b/i;
+  /\b(fan\s*made|fanmade|concept|concept\s*trailer|teaser\s*concept|ai\s*trailer|ai\s*generated|fake|spoof|parody|reaction|review|ending\s*explained|explained|shorts|status|edits?|loop|looped|looping|scam|prank)\b/i;
+
+const FAKE_PART1_LOOP_REGEX =
+  /\bpart\s*0?1\b.*\b(loop|status|clip|cuts?|teaser|promo|shorts?|fake|scam)\b|\b(loop|1\s*hour|2\s*hour|3\s*hour)\b.*\bpart\s*0?1\b/i;
 
 /**
- * Rejects fan-made, AI-generated, concept trailers, reactions, reviews, shorts, and status edits
- * so only genuine original movies, dramas, and official uploads appear.
+ * Rejects fan-made, AI-generated, concept trailers, reactions, reviews, shorts, status edits,
+ * and looped/scam uploads so only genuine original movies, dramas, and official uploads appear.
  */
 export function isGenuineRealVideo(input: {
   title?: string | null;
@@ -105,7 +114,32 @@ export function isGenuineRealVideo(input: {
   for (const phrase of FAKE_OR_UNOFFICIAL_PHRASES) {
     if (combined.includes(phrase)) return false;
   }
+  if (FAKE_PART1_LOOP_REGEX.test(combined)) {
+    return false;
+  }
   return !FAKE_OR_UNOFFICIAL_WORD_REGEX.test(combined);
+}
+
+/**
+ * Blocks fake "part 1" split/loop uploads when the user is searching for a sequel
+ * (e.g. "Pushpa 2") or a title that never asked for "Part 1".
+ */
+export function isFakePartOneLoop(
+  candidateTitle: string,
+  expectedTitle?: string | null
+): boolean {
+  if (!candidateTitle) return false;
+  const candLower = candidateTitle.toLowerCase();
+  const expLower = (expectedTitle ?? '').toLowerCase();
+  const candHasPartOne = /\bpart\s*[-:]?\s*0?1\b/i.test(candLower);
+  if (!candHasPartOne) return false;
+  if (/\b(part\s*[-:]?\s*0?1|part\s*i\b|chapter\s*0?1|the\s+rise)\b/i.test(expLower)) {
+    return false;
+  }
+  if (/\b([2-9]|ii|iii|iv|chapter\s*[2-9]|part\s*[2-9])\b/i.test(expLower)) {
+    return true;
+  }
+  return /\b(loop|full\s*movie\s*part\s*0?1|part\s*0?1\s*full\s*movie)\b/i.test(candLower);
 }
 
 /**

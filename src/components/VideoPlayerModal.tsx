@@ -74,6 +74,7 @@ import {
   buildOrchestratedVideoQuery,
   formatOrchestratorBadge,
   getOrchestratorStatus,
+  isHindiOrUrduContext,
   reportStreamSource,
   subscribeOrchestratorStatus,
 } from '../utils/apiOrchestrator';
@@ -82,6 +83,7 @@ import {
   getYoutubeKeyPool,
   isMusicSearchQuery,
   searchYouTubeLongVideos,
+  searchYouTubeOfficialTrailerOrSongs,
 } from '../utils/youtubeApi';
 import { DownloadModal, type DownloadModalTarget } from './DownloadModal';
 import { YouTubeEmbedStage } from './YouTubeEmbedStage';
@@ -228,6 +230,9 @@ export function VideoPlayerModal({
   const [downloadingDirect, setDownloadingDirect] = useState(false);
   const [downloadToast, setDownloadToast] = useState<string | null>(null);
   const [downloadModalTarget, setDownloadModalTarget] = useState<DownloadModalTarget | null>(null);
+  const [isCopyrightLockedRelease, setIsCopyrightLockedRelease] = useState(false);
+  const [officialTrailerSongs, setOfficialTrailerSongs] = useState<YouTubeLongVideo[]>([]);
+  const [showBackupSourcesModal, setShowBackupSourcesModal] = useState(false);
   const downloadToastTimerRef = useRef<number | null>(null);
 
   const showDownloadToast = (msg: string) => {
@@ -726,6 +731,7 @@ export function VideoPlayerModal({
           title: customQueryTrimmed || cleanTitleForSearch,
           year: session.mediaItem?.year,
           language: session.mediaItem?.language,
+          appLanguageCode: languageCode,
           category: session.mediaItem?.category,
           isMusic: isMusicSearch,
           channelPresetId: channelPreset,
@@ -744,6 +750,16 @@ export function VideoPlayerModal({
     );
   const isMovieOrDramaFull = !isShortAllowedTopic;
   const fullModeMinDurationSeconds = isMovieOrDramaFull ? 2400 : 0;
+  const hindiUrduMovieContext = isHindiOrUrduContext({
+    category: session.mediaItem?.category,
+    language: session.mediaItem?.language,
+    appLanguageCode: languageCode,
+    title: cleanTitleForSearch,
+  });
+  const secondaryHindiYouTubeQuery =
+    hindiUrduMovieContext && isMovieOrDramaFull && !isMusicSearch && channelPreset === 'auto'
+      ? `${cleanTitleForSearch} full movie Hindi`.trim()
+      : null;
 
   const ytVqParam = encodeURIComponent(selectedQuality.ytVq);
 
@@ -852,6 +868,7 @@ export function VideoPlayerModal({
     if (session.mediaItem?.category === 'turkish_drama') return `${base} urdu dubbed full episode`;
     if (session.mediaItem?.category === 'series') return `${base} full episode`;
     if (session.mediaItem?.category === 'cartoon') return `${base} cartoon full episode`;
+    if (hindiUrduMovieContext) return `${base} Hindi full movie`;
     return `${base}${yearHint} full movie`;
   };
 
@@ -886,6 +903,7 @@ export function VideoPlayerModal({
         setActiveDirectUrl(pre.mp4Url);
         setActiveSubtitle(`${pre.year} · Internet Archive MP4 (${selectedQuality.badge})`);
         setYtEmbedError(null);
+        setIsCopyrightLockedRelease(false);
         setPlayMode('mp4');
         reportStreamSource('Archive.org MP4');
         setYtFallbackNotice(
@@ -906,7 +924,12 @@ export function VideoPlayerModal({
               ? 'movie'
               : 'all';
         const arcTitle = requestedExactTitle || cleanRequestedTitle(session.title) || activeTitle;
-        const archiveHits = await searchArchiveOrgSafe(arcTitle, archiveKind);
+        const primaryArcQuery =
+          hindiUrduMovieContext && isMovieOrDramaFull ? `${arcTitle} Hindi full movie` : arcTitle;
+        let archiveHits = await searchArchiveOrgSafe(primaryArcQuery, archiveKind);
+        if (archiveHits.length === 0 && primaryArcQuery !== arcTitle) {
+          archiveHits = await searchArchiveOrgSafe(arcTitle, archiveKind);
+        }
         if (archiveHits.length > 0) {
           setArchiveMatches(archiveHits);
           const mp4Url = await resolveArchiveMp4Url(
@@ -920,6 +943,7 @@ export function VideoPlayerModal({
               `${archiveHits[0].year} · Internet Archive MP4 (${selectedQuality.badge})`
             );
             setYtEmbedError(null);
+            setIsCopyrightLockedRelease(false);
             setPlayMode('mp4');
             reportStreamSource('Archive.org MP4');
             setYtFallbackNotice(
@@ -944,6 +968,7 @@ export function VideoPlayerModal({
           `${cachedDm[0].durationLabel} · ${cachedDm[0].ownerName} · Dailymotion`
         );
         setYtEmbedError(null);
+        setIsCopyrightLockedRelease(false);
         setPlayMode('dailymotion');
         reportStreamSource('Dailymotion');
         setYtFallbackNotice(
@@ -972,6 +997,7 @@ export function VideoPlayerModal({
             `${dmRes.videos[0].durationLabel} · ${dmRes.videos[0].ownerName} · Dailymotion`
           );
           setYtEmbedError(null);
+          setIsCopyrightLockedRelease(false);
           setPlayMode('dailymotion');
           reportStreamSource('Dailymotion');
           setYtFallbackNotice(
@@ -984,19 +1010,51 @@ export function VideoPlayerModal({
       }
     }
 
+    // Honest Fallback for strictly copyright-locked new theatrical releases:
+    // Never play fake/scam/looped uploads — play Official Studio HD Trailer / Songs instead.
+    setIsCopyrightLockedRelease(true);
+    if (getYoutubeKeyPool(youtubeApiKey).length > 0 && cleanTitleForSearch) {
+      const studioClips = await searchYouTubeOfficialTrailerOrSongs(
+        cleanTitleForSearch,
+        session.mediaItem?.year,
+        youtubeApiKey,
+        undefined,
+        hindiUrduMovieContext
+      );
+      const validStudioClips = studioClips.filter((v) => !failedYtIdsRef.current.has(v.videoId));
+      if (validStudioClips.length > 0) {
+        setOfficialTrailerSongs(validStudioClips);
+        setActiveYoutubeId(validStudioClips[0].videoId);
+        setActiveSubtitle(
+          `${validStudioClips[0].channelTitle} · Official Studio HD`
+        );
+        setYtEmbedError(null);
+        setPlayMode('trailer');
+        reportStreamSource('Official Studio HD');
+        setYtFallbackNotice(
+          'Full movie is copyright-locked across free sources — playing Official Studio HD Trailer & Songs instead (fake prints blocked).'
+        );
+        return;
+      }
+    }
+
     const trailerId = getValidOfficialTrailerId();
     if (trailerId) {
       setActiveYoutubeId(trailerId);
       setYtEmbedError(null);
       setPlayMode('trailer');
-      reportStreamSource('YouTube Trailer');
-      setYtFallbackNotice('Playing Official YouTube upload directly inside SJ Movie Box.');
+      reportStreamSource('Official Trailer');
+      setYtFallbackNotice(
+        'Full movie is copyright-locked across free sources — playing Official HD Trailer instead (fake prints blocked).'
+      );
       return;
     }
 
     setYtEmbedError({
       videoId: activeYtVideoId || 'unavailable',
-      reason: reason || 'Could not load an embeddable stream right now.',
+      reason:
+        reason ||
+        'This theatrical release is strictly copyright-locked across free APIs. Use Search Hindi Full Print (Backup Sources) below.',
     });
   };
 
@@ -1038,6 +1096,8 @@ export function VideoPlayerModal({
     }
 
     setYtEmbedError(null);
+    setIsCopyrightLockedRelease(false);
+    setOfficialTrailerSongs([]);
     preResolvedArchiveRef.current = null;
     dmMatchesRef.current = [];
 
@@ -1049,14 +1109,20 @@ export function VideoPlayerModal({
           ? 'movie'
           : 'all';
     const arcTitle = requestedExactTitle || cleanRequestedTitle(session.title) || activeTitle;
+    const primaryArcQuery =
+      hindiUrduMovieContext && isMovieOrDramaFull ? `${arcTitle} Hindi full movie` : arcTitle;
     const dmQuery = session.customSearchQuery?.trim() || buildDmQueryForTitle();
     const dmOptions = {
       expectedTitle: cleanTitleForSearch,
       minDurationSeconds: fullModeMinDurationSeconds,
     };
 
-    const archivePromise = searchArchiveOrgSafe(arcTitle, arcKind, controller.signal)
-      .then(async (hits) => {
+    const archivePromise = searchArchiveOrgSafe(primaryArcQuery, arcKind, controller.signal)
+      .then(async (firstHits) => {
+        let hits = firstHits;
+        if (hits.length === 0 && primaryArcQuery !== arcTitle && !controller.signal.aborted) {
+          hits = await searchArchiveOrgSafe(arcTitle, arcKind, controller.signal);
+        }
         if (controller.signal.aborted || hits.length === 0) return;
         setArchiveMatches(hits);
         const mp4 = await resolveArchiveMp4Url(hits[0].identifier, selectedQuality.tier);
@@ -1118,15 +1184,35 @@ export function VideoPlayerModal({
     setYtLoading(true);
     setSelectedYtLongId(null);
 
-    void searchYouTubeLongVideos(fullSearchQuery, youtubeApiKey, controller.signal, 20, {
+    const ytSearchOpts = {
       isMusic: isMusicSearch,
-      videoDuration: isMovieOrDramaFull ? 'long' : undefined,
+      videoDuration: isMovieOrDramaFull ? ('long' as const) : undefined,
       minDurationSeconds: fullModeMinDurationSeconds,
       expectedTitle: cleanTitleForSearch,
-    })
-      .then((res) => {
+    };
+
+    void searchYouTubeLongVideos(fullSearchQuery, youtubeApiKey, controller.signal, 20, ytSearchOpts)
+      .then(async (res) => {
         if (controller.signal.aborted) return;
-        const usable = res.videos.filter((v) => !failedYtIdsRef.current.has(v.videoId));
+        let usable = res.videos.filter((v) => !failedYtIdsRef.current.has(v.videoId));
+
+        if (
+          usable.length === 0 &&
+          secondaryHindiYouTubeQuery &&
+          secondaryHindiYouTubeQuery.toLowerCase() !== fullSearchQuery.toLowerCase() &&
+          !controller.signal.aborted
+        ) {
+          const secondRes = await searchYouTubeLongVideos(
+            secondaryHindiYouTubeQuery,
+            youtubeApiKey,
+            controller.signal,
+            20,
+            ytSearchOpts
+          );
+          if (controller.signal.aborted) return;
+          usable = secondRes.videos.filter((v) => !failedYtIdsRef.current.has(v.videoId));
+        }
+
         setYtLongMatches(usable);
 
         if (usable.length > 0) {
@@ -1158,6 +1244,8 @@ export function VideoPlayerModal({
   }, [
     playMode,
     fullSearchQuery,
+    secondaryHindiYouTubeQuery,
+    hindiUrduMovieContext,
     youtubeApiKey,
     session.isCustomStream,
     session.initialYtMatches,
@@ -2449,6 +2537,80 @@ export function VideoPlayerModal({
         ) : null}
       </div>
 
+      {/* Official Studio HD Trailer & Songs row when playing copyright-locked theatrical fallback */}
+      {!session.isCustomStream && playMode === 'trailer' && officialTrailerSongs.length > 0 ? (
+        <section
+          aria-label="Official studio trailers and songs"
+          className="relative z-0 isolate mt-3 w-full shrink-0 border-t border-amber-400/20 bg-[#0d0d12] px-3 py-3 sm:px-5"
+        >
+          <div className="mb-2 flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <BadgeCheck className="h-4 w-4 shrink-0 text-emerald-400" aria-hidden="true" />
+              <span className="text-[11px] font-semibold tracking-wide text-zinc-200 uppercase">
+                Official Studio HD Trailers &amp; Songs ({officialTrailerSongs.length})
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setShowBackupSourcesModal(true)}
+              className="cursor-pointer rounded-md border border-amber-400/40 bg-amber-500/15 px-2.5 py-1 text-[11px] font-semibold text-amber-200 transition-colors hover:bg-amber-500/25 hover:text-white"
+            >
+              🌐 Search Hindi Full Print (Backup Sources)
+            </button>
+          </div>
+          <div className="cinema-scroll flex gap-2.5 overflow-x-auto scroll-smooth pb-1">
+            {officialTrailerSongs.map((vid) => {
+              const isPicked = activeYoutubeId === vid.videoId;
+              return (
+                <button
+                  key={vid.videoId}
+                  type="button"
+                  onClick={() => {
+                    setYtEmbedError(null);
+                    setActiveYoutubeId(vid.videoId);
+                    setActiveSubtitle(`${vid.channelTitle} · Official Studio HD`);
+                  }}
+                  title={`${vid.title} — ${vid.channelTitle}`}
+                  className={`group flex w-[168px] shrink-0 cursor-pointer flex-col overflow-hidden rounded-lg border text-left transition-all sm:w-[192px] ${
+                    isPicked
+                      ? 'border-[#e50914] bg-[#e50914]/15 ring-1 ring-[#e50914]/50'
+                      : 'border-white/10 bg-[#141418] hover:border-white/30 hover:bg-zinc-900'
+                  }`}
+                >
+                  <div className="relative aspect-video w-full overflow-hidden bg-black">
+                    <img
+                      src={vid.thumbnailUrl}
+                      alt={vid.title}
+                      loading="lazy"
+                      className="h-full w-full object-cover transition-transform duration-200 group-hover:scale-105"
+                    />
+                    {isPicked ? (
+                      <span className="absolute left-1.5 top-1.5 rounded bg-[#e50914] px-1.5 py-0.5 text-[9px] font-bold tracking-wider text-white uppercase">
+                        Playing
+                      </span>
+                    ) : null}
+                    {vid.durationLabel ? (
+                      <span className="absolute bottom-1 right-1 rounded bg-black/85 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-white">
+                        {vid.durationLabel}
+                      </span>
+                    ) : null}
+                  </div>
+                  <div className="space-y-0.5 p-1.5">
+                    <p className="line-clamp-2 text-[11px] font-semibold leading-tight text-white">
+                      {vid.title}
+                    </p>
+                    <span className="inline-flex min-w-0 items-center gap-0.5 truncate text-[10px] text-emerald-300">
+                      <BadgeCheck className="h-3 w-3 shrink-0" aria-hidden="true" />
+                      <span className="truncate">{vid.channelTitle}</span>
+                    </span>
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        </section>
+      ) : null}
+
       {/* Horizontal Matching Videos Thumbnail Row cleanly below the player in normal vertical flow */}
       {!session.isCustomStream && playMode === 'full' && ytLongMatches.length > 0 ? (
         <section
@@ -2796,6 +2958,20 @@ export function VideoPlayerModal({
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
+            {!session.isCustomStream && (hindiUrduMovieContext || isCopyrightLockedRelease) ? (
+              <button
+                type="button"
+                onClick={() => setShowBackupSourcesModal(true)}
+                className={`inline-flex min-h-[44px] cursor-pointer items-center gap-1.5 rounded-lg border px-3.5 text-xs font-semibold transition-colors active:scale-[0.98] ${
+                  isCopyrightLockedRelease
+                    ? 'border-amber-400/70 bg-amber-500/20 text-amber-100 hover:bg-amber-500/30'
+                    : 'border-white/15 bg-zinc-900 text-zinc-200 hover:bg-zinc-800 hover:text-white'
+                }`}
+              >
+                <span>🌐 Search Hindi Full Print (Backup Sources)</span>
+              </button>
+            ) : null}
+
             <button
               type="button"
               disabled={downloadingDirect}
@@ -2857,6 +3033,94 @@ export function VideoPlayerModal({
           sjDownloaderUrl={sjDownloaderUrl}
           onClose={() => setDownloadModalTarget(null)}
         />
+      ) : null}
+
+      {showBackupSourcesModal ? (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label={`Search Hindi full print for ${activeTitle}`}
+          onClick={() => setShowBackupSourcesModal(false)}
+          className="fixed inset-0 z-[70] flex items-end justify-center bg-black/80 p-0 backdrop-blur-sm sm:items-center sm:p-4"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="relative w-full max-w-md overflow-hidden rounded-t-2xl border border-white/15 bg-[#121216] p-5 shadow-2xl sm:rounded-2xl sm:p-6"
+          >
+            <button
+              type="button"
+              onClick={() => setShowBackupSourcesModal(false)}
+              aria-label="Close backup sources search"
+              className="absolute right-3 top-3 flex h-9 w-9 cursor-pointer items-center justify-center rounded-full bg-white/5 text-zinc-300 transition-colors hover:bg-white/15 hover:text-white"
+            >
+              <X className="h-4 w-4" aria-hidden="true" />
+            </button>
+
+            <div className="pr-8">
+              <h3 className="font-display text-base font-bold text-white sm:text-lg">
+                🌐 Hindi Full Print — Backup Sources
+              </h3>
+              <p className="mt-1 truncate text-xs text-zinc-400">{cleanTitleForSearch}</p>
+            </div>
+
+            <p className="mt-3 rounded-xl border border-white/10 bg-zinc-900/70 p-3 text-xs leading-relaxed text-zinc-300">
+              {isCopyrightLockedRelease
+                ? 'New theatrical movies may be strictly copyright-locked on free embedded APIs. Open any safe multi-source search below to check official studio channels or public archives:'
+                : 'Search verified Hindi/Urdu full movie sources across external archives and video platforms:'}
+            </p>
+
+            <div className="mt-4 space-y-2">
+              {(() => {
+                const searchBase = [
+                  cleanTitleForSearch,
+                  session.mediaItem?.year && session.mediaItem.year > 1920
+                    ? String(session.mediaItem.year)
+                    : '',
+                  'Hindi full movie',
+                ]
+                  .filter(Boolean)
+                  .join(' ');
+                const encoded = encodeURIComponent(searchBase);
+                const links = [
+                  {
+                    label: 'YouTube — Official Hindi Full Movie Search',
+                    href: `https://www.youtube.com/results?search_query=${encodeURIComponent(`${searchBase} official`)}`,
+                    accent: true,
+                  },
+                  {
+                    label: 'Dailymotion — Full Movie Search',
+                    href: `https://www.dailymotion.com/search/${encoded}/videos`,
+                  },
+                  {
+                    label: 'Internet Archive (Archive.org) Search',
+                    href: `https://archive.org/search?query=${encoded}`,
+                  },
+                  {
+                    label: 'Vimeo HD Search',
+                    href: `https://vimeo.com/search?q=${encoded}`,
+                  },
+                ];
+                return links.map((link) => (
+                  <a
+                    key={link.label}
+                    href={link.href}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    onClick={() => setShowBackupSourcesModal(false)}
+                    className={`flex min-h-[44px] w-full items-center justify-between gap-2 rounded-xl px-4 text-xs font-semibold transition-colors ${
+                      link.accent
+                        ? 'bg-[#e50914] text-white hover:bg-[#c80711]'
+                        : 'border border-white/15 bg-zinc-900 text-zinc-200 hover:bg-zinc-800 hover:text-white'
+                    }`}
+                  >
+                    <span>{link.label}</span>
+                    <ExternalLink className="h-3.5 w-3.5 shrink-0 opacity-85" aria-hidden="true" />
+                  </a>
+                ));
+              })()}
+            </div>
+          </div>
+        </div>
       ) : null}
     </div>
   );

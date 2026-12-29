@@ -56,6 +56,7 @@ import { getPixabayKeyPool, searchPixabayVideos } from '../utils/pixabay';
 import { sanitizeSearchQuery } from '../utils/safeFilter';
 import { getTmdbKeyPool, searchTmdbSafe } from '../utils/tmdb';
 import { searchTvmazeShows } from '../utils/tvmaze';
+import { isHindiOrUrduContext } from '../utils/apiOrchestrator';
 import {
   getYoutubeKeyPool,
   isMusicSearchQuery,
@@ -164,6 +165,9 @@ function buildSmartYouTubeQuery(raw: string): string {
   }
   if (/\b(drama|season|episode|ep\s*\d+|serial|hum\s*tv|ary|geo\s*tv|green\s*tv|show)\b/i.test(cleaned)) {
     return `${cleaned} full episode`;
+  }
+  if (isHindiOrUrduContext({ title: cleaned }) && !/\bhindi\b|\burdu\b/i.test(cleaned)) {
+    return `${cleaned} full movie Hindi dubbed official`;
   }
   return `${cleaned} full movie official`;
 }
@@ -375,9 +379,10 @@ export function Header({
       const ytPromise = (
         getYoutubeKeyPool(youtubeApiKey).length > 0
           ? withSearchTimeout(
-              searchYouTubeLongVideos(ytQuery, youtubeApiKey, controller.signal, 8).then(
-                (res) => res.videos
-              ),
+              searchYouTubeLongVideos(ytQuery, youtubeApiKey, controller.signal, 8, {
+                expectedTitle: cleanedQuery,
+                isMusic: isMusicSearchQuery(cleanedQuery),
+              }).then((res) => res.videos),
               []
             )
           : Promise.resolve<YouTubeLongVideo[]>([])

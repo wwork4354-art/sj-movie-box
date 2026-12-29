@@ -6,7 +6,12 @@ import {
 } from './apiOrchestrator';
 import { getCached, setCached } from './cache';
 import { fetchWithTimeout } from './resilientFetch';
-import { isGenuineRealVideo, isTextFamilySafe } from './safeFilter';
+import { isFakePartOneLoop, isGenuineRealVideo, isTextFamilySafe } from './safeFilter';
+import {
+  cleanRequestedTitle,
+  isUnwantedCartoonResult,
+  scoreTitleMatch,
+} from './titleMatch';
 
 const YT_API_BASE = 'https://www.googleapis.com/youtube/v3';
 const YT_CACHE_TTL = 30 * 60 * 1000;
@@ -141,7 +146,8 @@ export const OFFICIAL_VERIFIED_STUDIOS: { name: string; pattern: RegExp }[] = [
   { name: 'Pen Movies', pattern: /\bpen\s*(movies|bhakti|marathi|multiplex|studios)?\b/i },
   { name: 'Sony Pictures', pattern: /\bsony\s*(pictures|max|sab|liv|tv|entertainment)\b|\bset\s*india\b/i },
   { name: 'Sony Music', pattern: /\bsony\s*music\b/i },
-  { name: 'Zee Studios', pattern: /\bzee\s*(music|studios|cinema|tv|bangla|marathi|telugu|tamil|classic|anmol|5)?\b|\bzee5\b/i },
+  { name: 'Zee Music Company', pattern: /\bzee\s*music\b/i },
+  { name: 'Zee Studios', pattern: /\bzee\s*(studios|cinema|tv|bangla|marathi|telugu|tamil|classic|anmol|5)?\b|\bzee5\b/i },
   { name: 'Shemaroo Movies', pattern: /\bshemaroo\b/i },
   { name: 'Eros Now', pattern: /\beros\s*now\b/i },
   { name: 'Rajshri', pattern: /\brajshri\b/i },
@@ -149,7 +155,7 @@ export const OFFICIAL_VERIFIED_STUDIOS: { name: string; pattern: RegExp }[] = [
   { name: 'Red Chillies Entertainment', pattern: /\bred\s*chillies\b/i },
   { name: 'Tips Official', pattern: /\btips\s*(official|films|music)\b/i },
   { name: 'Saregama', pattern: /\bsaregama\b/i },
-  { name: 'Ultra Movie Parlour', pattern: /\bultra\s*(movie|cinema|bollywood|music)\b/i },
+  { name: 'Ultra Movie Parlour', pattern: /\bultra\s*(movie\s*parlour|movie|cinema|bollywood|music)\b/i },
   { name: 'Speed Records', pattern: /\bspeed\s*records\b/i },
   { name: 'White Hill', pattern: /\bwhite\s*hill\b/i },
   { name: 'Aditya Movies', pattern: /\baditya\s*(movies|music)\b/i },
@@ -267,7 +273,10 @@ export async function searchYouTubeLongVideos(
   const minDurationSeconds = Math.max(0, options?.minDurationSeconds ?? 0);
   const videoDurationParam =
     options?.videoDuration ?? (minDurationSeconds >= 1200 ? 'long' : undefined);
-  const cacheKey = `yt:v14:${count}:${videoCategoryId ?? 'all'}:${videoDurationParam ?? 'any'}:${minDurationSeconds}:${baseQuery.toLowerCase()}`;
+  const expectedTitle = options?.expectedTitle
+    ? cleanRequestedTitle(options.expectedTitle)
+    : '';
+  const cacheKey = `yt:v15:${count}:${videoCategoryId ?? 'all'}:${videoDurationParam ?? 'any'}:${minDurationSeconds}:${expectedTitle.toLowerCase() || 'any'}:${baseQuery.toLowerCase()}`;
   const cached = getCached<YouTubeLongVideo[]>(cacheKey);
   if (cached && cached.length > 0) {
     reportStreamSource('YouTube', 1, keyPool.length);
@@ -321,7 +330,7 @@ export async function searchYouTubeLongVideos(
       }
 
       const items = Array.isArray(data.items) ? data.items : [];
-      const byId = new Map<string, YouTubeLongVideo>();
+      const byId = new Map<string, { video: YouTubeLongVideo; titleScore: number }>();
 
       for (const item of items) {
         const videoId = item.id?.videoId;
@@ -338,6 +347,17 @@ export async function searchYouTubeLongVideos(
           continue;
         }
 
+        let titleScore = 100;
+        if (expectedTitle) {
+          if (isUnwantedCartoonResult(expectedTitle, title)) continue;
+          if (isFakePartOneLoop(title, expectedTitle)) continue;
+          const match = scoreTitleMatch(expectedTitle, title);
+          if (!match.matched) continue;
+          titleScore = match.score;
+        } else if (isFakePartOneLoop(title)) {
+          continue;
+        }
+
         const officialStudio = matchOfficialStudio(channel);
         const thumbnailUrl =
           item.snippet?.thumbnails?.high?.url ||
@@ -347,15 +367,18 @@ export async function searchYouTubeLongVideos(
 
         if (!byId.has(videoId)) {
           byId.set(videoId, {
-            videoId,
-            title: title || baseQuery,
-            channelTitle: channel || 'YouTube',
-            thumbnailUrl,
-            publishedAt: item.snippet?.publishedAt ?? '',
-            definitionLabel: detectYouTubeDefinitionLabel(title),
-            isOfficialVerified: Boolean(officialStudio),
-            officialStudio: officialStudio ?? undefined,
-            embeddable: true,
+            titleScore,
+            video: {
+              videoId,
+              title: title || baseQuery,
+              channelTitle: channel || 'YouTube',
+              thumbnailUrl,
+              publishedAt: item.snippet?.publishedAt ?? '',
+              definitionLabel: detectYouTubeDefinitionLabel(title),
+              isOfficialVerified: Boolean(officialStudio),
+              officialStudio: officialStudio ?? undefined,
+              embeddable: true,
+            },
           });
         }
       }
@@ -365,15 +388,15 @@ export async function searchYouTubeLongVideos(
         return { ok: true, value: [] };
       }
 
-      // Fetch optional duration, viewCount, definition & embeddability metadata
+      // Fetch duration, viewCount, definition & embeddability metadata
       const detailsMap = await fetchVideoDetailsBatch(
-        candidates.map((v) => v.videoId),
+        candidates.map((c) => c.video.videoId),
         activeKey,
         signal
       );
 
-      const enriched: YouTubeLongVideo[] = [];
-      for (const v of candidates) {
+      const scoredEnriched: { video: YouTubeLongVideo; rankScore: number }[] = [];
+      for (const { video: v, titleScore } of candidates) {
         const detail = detailsMap?.get(v.videoId);
         if (detail && detail.status?.privacyStatus && detail.status.privacyStatus !== 'public') {
           continue;
@@ -393,7 +416,7 @@ export async function searchYouTubeLongVideos(
           detail?.contentDetails?.definition
         );
 
-        enriched.push({
+        const enrichedVideo: YouTubeLongVideo = {
           ...v,
           embeddable: isEmbeddable,
           definitionLabel,
@@ -401,10 +424,27 @@ export async function searchYouTubeLongVideos(
           durationLabel: durationSeconds > 0 ? formatYouTubeDuration(durationSeconds) : undefined,
           viewCount: viewCount > 0 ? viewCount : undefined,
           viewCountLabel: formatViewCount(viewCount),
+        };
+
+        const officialBoost = enrichedVideo.isOfficialVerified ? 1200 : 0;
+        const fullMovieBonus = /\bfull\s*(movie|film|episode)\b/i.test(enrichedVideo.title)
+          ? 220
+          : 0;
+        const hindiUrduBonus = /\b(hindi|urdu)\b/i.test(enrichedVideo.title) ? 150 : 0;
+        const viewBonus =
+          viewCount > 0 ? Math.min(200, Math.round(Math.log10(Math.max(10, viewCount)) * 25)) : 0;
+
+        scoredEnriched.push({
+          video: enrichedVideo,
+          rankScore: titleScore + officialBoost + fullMovieBonus + hindiUrduBonus + viewBonus,
         });
       }
 
-      return { ok: true, value: enriched.slice(0, count) };
+      const sorted = scoredEnriched
+        .sort((a, b) => b.rankScore - a.rankScore)
+        .map((entry) => entry.video);
+
+      return { ok: true, value: sorted.slice(0, count) };
     }
   );
 
@@ -416,6 +456,40 @@ export async function searchYouTubeLongVideos(
     }
   }
   return { videos: finalVideos };
+}
+
+/**
+ * Searches ONLY trusted official studio channels for genuine HD trailers and official songs
+ * when a brand-new theatrical release is strictly copyright-locked across all full-print APIs.
+ */
+export async function searchYouTubeOfficialTrailerOrSongs(
+  title: string,
+  year: number | undefined,
+  apiKey: string,
+  signal?: AbortSignal,
+  preferHindiUrdu = false
+): Promise<YouTubeLongVideo[]> {
+  const cleaned = cleanRequestedTitle(title) || title.trim();
+  if (!cleaned) return [];
+  const validYear =
+    typeof year === 'number' && year >= 1920 && year <= new Date().getFullYear() ? String(year) : '';
+  const query = [cleaned, validYear, preferHindiUrdu ? 'official trailer Hindi' : 'official trailer']
+    .filter(Boolean)
+    .join(' ');
+
+  const res = await searchYouTubeLongVideos(query, apiKey, signal, 12, {
+    minDurationSeconds: 0,
+    expectedTitle: cleaned,
+  });
+
+  const studioOnly = res.videos.filter((v) => v.isOfficialVerified);
+  if (studioOnly.length > 0) {
+    return studioOnly;
+  }
+  // If studio badge isn't explicitly recognized, only return videos explicitly labeled Official Trailer/Song
+  return res.videos.filter((v) =>
+    /\b(official\s*(trailer|teaser|song|video|music|lyrical))\b/i.test(v.title)
+  );
 }
 
 export async function verifyYouTubeApiKey(
