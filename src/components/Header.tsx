@@ -376,12 +376,20 @@ export function Header({
         if (!controller.signal.aborted) setOmdbHits(res);
       });
 
+      const isMusicDropdownQuery = isMusicSearchQuery(cleanedQuery);
+      const isShortDropdownTopic =
+        isMusicDropdownQuery ||
+        /\b(trailer|teaser|clip|shorts?|cartoon|rhymes?|nursery|poem|song|music|naat|qawwali|nasheed|surah|quran|lyrics?|live|news|nasa|anime)\b/i.test(
+          cleanedQuery
+        );
       const ytPromise = (
         getYoutubeKeyPool(youtubeApiKey).length > 0
           ? withSearchTimeout(
               searchYouTubeLongVideos(ytQuery, youtubeApiKey, controller.signal, 8, {
                 expectedTitle: cleanedQuery,
-                isMusic: isMusicSearchQuery(cleanedQuery),
+                isMusic: isMusicDropdownQuery,
+                videoDuration: !isShortDropdownTopic ? 'long' : undefined,
+                minDurationSeconds: !isShortDropdownTopic ? 2700 : 0,
               }).then((res) => res.videos),
               []
             )

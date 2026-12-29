@@ -158,7 +158,7 @@ export function GlobalCategoryFeed({
 
     const isMovieOrDramaCategory =
       category.id === 'movies' || category.id === 'dramas' || category.id === 'tv_shows';
-    const minDurationSeconds = isMovieOrDramaCategory ? 2400 : 0;
+    const minDurationSeconds = isMovieOrDramaCategory ? 2700 : 0;
 
     const ytTask =
       getYoutubeKeyPool(youtubeApiKey).length > 0

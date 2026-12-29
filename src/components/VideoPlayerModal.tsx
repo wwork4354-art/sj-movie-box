@@ -56,6 +56,8 @@ import {
 } from '../utils/dailymotion';
 import { handleSmartDownload } from '../utils/smartDownload';
 import {
+  isFakePartOneLoop,
+  isGenuineRealVideo,
   parseM3UPlaylist,
   validateStreamUrl,
 } from '../utils/safeFilter';
@@ -166,8 +168,10 @@ export function VideoPlayerModal({
   const [showSettingsMenu, setShowSettingsMenu] = useState<'none' | 'quality' | 'language'>('none');
 
   // YouTube Data API v3 direct top-20 lookup & embed error fallback state
-  const [ytLongMatches, setYtLongMatches] = useState<YouTubeLongVideo[]>(
-    () => session.initialYtMatches ?? []
+  const [ytLongMatches, setYtLongMatches] = useState<YouTubeLongVideo[]>(() =>
+    (session.initialYtMatches ?? []).filter((v) =>
+      isGenuineRealVideo({ title: v.title, channelTitle: v.channelTitle })
+    )
   );
   const [selectedYtLongId, setSelectedYtLongId] = useState<string | null>(() => {
     if (session.initialYtMatches && session.initialYtMatches.length > 0 && session.youtubeId) {
@@ -749,7 +753,7 @@ export function VideoPlayerModal({
       `${customQueryTrimmed} ${session.subtitle}`
     );
   const isMovieOrDramaFull = !isShortAllowedTopic;
-  const fullModeMinDurationSeconds = isMovieOrDramaFull ? 2400 : 0;
+  const fullModeMinDurationSeconds = isMovieOrDramaFull ? 2700 : 0;
   const hindiUrduMovieContext = isHindiOrUrduContext({
     category: session.mediaItem?.category,
     language: session.mediaItem?.language,
@@ -1032,7 +1036,7 @@ export function VideoPlayerModal({
         setPlayMode('trailer');
         reportStreamSource('Official Studio HD');
         setYtFallbackNotice(
-          'Full movie is copyright-locked across free sources — playing Official Studio HD Trailer & Songs instead (fake prints blocked).'
+          '⚠️ Full movie is currently exclusive to paid OTT platforms (Netflix/Prime). Playing Official Studio Trailer & Songs.'
         );
         return;
       }
@@ -1045,7 +1049,7 @@ export function VideoPlayerModal({
       setPlayMode('trailer');
       reportStreamSource('Official Trailer');
       setYtFallbackNotice(
-        'Full movie is copyright-locked across free sources — playing Official HD Trailer instead (fake prints blocked).'
+        '⚠️ Full movie is currently exclusive to paid OTT platforms (Netflix/Prime). Playing Official Studio Trailer & Songs.'
       );
       return;
     }
@@ -1054,7 +1058,7 @@ export function VideoPlayerModal({
       videoId: activeYtVideoId || 'unavailable',
       reason:
         reason ||
-        'This theatrical release is strictly copyright-locked across free APIs. Use Search Hindi Full Print (Backup Sources) below.',
+        '⚠️ Full movie is currently exclusive to paid OTT platforms (Netflix/Prime). Use 🔍 Search Backup Sources below.',
     });
   };
 
@@ -1065,33 +1069,38 @@ export function VideoPlayerModal({
       return;
     }
 
-    // If opened directly from a Global Category Tab with pre-fetched matches, play immediately without re-fetching.
-    if (
-      session.initialYtMatches &&
-      session.initialYtMatches.length > 0 &&
-      channelPreset === 'auto' &&
-      !selectedYtLongId
-    ) {
+    const validInitialMatches =
+      session.initialYtMatches && session.initialYtMatches.length > 0
+        ? session.initialYtMatches.filter((v) => {
+            if (!isGenuineRealVideo({ title: v.title, channelTitle: v.channelTitle })) {
+              return false;
+            }
+            if (!isMovieOrDramaFull) return true;
+            if (isFakePartOneLoop(v.title, cleanTitleForSearch)) return false;
+            if (typeof v.durationSeconds !== 'number' || v.durationSeconds < fullModeMinDurationSeconds) {
+              return false;
+            }
+            return true;
+          })
+        : [];
+
+    // If opened directly from a Global Category Tab with verified 45+ min matches, play immediately.
+    if (validInitialMatches.length > 0 && channelPreset === 'auto' && !selectedYtLongId) {
       const preferred =
         (session.youtubeId
-          ? session.initialYtMatches.find((v) => v.videoId === session.youtubeId)
+          ? validInitialMatches.find((v) => v.videoId === session.youtubeId)
           : undefined) ??
-        session.initialYtMatches.find((v) => v.embeddable !== false) ??
-        session.initialYtMatches[0];
+        validInitialMatches.find((v) => v.embeddable !== false) ??
+        validInitialMatches[0];
       if (preferred) {
-        setYtLongMatches(session.initialYtMatches);
+        setYtLongMatches(validInitialMatches);
         setSelectedYtLongId(preferred.videoId);
         setYtEmbedError(null);
         reportStreamSource('YouTube');
         return;
       }
     }
-    if (
-      session.initialYtMatches &&
-      session.initialYtMatches.length > 0 &&
-      channelPreset === 'auto' &&
-      selectedYtLongId
-    ) {
+    if (validInitialMatches.length > 0 && channelPreset === 'auto' && selectedYtLongId) {
       return;
     }
 
@@ -1181,6 +1190,7 @@ export function VideoPlayerModal({
       return () => controller.abort();
     }
 
+    setYtLongMatches([]);
     setYtLoading(true);
     setSelectedYtLongId(null);
 
@@ -1189,6 +1199,7 @@ export function VideoPlayerModal({
       videoDuration: isMovieOrDramaFull ? ('long' as const) : undefined,
       minDurationSeconds: fullModeMinDurationSeconds,
       expectedTitle: cleanTitleForSearch,
+      releaseYear: session.mediaItem?.year,
     };
 
     void searchYouTubeLongVideos(fullSearchQuery, youtubeApiKey, controller.signal, 20, ytSearchOpts)
@@ -1250,6 +1261,7 @@ export function VideoPlayerModal({
     session.isCustomStream,
     session.initialYtMatches,
     session.youtubeId,
+    session.mediaItem?.year,
     channelPreset,
     isMusicSession,
     isMusicSearch,
@@ -2458,8 +2470,16 @@ export function VideoPlayerModal({
           {/* Auto-fallback notice banner rendered below stage frame so it never covers video controls */}
           {ytFallbackNotice ? (
             <div className="relative z-10 mx-auto flex w-full max-w-[1360px] flex-wrap items-center gap-2 border-t border-amber-400/25 bg-zinc-950/95 px-3 py-2 text-xs text-amber-100 sm:px-5">
-              <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-amber-300" aria-hidden="true" />
               <span className="flex-1 leading-snug">{ytFallbackNotice}</span>
+              {isCopyrightLockedRelease ? (
+                <button
+                  type="button"
+                  onClick={() => setShowBackupSourcesModal(true)}
+                  className="shrink-0 cursor-pointer rounded-md border border-amber-400/50 bg-amber-500/20 px-2.5 py-1 text-[11px] font-semibold text-amber-100 transition-colors hover:bg-amber-500/30 hover:text-white"
+                >
+                  🔍 Search Backup Sources
+                </button>
+              ) : null}
               {getValidOfficialTrailerId() && playMode !== 'trailer' ? (
                 <button
                   type="button"
@@ -2555,7 +2575,7 @@ export function VideoPlayerModal({
               onClick={() => setShowBackupSourcesModal(true)}
               className="cursor-pointer rounded-md border border-amber-400/40 bg-amber-500/15 px-2.5 py-1 text-[11px] font-semibold text-amber-200 transition-colors hover:bg-amber-500/25 hover:text-white"
             >
-              🌐 Search Hindi Full Print (Backup Sources)
+              🔍 Search Backup Sources
             </button>
           </div>
           <div className="cinema-scroll flex gap-2.5 overflow-x-auto scroll-smooth pb-1">
@@ -2968,7 +2988,7 @@ export function VideoPlayerModal({
                     : 'border-white/15 bg-zinc-900 text-zinc-200 hover:bg-zinc-800 hover:text-white'
                 }`}
               >
-                <span>🌐 Search Hindi Full Print (Backup Sources)</span>
+                <span>🔍 Search Backup Sources</span>
               </button>
             ) : null}
 

@@ -81,6 +81,9 @@ const FAKE_OR_UNOFFICIAL_PHRASES: readonly string[] = [
   'ai generated',
   'ai-generated',
   'ending explained',
+  'dp movie reviews',
+  'fumes by happy',
+  'tristow movies',
   'full movie loop',
   '1 hour loop',
   '2 hour loop',
@@ -91,14 +94,15 @@ const FAKE_OR_UNOFFICIAL_PHRASES: readonly string[] = [
 ];
 
 const FAKE_OR_UNOFFICIAL_WORD_REGEX =
-  /\b(fan\s*made|fanmade|concept|concept\s*trailer|teaser\s*concept|ai\s*trailer|ai\s*generated|fake|spoof|parody|reaction|review|ending\s*explained|explained|shorts|status|edits?|loop|looped|looping|scam|prank)\b/i;
+  /\b(fan\s*made|fanmade|concept|concept\s*trailer|teaser\s*concept|ai\s*trailer|ai\s*generated|fake|spoof|parody|reactions?|reviews?|ending\s*explained|explained|shorts?|status|edits?|loop|looped|looping|scam|prank|fumes|tristow)\b/i;
 
 const FAKE_PART1_LOOP_REGEX =
   /\bpart\s*0?1\b.*\b(loop|status|clip|cuts?|teaser|promo|shorts?|fake|scam)\b|\b(loop|1\s*hour|2\s*hour|3\s*hour)\b.*\bpart\s*0?1\b/i;
 
 /**
  * Rejects fan-made, AI-generated, concept trailers, reactions, reviews, shorts, status edits,
- * and looped/scam uploads so only genuine original movies, dramas, and official uploads appear.
+ * fake channels (e.g. DP Movie Reviews, FUMES BY HAPPY, TRISTOW Movies), and looped/scam uploads
+ * so only genuine original movies, dramas, and official uploads appear.
  */
 export function isGenuineRealVideo(input: {
   title?: string | null;
@@ -121,8 +125,8 @@ export function isGenuineRealVideo(input: {
 }
 
 /**
- * Blocks fake "part 1" split/loop uploads when the user is searching for a sequel
- * (e.g. "Pushpa 2") or a title that never asked for "Part 1".
+ * Blocks fake "part 1" split/loop uploads whenever the user's requested title
+ * did not explicitly ask for Part 1 / Chapter 1.
  */
 export function isFakePartOneLoop(
   candidateTitle: string,
@@ -136,10 +140,7 @@ export function isFakePartOneLoop(
   if (/\b(part\s*[-:]?\s*0?1|part\s*i\b|chapter\s*0?1|the\s+rise)\b/i.test(expLower)) {
     return false;
   }
-  if (/\b([2-9]|ii|iii|iv|chapter\s*[2-9]|part\s*[2-9])\b/i.test(expLower)) {
-    return true;
-  }
-  return /\b(loop|full\s*movie\s*part\s*0?1|part\s*0?1\s*full\s*movie)\b/i.test(candLower);
+  return true;
 }
 
 /**
