@@ -746,7 +746,7 @@ export function VideoPlayerModal({
 
   const baseFullSearchQuery =
     officialHindiUrduOnly
-      ? `${cleanTitleForSearch}${session.mediaItem?.year ? ` ${session.mediaItem.year}` : ''} full movie Hindi dubbed official`
+      ? `${cleanTitleForSearch}${session.mediaItem?.year ? ` ${session.mediaItem.year}` : ''} official full movie Hindi dubbed`
       : customQueryTrimmed && channelPreset === 'auto' && (hasExplicitPlaybackKeyword || isMusicSearch)
         ? customQueryTrimmed
         : buildOrchestratedVideoQuery({
@@ -770,8 +770,35 @@ export function VideoPlayerModal({
     /\b(cartoon|cartoons|anime|rhymes?|nursery|quran|tilawat|surah|naat|nasheed|qawwali|nasa|space|documentary\s*short|live|news|clip|trailer)\b/i.test(
       `${customQueryTrimmed} ${session.subtitle}`
     );
-  const isMovieOrDramaFull = !isShortAllowedTopic;
-  const fullModeMinDurationSeconds = isMovieOrDramaFull ? 2700 : 0;
+
+  const isDramaSession =
+    session.mediaItem?.category === 'pak_drama' ||
+    session.mediaItem?.category === 'turkish_drama' ||
+    session.mediaItem?.category === 'series' ||
+    session.mediaItem?.mediaType === 'tv';
+
+  const isMovieSession =
+    session.mediaItem?.category === 'movie' ||
+    session.mediaItem?.category === 'bollywood' ||
+    session.mediaItem?.category === 'south_indian' ||
+    session.mediaItem?.category === 'punjabi' ||
+    session.mediaItem?.mediaType === 'movie' ||
+    (!isDramaSession && !isShortAllowedTopic);
+
+  const isMovieOrDramaFull = isMovieSession || isDramaSession;
+
+  // Strictly 60+ minutes (3600s) for movies, 45+ minutes (2700s) for dramas, blocking all clips/trailers under 45m
+  const fullModeMinDurationSeconds = isMovieSession ? 3600 : isDramaSession ? 2700 : 0;
+
+  const isPublicDomainOrClassic = Boolean(
+    (session.mediaItem?.year && session.mediaItem.year <= 1975) ||
+    session.archiveIdentifier ||
+    session.mediaItem?.source === 'archive' ||
+    /\b(public\s*domain|classic\s*movie|classic\s*film|vintage)\b/i.test(
+      `${session.mediaItem?.genre || ''} ${session.mediaItem?.overview || ''}`
+    )
+  );
+
   const hindiUrduMovieContext = isHindiOrUrduContext({
     category: session.mediaItem?.category,
     language: session.mediaItem?.language,
@@ -780,7 +807,7 @@ export function VideoPlayerModal({
   });
   const secondaryHindiYouTubeQuery =
     hindiUrduMovieContext && isMovieOrDramaFull && !isMusicSearch && channelPreset === 'auto'
-      ? `${cleanTitleForSearch} full movie Hindi`.trim()
+      ? `${cleanTitleForSearch} official full movie Hindi`.trim()
       : null;
 
   const ytVqParam = encodeURIComponent(selectedQuality.ytVq);
@@ -886,12 +913,10 @@ export function VideoPlayerModal({
         ? ` ${session.mediaItem.year}`
         : '';
     if (isMusicSearch) return base;
-    if (session.mediaItem?.category === 'pak_drama') return `${base} full episode`;
-    if (session.mediaItem?.category === 'turkish_drama') return `${base} urdu dubbed full episode`;
-    if (session.mediaItem?.category === 'series') return `${base} full episode`;
+    if (isDramaSession) return `${base} full drama episode`;
     if (session.mediaItem?.category === 'cartoon') return `${base} cartoon full episode`;
-    if (hindiUrduMovieContext) return `${base} Hindi full movie`;
-    return `${base}${yearHint} full movie`;
+    if (hindiUrduMovieContext) return `${base} official full movie Hindi dubbed`;
+    return `${base}${yearHint} official full movie`;
   };
 
   const getValidOfficialTrailerId = (): string | null => {
@@ -1094,6 +1119,13 @@ export function VideoPlayerModal({
               return false;
             }
             if (!isMovieOrDramaFull) return true;
+            if (
+              /\b(official\s*trailer|teaser|concept\s*trailer|trailer|promo|short\s*clip|clips?|preview|scene|scenes|status|shorts?|#shorts?|tribute|reaction|review|explained)\b/i.test(
+                v.title
+              )
+            ) {
+              return false;
+            }
             if (isFakePartOneLoop(v.title, cleanTitleForSearch)) return false;
             if (typeof v.durationSeconds !== 'number' || v.durationSeconds < fullModeMinDurationSeconds) {
               return false;
@@ -1160,6 +1192,20 @@ export function VideoPlayerModal({
             title: hits[0].title,
             year: hits[0].year,
           };
+          if (isPublicDomainOrClassic && !controller.signal.aborted) {
+            setActiveArchiveId(hits[0].identifier);
+            setActiveDirectUrl(mp4);
+            setActiveSubtitle(
+              `${hits[0].year} · Internet Archive Direct MP4 (${selectedQuality.badge})`
+            );
+            setYtEmbedError(null);
+            setIsCopyrightLockedRelease(false);
+            setPlayMode('mp4');
+            reportStreamSource('Archive.org MP4');
+            setYtFallbackNotice(
+              'Playing full-length restored classic stream directly from Internet Archive (archive.org).'
+            );
+          }
         }
       })
       .catch(() => {});
@@ -1247,8 +1293,8 @@ export function VideoPlayerModal({
         if (usable.length > 0) {
           // Immediately play the #1 top embeddable full-length result (all matching prints stay below the player)
           const preferredOfficial = officialHindiUrduOnly
-            ? usable.find((v) => v.isOfficialVerified && (v.durationSeconds ?? 0) >= 2700 && v.embeddable !== false) ??
-              usable.find((v) => v.isOfficialVerified && (v.durationSeconds ?? 0) >= 2700)
+            ? usable.find((v) => v.isOfficialVerified && (v.durationSeconds ?? 0) >= fullModeMinDurationSeconds && v.embeddable !== false) ??
+              usable.find((v) => v.isOfficialVerified && (v.durationSeconds ?? 0) >= fullModeMinDurationSeconds)
             : null;
           const firstPlayable = preferredOfficial ?? usable.find((v) => v.embeddable !== false) ?? usable[0];
           setSelectedYtLongId(firstPlayable.videoId);
@@ -1289,6 +1335,7 @@ export function VideoPlayerModal({
     isMusicSession,
     isMusicSearch,
     isMovieOrDramaFull,
+    isPublicDomainOrClassic,
     fullModeMinDurationSeconds,
     cleanTitleForSearch,
   ]);

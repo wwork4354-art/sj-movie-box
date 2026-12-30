@@ -415,13 +415,13 @@ export function buildOrchestratedVideoQuery({
 
   switch (category) {
     case 'pak_drama':
-      return [safeTitle, 'full episode'].filter(Boolean).join(' ');
+      return [safeTitle, 'full drama episode'].filter(Boolean).join(' ');
     case 'turkish_drama':
-      return [safeTitle, langToken || 'urdu dubbed', 'full episode']
+      return [safeTitle, langToken || 'urdu dubbed', 'full drama episode']
         .filter(Boolean)
         .join(' ');
     case 'series':
-      return [safeTitle, 'full episode'].filter(Boolean).join(' ');
+      return [safeTitle, 'full drama episode'].filter(Boolean).join(' ');
     case 'cartoon':
       return [safeTitle, yearToken, 'cartoon full episode official'].filter(Boolean).join(' ');
     case 'bollywood':
@@ -430,12 +430,12 @@ export function buildOrchestratedVideoQuery({
     default:
       if (preferHindiUrdu) {
         if (/\bhindi\b|\burdu\b/i.test(safeTitle)) {
-          return [safeTitle, yearToken, 'full movie official'].filter(Boolean).join(' ');
+          return [safeTitle, yearToken, 'official full movie'].filter(Boolean).join(' ');
         }
-        return [safeTitle, yearToken, 'full movie Hindi dubbed official']
+        return [safeTitle, yearToken, 'official full movie Hindi dubbed']
           .filter(Boolean)
           .join(' ');
       }
-      return [safeTitle, yearToken, 'full movie official'].filter(Boolean).join(' ');
+      return [safeTitle, yearToken, 'official full movie'].filter(Boolean).join(' ');
   }
 }

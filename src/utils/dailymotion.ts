@@ -87,7 +87,7 @@ export async function searchDailymotionLongVideos(
   const expectedTitle = options?.expectedTitle
     ? cleanRequestedTitle(options.expectedTitle)
     : '';
-  const cacheKey = `dm:v4:${limit}:${minDurationSeconds}:${expectedTitle.toLowerCase() || 'direct'}:${cleaned.toLowerCase()}`;
+  const cacheKey = `dm:v5:${limit}:${minDurationSeconds}:${expectedTitle.toLowerCase() || 'direct'}:${cleaned.toLowerCase()}`;
   const cached = getCached<DailymotionVideo[]>(cacheKey);
   if (cached && cached.length > 0) {
     return { videos: cached };
@@ -137,6 +137,19 @@ export async function searchDailymotionLongVideos(
         !isTextFamilySafe(owner) ||
         !isGenuineRealVideo({ title, channelTitle: owner })
       ) {
+        continue;
+      }
+
+      // Block all trailers, teasers, shorts, and clips under 45 minutes for full-length mode
+      const TRAILER_OR_SHORT_REGEX =
+        /\b(official\s*trailer|teaser|concept\s*trailer|trailer|promo|short\s*clip|clips?|preview|scene|scenes|status|shorts?|#shorts?|tribute|reaction|review|explained)\b/i;
+      if (minDurationSeconds >= 2700 && TRAILER_OR_SHORT_REGEX.test(title)) {
+        continue;
+      }
+      if (minDurationSeconds >= 2700 && durationSeconds < 2700) {
+        continue;
+      }
+      if (minDurationSeconds >= 3600 && durationSeconds < 3600) {
         continue;
       }
 
@@ -201,9 +214,9 @@ export async function searchDailymotionFullMovies(
     typeof year === 'number' && year >= 1920 && year <= new Date().getFullYear()
       ? ` ${year}`
       : '';
-  return searchDailymotionLongVideos(`${cleanedTitle}${yearToken} full movie`, signal, 10, {
+  return searchDailymotionLongVideos(`${cleanedTitle}${yearToken} official full movie`, signal, 10, {
     expectedTitle: cleanedTitle,
-    minDurationSeconds: 2400,
+    minDurationSeconds: 3600,
   });
 }
 

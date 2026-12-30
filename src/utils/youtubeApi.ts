@@ -280,7 +280,7 @@ export async function searchYouTubeLongVideos(
   const currentYear = new Date().getFullYear();
   const isRecentOttWindow =
     typeof options?.releaseYear === 'number' && options.releaseYear >= currentYear - 2;
-  const cacheKey = `yt:v16:${count}:${videoCategoryId ?? 'all'}:${videoDurationParam ?? 'any'}:${minDurationSeconds}:${isRecentOttWindow ? 'ott' : 'std'}:${expectedTitle.toLowerCase() || 'any'}:${baseQuery.toLowerCase()}`;
+  const cacheKey = `yt:v17:${count}:${videoCategoryId ?? 'all'}:${videoDurationParam ?? 'any'}:${minDurationSeconds}:${isRecentOttWindow ? 'ott' : 'std'}:${expectedTitle.toLowerCase() || 'any'}:${baseQuery.toLowerCase()}`;
   const cached = getCached<YouTubeLongVideo[]>(cacheKey);
   if (cached && cached.length > 0) {
     reportStreamSource('YouTube', 1, keyPool.length);
@@ -351,6 +351,13 @@ export async function searchYouTubeLongVideos(
           continue;
         }
 
+        // Strictly block trailers, teasers, promo clips, status cuts, and shorts for full-length searches
+        const TRAILER_OR_SHORT_REGEX =
+          /\b(official\s*trailer|teaser|concept\s*trailer|trailer|promo|short\s*clip|clips?|preview|scene|scenes|status|shorts?|#shorts?|tribute|reaction|review|explained)\b/i;
+        if (minDurationSeconds >= 2700 && TRAILER_OR_SHORT_REGEX.test(title)) {
+          continue;
+        }
+
         let titleScore = 100;
         if (expectedTitle) {
           if (isUnwantedCartoonResult(expectedTitle, title)) continue;
@@ -412,8 +419,21 @@ export async function searchYouTubeLongVideos(
           continue;
         }
         const durationSeconds = parseIsoDurationSeconds(detail?.contentDetails?.duration);
-        if (minDurationSeconds > 0 && (!detailsMap || durationSeconds < minDurationSeconds)) {
-          continue;
+        if (minDurationSeconds > 0) {
+          if (!detailsMap || !durationSeconds) {
+            continue;
+          }
+          if (durationSeconds < minDurationSeconds) {
+            continue;
+          }
+          // Block all trailers, teasers, shorts, and clips under 45 minutes (2700s)
+          if (minDurationSeconds >= 2700 && durationSeconds < 2700) {
+            continue;
+          }
+          // For movie searches (3600+ seconds), strictly enforce 60+ minutes (3600s)
+          if (minDurationSeconds >= 3600 && durationSeconds < 3600) {
+            continue;
+          }
         }
         const viewCount = Number(detail?.statistics?.viewCount ?? 0) || 0;
 

@@ -156,13 +156,28 @@ export function GlobalCategoryFeed({
           : 'all';
     const backupQuery = buildShortBackupQuery(category.id, activeChipQuery);
 
-    const isMovieOrDramaCategory =
-      category.id === 'movies' || category.id === 'dramas' || category.id === 'tv_shows';
-    const minDurationSeconds = isMovieOrDramaCategory ? 2700 : 0;
+    const isMoviesCategory = category.id === 'movies';
+    const isDramasCategory = category.id === 'dramas' || category.id === 'tv_shows';
+    const isMovieOrDramaCategory = isMoviesCategory || isDramasCategory;
+    const minDurationSeconds = isMoviesCategory ? 3600 : isDramasCategory ? 2700 : 0;
+
+    const effectiveFeedQuery = isMoviesCategory
+      ? /\bofficial\s*full\s*movie\b/i.test(activeChipQuery)
+        ? activeChipQuery
+        : /\bfull\s*movie\b/i.test(activeChipQuery)
+          ? activeChipQuery.replace(/\bfull\s*movie\b/i, 'official full movie')
+          : `${activeChipQuery} official full movie`
+      : isDramasCategory
+        ? /\bfull\s*drama\s*episode\b/i.test(activeChipQuery)
+          ? activeChipQuery
+          : /\bfull\s*episode\b/i.test(activeChipQuery)
+            ? activeChipQuery.replace(/\bfull\s*episode\b/i, 'full drama episode')
+            : `${activeChipQuery} full drama episode`
+        : activeChipQuery;
 
     const ytTask =
       getYoutubeKeyPool(youtubeApiKey).length > 0
-        ? searchYouTubeLongVideos(activeChipQuery, youtubeApiKey, controller.signal, 20, {
+        ? searchYouTubeLongVideos(effectiveFeedQuery, youtubeApiKey, controller.signal, 20, {
           isMusic: Boolean(category.isMusic),
           videoDuration: isMovieOrDramaCategory ? 'long' : undefined,
           minDurationSeconds,
@@ -175,7 +190,7 @@ export function GlobalCategoryFeed({
         })
       : Promise.resolve();
 
-    const dmTask = searchDailymotionDirect(activeChipQuery, controller.signal, 12, {
+    const dmTask = searchDailymotionDirect(effectiveFeedQuery, controller.signal, 12, {
       minDurationSeconds,
     }).then(
       (dmRes) => {

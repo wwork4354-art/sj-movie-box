@@ -85,7 +85,7 @@ export interface MediaItem {
   isFeatured?: boolean;
   isTrending?: boolean;
   qualityBadge?: '4K ULTRA HD' | 'FULL HD 1080P';
-  source: 'curated' | 'tmdb' | 'archive' | 'dailymotion' | 'vimeo';
+  source: 'curated' | 'tmdb' | 'trakt' | 'tvmaze' | 'archive' | 'dailymotion' | 'vimeo';
 }
 
 export interface YouTubeLongVideo {

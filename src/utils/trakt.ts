@@ -1,4 +1,4 @@
-import type { TraktItem } from '../types';
+import type { MediaItem, TraktItem } from '../types';
 import {
   executeWithKeyRotation,
   parseApiKeyPool,
@@ -380,3 +380,30 @@ export async function verifyTraktClientId(clientId: string): Promise<{ ok: boole
     return { ok: false, message: 'Unable to reach Trakt.tv right now. Please try again.' };
   }
 }
+
+/**
+ * Maps a live Trakt trending movie or show into a standard MediaItem for instant playback.
+ */
+export function mapTraktItemToMediaItem(item: TraktItem): MediaItem {
+  return {
+    id: `trakt-${item.kind}-${item.id}`,
+    tmdbId: item.tmdbId,
+    mediaType: item.kind === 'show' ? 'tv' : 'movie',
+    title: item.title,
+    category: item.kind === 'show' ? 'series' : 'movie',
+    year: item.year || new Date().getFullYear(),
+    rating: item.rating ? Number(item.rating.toFixed(1)) : 8.0,
+    duration: item.runtime ? `${item.runtime} min` : item.kind === 'show' ? 'Series' : 'Feature',
+    genre: item.genres.slice(0, 2).join(' · ') || (item.kind === 'show' ? 'TV Show' : 'Movie'),
+    language: 'English · Multi Sub',
+    ageRating: 'PG-13',
+    overview: item.overview || `Official ${item.title} trending on Trakt.tv.`,
+    cast: [
+      item.watchers ? `${item.watchers.toLocaleString()} watching now on Trakt` : 'Trakt Trending',
+    ],
+    accentTone: item.accentTone,
+    isTrending: true,
+    source: 'trakt',
+  };
+}
+

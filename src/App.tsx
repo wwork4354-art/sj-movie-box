@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   CURATED_MUSIC,
-  FALLBACK_CATALOG,
   FULL_DRAMAS_YOUTUBE,
   FULL_MOVIES_YOUTUBE,
   LANGUAGES_13,
@@ -50,8 +49,12 @@ import {
 } from './utils/tmdb';
 import {
   extractYouTubeIdFromTrailer,
+  fetchTraktTrendingMovies,
+  fetchTraktTrendingShows,
   getEffectiveTraktClientId,
+  mapTraktItemToMediaItem,
 } from './utils/trakt';
+import { fetchLiveTvmazeMediaItems } from './utils/tvmaze';
 import { getEffectiveVimeoToken } from './utils/vimeo';
 import { getEffectiveWatchmodeApiKey } from './utils/watchmode';
 import {
@@ -169,6 +172,8 @@ export default function App() {
   );
 
   const [tmdbItems, setTmdbItems] = useState<MediaItem[]>([]);
+  const [tvmazeLiveItems, setTvmazeLiveItems] = useState<MediaItem[]>([]);
+  const [traktLiveItems, setTraktLiveItems] = useState<MediaItem[]>([]);
   const [tmdbStatus, setTmdbStatus] = useState<'fallback' | 'loading' | 'live' | 'error'>(
     'fallback'
   );
@@ -317,8 +322,33 @@ export default function App() {
   useEffect(() => {
     const controller = new AbortController();
     void loadTmdbCatalog(preferences.tmdbApiKey, controller.signal);
+
+    void fetchLiveTvmazeMediaItems(controller.signal, 40)
+      .then((items) => {
+        if (!controller.signal.aborted && items.length > 0) {
+          setTvmazeLiveItems(items);
+        }
+      })
+      .catch(() => {});
+
+    const traktId = getEffectiveTraktClientId(preferences.traktClientId);
+    if (traktId) {
+      void Promise.allSettled([
+        fetchTraktTrendingMovies(traktId, 24, controller.signal),
+        fetchTraktTrendingShows(traktId, 24, controller.signal),
+      ]).then(([mRes, sRes]) => {
+        if (controller.signal.aborted) return;
+        const movies = mRes.status === 'fulfilled' && Array.isArray(mRes.value) ? mRes.value : [];
+        const shows = sRes.status === 'fulfilled' && Array.isArray(sRes.value) ? sRes.value : [];
+        const mapped = [...movies, ...shows].map(mapTraktItemToMediaItem);
+        if (mapped.length > 0) {
+          setTraktLiveItems(mapped);
+        }
+      });
+    }
+
     return () => controller.abort();
-  }, [preferences.tmdbApiKey, loadTmdbCatalog]);
+  }, [preferences.tmdbApiKey, preferences.traktClientId, loadTmdbCatalog]);
 
   // Advance simulated offline vault downloads smoothly
   useEffect(() => {
@@ -342,14 +372,15 @@ export default function App() {
 
   const currentYear = new Date().getFullYear();
 
-  // Strictly filtered & deduplicated merged catalog: verified full-length uploads + live released TMDB titles + fallbacks
+  // Strictly filtered & deduplicated merged catalog: verified full-length uploads + live released TMDB/Trakt/TVmaze titles
   const catalog = useMemo(() => {
     const unique = new Map<string, MediaItem>();
     for (const item of [
+      ...tmdbItems,
+      ...traktLiveItems,
+      ...tvmazeLiveItems,
       ...FULL_MOVIES_YOUTUBE,
       ...FULL_DRAMAS_YOUTUBE,
-      ...tmdbItems,
-      ...FALLBACK_CATALOG,
     ]) {
       if (!isReleasedContent(undefined, item.year)) continue;
       if (!isGenuineRealVideo({ title: item.title, description: item.overview })) continue;
@@ -358,7 +389,7 @@ export default function App() {
       }
     }
     return filterMediaItems(Array.from(unique.values()));
-  }, [tmdbItems]);
+  }, [tmdbItems, traktLiveItems, tvmazeLiveItems]);
 
   // Prioritize already released, verified playable full movies first on Home Hero banner
   const featuredItem =

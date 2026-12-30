@@ -276,16 +276,28 @@ export async function searchArchiveOrgSafe(
   const cleaned = query.trim();
   if (cleaned && !isTextFamilySafe(cleaned)) return [];
 
-  const cacheKey = `arc:search:v2:${kind}:${cleaned.toLowerCase()}`;
+  const cacheKey = `arc:search:v3:${kind}:${cleaned.toLowerCase()}`;
   const cached = getCached<ArchiveItem[]>(cacheKey);
   if (cached && cached.length > 0) return cached;
+
+  const curatedHits: { item: ArchiveItem; score: number }[] = [];
+  if (cleaned) {
+    for (const cur of CURATED_ARCHIVE_ITEMS) {
+      if (kind === 'cartoon' && cur.kind !== 'cartoon') continue;
+      if (kind === 'movie' && cur.kind !== 'movie') continue;
+      const match = scoreTitleMatch(cleaned, cur.title);
+      if (match.matched) {
+        curatedHits.push({ item: cur, score: match.score + 500 });
+      }
+    }
+  }
 
   const collectionClause =
     kind === 'cartoon'
       ? '(collection:animationandcartoons OR subject:cartoon OR subject:animation)'
       : kind === 'movie'
-        ? '(collection:feature_films OR collection:moviesandfilms)'
-        : '(collection:feature_films OR collection:animationandcartoons)';
+        ? '(collection:feature_films OR collection:moviesandfilms OR collection:classic_films OR collection:silent_films OR collection:opensource_movies)'
+        : '(collection:feature_films OR collection:animationandcartoons OR collection:moviesandfilms)';
 
   const textClause = cleaned ? `AND (title:(${cleaned}) OR description:(${cleaned}))` : '';
   const safetyExclusions =
@@ -298,7 +310,9 @@ export async function searchArchiveOrgSafe(
 
   try {
     const res = await fetchWithTimeout(url, {}, 4000, signal);
-    if (!res.ok) return [];
+    if (!res.ok) {
+      return curatedHits.map((c) => c.item);
+    }
     const data = (await res.json()) as { response?: { docs?: ArchiveSearchDoc[] } };
     const docs = data.response?.docs ?? [];
 
@@ -352,13 +366,22 @@ export async function searchArchiveOrgSafe(
       });
     }
 
-    const mapped = scored.sort((a, b) => b.score - a.score).map((s) => s.item);
+    const seen = new Set<string>();
+    const mapped = [...curatedHits, ...scored]
+      .sort((a, b) => b.score - a.score)
+      .filter((s) => {
+        if (seen.has(s.item.identifier)) return false;
+        seen.add(s.item.identifier);
+        return true;
+      })
+      .map((s) => s.item);
+
     if (mapped.length > 0) {
       setCached(cacheKey, mapped, ARCHIVE_SEARCH_TTL);
     }
     return mapped;
   } catch {
-    return [];
+    return curatedHits.map((c) => c.item);
   }
 }
 
