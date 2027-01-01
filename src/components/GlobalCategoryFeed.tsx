@@ -7,8 +7,7 @@ import type {
   YouTubeLongVideo,
 } from '../types';
 import {
-  CURATED_ARCHIVE_ITEMS,
-  resolveArchiveMp4Url,
+  resolveArchiveMp4Verified,
   searchArchiveOrgSafe,
 } from '../utils/archive';
 import { searchAudiusTracks } from '../utils/audius';
@@ -205,8 +204,7 @@ export function GlobalCategoryFeed({
     const archiveTask = searchArchiveOrgSafe(backupQuery, archiveKind, controller.signal).then(
       (items) => {
         if (controller.signal.aborted) return;
-        const resolved = items.length > 0 ? items : CURATED_ARCHIVE_ITEMS;
-        setArchiveItems(resolved.slice(0, 12));
+        setArchiveItems(items.slice(0, 12));
         if (items.length > 0) {
           markReady();
         }
@@ -244,11 +242,13 @@ export function GlobalCategoryFeed({
       onOpenSearchPlayer(item.title, Boolean(category.isMusic));
       return;
     }
+    const minSeconds =
+      category.id === 'movies' ? 3600 : category.id === 'dramas' || category.id === 'tv_shows' ? 2700 : 0;
     setResolvingArchiveId(item.identifier);
     try {
-      const mp4Url = await resolveArchiveMp4Url(item.identifier);
-      if (mp4Url) {
-        onPlayArchiveItem(item, mp4Url);
+      const verified = await resolveArchiveMp4Verified(item.identifier, 'auto', minSeconds);
+      if (verified?.url) {
+        onPlayArchiveItem(item, verified.url);
       } else {
         onOpenSearchPlayer(item.title, Boolean(category.isMusic));
       }

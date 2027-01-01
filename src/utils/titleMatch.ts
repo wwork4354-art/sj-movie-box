@@ -158,21 +158,22 @@ function tokenMatchesFuzzy(reqWord: string, candTokens: string[], candTokenSet: 
 
   const reqCollapsed = collapseRepeats(reqWord);
   const reqFirst = reqWord[0];
-  const maxDist = reqWord.length >= 8 ? 2 : 1;
 
   for (const ct of candTokens) {
-    if (ct.length < 3) continue;
-    if (ct.startsWith(reqWord) || (reqWord.length >= 5 && ct.length >= 5 && reqWord.startsWith(ct))) {
-      return true;
-    }
+    if (ct.length < 4) continue;
     if (ct[0] !== reqFirst) continue;
     const ctCollapsed = collapseRepeats(ct);
     if (ctCollapsed === reqCollapsed) return true;
-    if (Math.abs(ct.length - reqWord.length) <= maxDist && levenshteinDistance(reqWord, ct) <= maxDist) {
+    const maxDist = reqWord.length >= 9 ? 2 : 1;
+    if (
+      reqWord.length >= 5 &&
+      Math.abs(ct.length - reqWord.length) <= maxDist &&
+      levenshteinDistance(reqWord, ct) <= maxDist
+    ) {
       return true;
     }
     if (
-      reqCollapsed.length >= 4 &&
+      reqCollapsed.length >= 5 &&
       Math.abs(ctCollapsed.length - reqCollapsed.length) <= 1 &&
       levenshteinDistance(reqCollapsed, ctCollapsed) <= 1
     ) {
@@ -180,6 +181,115 @@ function tokenMatchesFuzzy(reqWord: string, candTokens: string[], candTokenSet: 
     }
   }
   return false;
+}
+
+const METADATA_TITLE_TAIL_WORDS = new Set<string>([
+  ...NOISE_WORDS,
+  'blockbuster',
+  'superhit',
+  'hit',
+  'classic',
+  'complete',
+  'original',
+  'restored',
+  'remastered',
+  'extended',
+  'theatrical',
+  'uncut',
+  'director',
+  'directors',
+  'cut',
+  'edition',
+  'version',
+  'special',
+  'feature',
+  'cinema',
+  'bollywood',
+  'hollywood',
+  'tollywood',
+  'kollywood',
+  'punjabi',
+  'south',
+  'indian',
+  'pakistani',
+  'korean',
+  'bengali',
+  'marathi',
+  'gujarati',
+  'starring',
+  'featuring',
+  'ft',
+  'feat',
+  'presents',
+  'present',
+  'production',
+  'productions',
+  'pictures',
+  'entertainment',
+  'studios',
+  'studio',
+  'pen',
+  'movies',
+  'hdrip',
+  'bluray',
+  'webrip',
+  'dvd',
+  'vhs',
+  'eng',
+  'dual',
+  'multi',
+  'lang',
+  'language',
+  'cast',
+  'comedy',
+  'action',
+  'romance',
+  'romantic',
+  'thriller',
+  'horror',
+  'family',
+  'emotional',
+  'super',
+  'mega',
+  'best',
+  'all',
+  'time',
+  'salman',
+  'shahrukh',
+  'shah',
+  'rukh',
+  'aamir',
+  'ajay',
+  'akshay',
+  'hrithik',
+  'allu',
+  'arjun',
+  'prabhas',
+  'yash',
+  'mahesh',
+  'babu',
+  'vijay',
+  'ajith',
+  'suriya',
+  'ram',
+  'charan',
+  'ntr',
+  'ranbir',
+  'ranveer',
+  'kapoor',
+  'khan',
+  'kumar',
+  'devgn',
+  'singh',
+  'bachchan',
+  'amitabh',
+]);
+
+function extractPrimaryTitleSegment(rawCandidateTitle: string): string {
+  const firstSegment = rawCandidateTitle
+    .split(/[|•·\n]|\s[-–—]\s|\(|\[/)[0]
+    ?.trim();
+  return firstSegment || rawCandidateTitle.trim();
 }
 
 /**
@@ -194,7 +304,7 @@ export function cleanRequestedTitle(rawQuery: string): string {
   // Strip negative exclusion flags like "-cam -hdcam"
   cleaned = cleaned.replace(/\s+-[a-z0-9_]+/gi, ' ');
   cleaned = cleaned.replace(
-    /\b(full\s+movie\s+or\s+full\s+episode\s+official|full\s+movie\s+hindi\s+dubbed\s+official\s+goldmines|full\s+movie\s+official\s+goldmines\s+or\s+shemaroo|full\s+movie\s+official|full\s+episode\s+official|goldmines\s+full\s+movie|shemaroo\s+full\s+movie|hum\s+tv\s+full\s+episode|ary\s+digital\s+full\s+episode|t-?series\s+full\s+video|official\s+full\s+episode\s+cartoon|4k\s+ultra\s+hd|4k\s+uhd|full\s+movie|full\s+episode|urdu\s+dubbed|hindi\s+dubbed|official)\b/gi,
+    /\b(full\s+movie\s+or\s+full\s+episode\s+official|official\s+full\s+movie\s+hindi\s+dubbed|full\s+movie\s+hindi\s+dubbed\s+official\s+goldmines|full\s+movie\s+official\s+goldmines\s+or\s+shemaroo|official\s+full\s+movie|full\s+drama\s+episode|full\s+movie\s+official|full\s+episode\s+official|goldmines\s+full\s+movie|shemaroo\s+full\s+movie|hum\s+tv\s+full\s+episode|ary\s+digital\s+full\s+episode|t-?series\s+full\s+video|official\s+full\s+episode\s+cartoon|4k\s+ultra\s+hd|4k\s+uhd|full\s+movie|full\s+episode|urdu\s+dubbed|hindi\s+dubbed|official)\b/gi,
     ' '
   );
   // Strip "Part 1", "Part 01", "Chapter 1", "Vol 1", "Part I" and the literal label word "Part" / "Chapter"
@@ -216,6 +326,84 @@ function extractMainTitleBeforeSubtitle(rawQuery: string): string | null {
   const cleanedMain = cleanRequestedTitle(beforeDelim);
   if (!cleanedMain) return null;
   return cleanedMain;
+}
+
+/**
+ * Extracts explicit 4-digit release years (1920..currentYear+1) from a title or label.
+ */
+export function extractYearsFromText(text?: string | null): number[] {
+  if (!text) return [];
+  const maxYear = new Date().getFullYear() + 1;
+  const matches = text.match(/\b(19[2-9]\d|20\d{2})\b/g) ?? [];
+  const years: number[] = [];
+  for (const m of matches) {
+    const n = Number(m);
+    if (n >= 1920 && n <= maxYear && !years.includes(n)) {
+      years.push(n);
+    }
+  }
+  return years;
+}
+
+/**
+ * Verifies that a candidate video/item's release year matches the requested movie's year.
+ * - Rejects explicit year mismatches > 1 year (prevents remakes/knockoffs/wrong-era movies).
+ * - When `publishedAt` is supplied (YouTube), rejects videos uploaded > 1 year BEFORE release.
+ */
+export function verifyReleaseYear(
+  expectedYear: number | null | undefined,
+  candidateTitle: string,
+  options?: {
+    candidateYear?: number | string | null;
+    publishedAt?: string | null;
+    tolerance?: number;
+  }
+): { ok: boolean; matchedYear?: number; reason?: string } {
+  const maxYear = new Date().getFullYear() + 1;
+  if (typeof expectedYear !== 'number' || !Number.isFinite(expectedYear) || expectedYear < 1920 || expectedYear > maxYear) {
+    return { ok: true };
+  }
+  const tolerance = options?.tolerance ?? 1;
+
+  // 1) Check structured candidate year (e.g. Archive.org metadata.year)
+  if (options?.candidateYear !== undefined && options?.candidateYear !== null) {
+    const parsedCandYear = Number(String(options.candidateYear).slice(0, 4));
+    if (Number.isFinite(parsedCandYear) && parsedCandYear >= 1920 && parsedCandYear <= maxYear) {
+      if (Math.abs(parsedCandYear - expectedYear) > tolerance) {
+        return {
+          ok: false,
+          reason: `Release year mismatch: expected ${expectedYear}, got ${parsedCandYear}.`,
+        };
+      }
+      return { ok: true, matchedYear: parsedCandYear };
+    }
+  }
+
+  // 2) Check explicit 4-digit years embedded in the candidate title
+  const titleYears = extractYearsFromText(candidateTitle);
+  if (titleYears.length > 0) {
+    const closeMatch = titleYears.find((y) => Math.abs(y - expectedYear) <= tolerance);
+    if (closeMatch === undefined) {
+      return {
+        ok: false,
+        reason: `Title year mismatch: expected ${expectedYear}, found ${titleYears.join(', ')}.`,
+      };
+    }
+    return { ok: true, matchedYear: closeMatch };
+  }
+
+  // 3) For YouTube uploads without an explicit title year, ensure it wasn't uploaded BEFORE the movie existed
+  if (options?.publishedAt) {
+    const pubYear = Number(String(options.publishedAt).slice(0, 4));
+    if (Number.isFinite(pubYear) && pubYear >= 2005 && pubYear < expectedYear - 1) {
+      return {
+        ok: false,
+        reason: `Upload predates movie release (${pubYear} < ${expectedYear}).`,
+      };
+    }
+  }
+
+  return { ok: true };
 }
 
 export interface ParsedCoreTitle {
@@ -272,9 +460,11 @@ export interface TitleMatchResult {
 
 /**
  * Strictly checks whether a returned video title matches the user's requested title.
- * - Sequel numbers (e.g. "2", "II", "3", "III") are mandatory when present in the request.
- * - Never accepts a different movie by the same actor (e.g. "DJ" for "Pushpa 2").
- * - Scores exact phrase matches highest so official channel boost is only a tie-breaker.
+ * - Sequel numbers (e.g. "2", "II", "3", "III") MUST match exactly in both directions
+ *   ("Avatar" rejects "Avatar 2", and "Pushpa 2" rejects "Pushpa").
+ * - Rejects knockoff / different movies containing the requested word (e.g. "Planet Dune"
+ *   or "Dune World" when searching for "Dune").
+ * - Never accepts a different movie by the same actor.
  */
 export function scoreTitleMatch(
   requestedTitle: string,
@@ -293,22 +483,51 @@ export function scoreTitleMatch(
   const candTokens = candNorm.split(' ').map(normalizeToken);
   const candTokenSet = new Set(candTokens);
 
-  // Extract sequel numbers present in the candidate title (ignoring years & resolutions)
+  // Extract sequel numbers present in the candidate's primary title segment (ignoring years, resolutions & episode numbers)
+  const primarySegment = extractPrimaryTitleSegment(candidateTitle);
+  const primaryNorm = normalizeRawText(
+    primarySegment
+      .replace(/\b(episode|ep|season|s\d{1,2})\s*\d+\b/gi, ' ')
+      .replace(/\b(part|chapter)\s*0?1\b/gi, ' ')
+  );
+  const primaryTokens = primaryNorm
+    ? primaryNorm.split(' ').map(normalizeToken).filter((t) => !/^(19|20)\d{2}$/.test(t) && !/^\d{3,4}p$/.test(t))
+    : [];
+
   const candSequels = new Set<string>();
-  for (const tok of candTokens) {
+  for (const tok of primaryTokens) {
     if (DIGIT_WORDS.has(tok)) {
       candSequels.add(tok);
     }
   }
+  // Also check full candidate for explicit sequel patterns ("Movie 2", "Part 2", "II")
+  for (const tok of candTokens) {
+    if (DIGIT_WORDS.has(tok)) {
+      const idx = candTokens.indexOf(tok);
+      const prev = idx > 0 ? candTokens[idx - 1] : '';
+      if (prev !== 'episode' && prev !== 'ep' && prev !== 'season' && prev !== 'top' && prev !== 'hour' && prev !== 'hours' && prev !== 'min') {
+        candSequels.add(tok);
+      }
+    }
+  }
 
-  // 1. STRICT sequel number verification (e.g., "Pushpa 2" MUST contain "2" or "II")
+  // 1. STRICT bidirectional sequel number verification
+  //    - "Pushpa 2" MUST contain "2"
   for (const reqNum of req.sequelNumbers) {
     if (!candSequels.has(reqNum)) {
       return { matched: false, score: 0, exactPhrase: false, coverage: 0 };
     }
   }
+  //    - "Dune" or "Avatar" (no sequel requested) MUST NOT match "Dune 2" or "Avatar 2"
+  if (req.sequelNumbers.length === 0 && candSequels.size > 0) {
+    // Allow "Movie Name 2" only if the digit appears strictly after the primary delimiter (e.g. "Season 2" or "Episode 2")
+    const primaryHasSequel = primaryTokens.some((t) => DIGIT_WORDS.has(t));
+    if (primaryHasSequel) {
+      return { matched: false, score: 0, exactPhrase: false, coverage: 0 };
+    }
+  }
 
-  // 2. Match core words with spelling tolerance (e.g. "Pushpa" matches "Puspa")
+  // 2. Match core words with conservative spelling tolerance
   const nonNumberWords = req.coreWords.filter((w) => !DIGIT_WORDS.has(w));
   let matchedCount = 0;
   for (const word of req.coreWords) {
@@ -319,22 +538,19 @@ export function scoreTitleMatch(
 
   const coverage = matchedCount / req.coreWords.length;
 
-  // Primary non-number word (e.g. "pushpa" / "puspa", "maula") must match
+  // ALL core words of short titles (1-3 words) must match; 4+ word titles need >= 85% coverage
+  const requiredMatches =
+    req.coreWords.length <= 3
+      ? req.coreWords.length
+      : Math.ceil(req.coreWords.length * 0.85);
+
+  // Primary non-number word must match
   if (nonNumberWords.length > 0) {
     const primary = nonNumberWords[0];
     if (!tokenMatchesFuzzy(primary, candTokens, candTokenSet)) {
       return { matched: false, score: 0, exactPhrase: false, coverage };
     }
   }
-
-  // 3. Enforce minimum word coverage; if the requested TMDB title has a colon/dash subtitle
-  //    (e.g. "Pushpa: The Rise - Part 1" or "Pushpa 2: The Rule"), also accept YouTube uploads
-  //    that match the full main title + exact sequel alignment (e.g. Goldmines' "Pushpa Full Movie"
-  //    or "Puspa 2 full movie"), while still rejecting different movies or mismatched sequels.
-  const requiredMatches =
-    req.coreWords.length <= 2
-      ? req.coreWords.length
-      : Math.ceil(req.coreWords.length * 0.75);
 
   let matchedViaMainTitleOnly = false;
   if (matchedCount < requiredMatches) {
@@ -344,23 +560,57 @@ export function scoreTitleMatch(
     }
     const mainParsed = parseCoreTitle(mainTitleRaw);
     const mainNonNumWords = mainParsed.coreWords.filter((w) => !DIGIT_WORDS.has(w));
-    // Require a clear main title word (not empty) and ALL main title words present
     if (mainNonNumWords.length === 0) {
       return { matched: false, score: 0, exactPhrase: false, coverage };
     }
     const allMainWordsMatch = mainNonNumWords.every((w) =>
       tokenMatchesFuzzy(w, candTokens, candTokenSet)
     );
-    // Non-sequel Part 1 titles must NOT accidentally match Part 2 / sequel uploads
     const hasConflictingSequel =
-      req.sequelNumbers.length === 0 && candSequels.size > 0;
+      req.sequelNumbers.length === 0 && primaryTokens.some((t) => DIGIT_WORDS.has(t));
     if (!allMainWordsMatch || hasConflictingSequel) {
       return { matched: false, score: 0, exactPhrase: false, coverage };
     }
     matchedViaMainTitleOnly = true;
   }
 
-  // 4. Score exact phrase match, coverage, sequel alignment, and extra sequel penalty
+  // 3. Reject knockoff / different movies that wrap the requested title in extra title words
+  //    (e.g. "Planet Dune (2021)" or "Dune World 2021" when searching for "Dune")
+  const primaryTitleNonMetaTokens = primaryTokens.filter(
+    (t) =>
+      t.length > 0 &&
+      !METADATA_TITLE_TAIL_WORDS.has(t) &&
+      !DIGIT_WORDS.has(t)
+  );
+  if (primaryTitleNonMetaTokens.length > 0 && nonNumberWords.length > 0) {
+    // Allow Hindi/Urdu alternate phrasing only when all requested non-number words are matched
+    // Check if the candidate's primary title starts with a completely unrelated title word
+    const firstNonMeta = primaryTitleNonMetaTokens[0];
+    const isFirstWordRequested = nonNumberWords.some((w) =>
+      tokenMatchesFuzzy(w, [firstNonMeta], new Set([firstNonMeta]))
+    );
+    const allowedHindiPrefix = /^(main|hoon|hum|the|new|mr|mrs|dr)$/.test(firstNonMeta);
+    if (!isFirstWordRequested && !allowedHindiPrefix) {
+      return { matched: false, score: 0, exactPhrase: false, coverage };
+    }
+
+    // For short 1-2 word movie titles (e.g. "Dune", "Avatar", "Up", "Animal", "Jawan"),
+    // reject extra unexpected non-metadata words in the primary title segment (e.g. "Dune World", "Animal Kingdom").
+    if (nonNumberWords.length <= 2) {
+      const unexpectedExtras = primaryTitleNonMetaTokens.filter(
+        (pt) => !nonNumberWords.some((rw) => tokenMatchesFuzzy(rw, [pt], new Set([pt])))
+      );
+      // Allow up to 0 extra title words if the segment is strictly the movie title (excluding Hindi prefix like "Main Hoon")
+      const filteredExtras = unexpectedExtras.filter(
+        (pt) => !/^(main|hoon|race|gurram)$/.test(pt) || !/lucky/.test(req.phrase)
+      );
+      if (filteredExtras.length > 0) {
+        return { matched: false, score: 0, exactPhrase: false, coverage };
+      }
+    }
+  }
+
+  // 4. Score exact phrase match, coverage, sequel alignment
   const exactPhrase =
     !matchedViaMainTitleOnly &&
     req.phrase.length >= 2 &&
@@ -373,17 +623,9 @@ export function scoreTitleMatch(
     req.phrase.length >= 2 &&
     ` ${candNormalizedTokens} `.includes(` ${req.phrase} `);
 
-  // Penalize unwanted sequel numbers when user searched base movie without a sequel number
-  let extraSequelPenalty = 0;
-  if (req.sequelNumbers.length === 0 && candSequels.size > 0) {
-    extraSequelPenalty = 180;
-  }
-
-  // Slight preference for titles that start with the requested movie title
   const startsWithTitle =
     req.phrase.length >= 2 && candNormalizedTokens.startsWith(req.phrase) ? 140 : 0;
 
-  // Penalize bloated unrelated titles lightly
   const lengthPenalty = Math.min(40, Math.max(0, (candTokens.length - 10) * 4));
 
   const score = Math.max(
@@ -392,7 +634,6 @@ export function scoreTitleMatch(
       Math.round(coverage * 500) +
       (req.sequelNumbers.length > 0 ? 250 : 0) +
       startsWithTitle -
-      extraSequelPenalty -
       lengthPenalty
   );
 

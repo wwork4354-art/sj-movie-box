@@ -46,7 +46,7 @@ import type {
 } from '../types';
 import {
   OFFICIAL_CHANNEL_PRESETS,
-  resolveArchiveMp4Url,
+  resolveArchiveMp4Verified,
   searchArchiveOrgSafe,
 } from '../utils/archive';
 import {
@@ -56,6 +56,7 @@ import {
 } from '../utils/dailymotion';
 import { handleSmartDownload } from '../utils/smartDownload';
 import {
+  isDisallowedFullMovieUpload,
   isFakePartOneLoop,
   isGenuineRealVideo,
   parseM3UPlaylist,
@@ -80,12 +81,13 @@ import {
   reportStreamSource,
   subscribeOrchestratorStatus,
 } from '../utils/apiOrchestrator';
-import { cleanRequestedTitle } from '../utils/titleMatch';
+import { cleanRequestedTitle, verifyReleaseYear } from '../utils/titleMatch';
 import {
   getYoutubeKeyPool,
   isMusicSearchQuery,
   searchYouTubeLongVideos,
   searchYouTubeOfficialTrailerOrSongs,
+  verifyYouTubeVideoOEmbed,
 } from '../utils/youtubeApi';
 import { DownloadModal, type DownloadModalTarget } from './DownloadModal';
 import { YouTubeEmbedStage } from './YouTubeEmbedStage';
@@ -298,17 +300,9 @@ export function VideoPlayerModal({
       isGenuineRealVideo({ title: v.title, channelTitle: v.channelTitle })
   );
   const displayedYtMatches =
-    officialHindiUrduOnly
-      ? officialYtMatches.length > 0
-        ? officialYtMatches
-        : ytLongMatches.filter(
-            (v) =>
-              (v.durationSeconds ?? 0) >= 2700 &&
-              isGenuineRealVideo({ title: v.title, channelTitle: v.channelTitle })
-          )
-      : officialPrintOnly && officialYtMatches.length > 0
-        ? officialYtMatches
-        : ytLongMatches;
+    officialHindiUrduOnly || officialPrintOnly
+      ? officialYtMatches
+      : ytLongMatches;
   const activeYtMatch = ytLongMatches.find((v) => v.videoId === selectedYtLongId) ?? null;
   const isCuratedOfficial = Boolean(
     session.mediaItem?.playExactYoutube &&
@@ -973,30 +967,37 @@ export function VideoPlayerModal({
         const arcTitle = requestedExactTitle || cleanRequestedTitle(session.title) || activeTitle;
         const primaryArcQuery =
           hindiUrduMovieContext && isMovieOrDramaFull ? `${arcTitle} Hindi full movie` : arcTitle;
-        let archiveHits = await searchArchiveOrgSafe(primaryArcQuery, archiveKind);
+        const arcSearchOpts = {
+          expectedYear: session.mediaItem?.year,
+          expectedTitle: cleanTitleForSearch,
+        };
+        let archiveHits = await searchArchiveOrgSafe(primaryArcQuery, archiveKind, undefined, arcSearchOpts);
         if (archiveHits.length === 0 && primaryArcQuery !== arcTitle) {
-          archiveHits = await searchArchiveOrgSafe(arcTitle, archiveKind);
+          archiveHits = await searchArchiveOrgSafe(arcTitle, archiveKind, undefined, arcSearchOpts);
         }
         if (archiveHits.length > 0) {
           setArchiveMatches(archiveHits);
-          const mp4Url = await resolveArchiveMp4Url(
-            archiveHits[0].identifier,
-            selectedQuality.tier
-          );
-          if (mp4Url) {
-            setActiveArchiveId(archiveHits[0].identifier);
-            setActiveDirectUrl(mp4Url);
-            setActiveSubtitle(
-              `${archiveHits[0].year} · Internet Archive MP4 (${selectedQuality.badge})`
+          for (const candidate of archiveHits.slice(0, 4)) {
+            const verified = await resolveArchiveMp4Verified(
+              candidate.identifier,
+              selectedQuality.tier,
+              fullModeMinDurationSeconds
             );
-            setYtEmbedError(null);
-            setIsCopyrightLockedRelease(false);
-            setPlayMode('mp4');
-            reportStreamSource('Archive.org MP4');
-            setYtFallbackNotice(
-              'Switched automatically to Source 2 (Archive.org Direct MP4) for uninterrupted playback.'
-            );
-            return;
+            if (verified?.url) {
+              setActiveArchiveId(candidate.identifier);
+              setActiveDirectUrl(verified.url);
+              setActiveSubtitle(
+                `${candidate.year} · Internet Archive MP4 (${selectedQuality.badge})`
+              );
+              setYtEmbedError(null);
+              setIsCopyrightLockedRelease(false);
+              setPlayMode('mp4');
+              reportStreamSource('Archive.org MP4');
+              setYtFallbackNotice(
+                'Switched automatically to Source 2 (Archive.org Direct MP4) for uninterrupted playback.'
+              );
+              return;
+            }
           }
         }
       } finally {
@@ -1030,6 +1031,7 @@ export function VideoPlayerModal({
         const dmOptions = {
           expectedTitle: cleanTitleForSearch,
           minDurationSeconds: fullModeMinDurationSeconds,
+          releaseYear: session.mediaItem?.year,
         };
         let dmRes = await searchDailymotionDirect(dmQuery, undefined, 10, dmOptions);
         if ((dmRes.error || dmRes.videos.length === 0) && requestedExactTitle) {
@@ -1057,53 +1059,50 @@ export function VideoPlayerModal({
       }
     }
 
-    // Honest Fallback for strictly copyright-locked new theatrical releases:
-    // Never play fake/scam/looped uploads — play Official Studio HD Trailer / Songs instead.
+    // Honest unavailability state: NEVER auto-play a trailer, song, or unverified upload as a full movie.
     setIsCopyrightLockedRelease(true);
     if (getYoutubeKeyPool(youtubeApiKey).length > 0 && cleanTitleForSearch) {
-      const studioClips = await searchYouTubeOfficialTrailerOrSongs(
+      void searchYouTubeOfficialTrailerOrSongs(
         cleanTitleForSearch,
         session.mediaItem?.year,
         youtubeApiKey,
         undefined,
         hindiUrduMovieContext
-      );
-      const validStudioClips = studioClips.filter((v) => !failedYtIdsRef.current.has(v.videoId));
-      if (validStudioClips.length > 0) {
-        setOfficialTrailerSongs(validStudioClips);
-        setActiveYoutubeId(validStudioClips[0].videoId);
-        setActiveSubtitle(
-          `${validStudioClips[0].channelTitle} · Official Studio HD`
-        );
-        setYtEmbedError(null);
-        setPlayMode('trailer');
-        reportStreamSource('Official Studio HD');
-        setYtFallbackNotice(
-          '⚠️ Full movie is currently exclusive to paid OTT platforms (Netflix/Prime). Playing Official Studio Trailer & Songs.'
-        );
-        return;
-      }
+      )
+        .then((studioClips) => {
+          const validStudioClips = studioClips.filter((v) => !failedYtIdsRef.current.has(v.videoId));
+          if (validStudioClips.length > 0) {
+            setOfficialTrailerSongs(validStudioClips);
+          }
+        })
+        .catch(() => {});
     }
 
-    const trailerId = getValidOfficialTrailerId();
-    if (trailerId) {
-      setActiveYoutubeId(trailerId);
-      setYtEmbedError(null);
-      setPlayMode('trailer');
-      reportStreamSource('Official Trailer');
-      setYtFallbackNotice(
-        '⚠️ Full movie is currently exclusive to paid OTT platforms (Netflix/Prime). Playing Official Studio Trailer & Songs.'
-      );
-      return;
-    }
-
+    const yearSuffix = session.mediaItem?.year ? ` (${session.mediaItem.year})` : '';
     setYtEmbedError({
       videoId: activeYtVideoId || 'unavailable',
-      reason:
-        reason ||
-        '⚠️ Full movie is currently exclusive to paid OTT platforms (Netflix/Prime). Use 🔍 Search Backup Sources below.',
+      reason: `No verified official full-length stream was found for "${activeTitle}"${yearSuffix}.${
+        reason ? ` (${reason})` : ''
+      } Official trailers and authorized watch options remain available separately.`,
     });
   };
+
+  // Verify curated exact YouTube uploads via oEmbed so deleted/blocked videos report unavailability honestly
+  useEffect(() => {
+    if (playMode !== 'trailer' || !isExactFullYoutube || !activeYoutubeId) return;
+    const controller = new AbortController();
+    void verifyYouTubeVideoOEmbed(activeYoutubeId, controller.signal).then((check) => {
+      if (controller.signal.aborted) return;
+      if (!check.ok) {
+        failedYtIdsRef.current.add(activeYoutubeId);
+        setYtEmbedError({
+          videoId: activeYoutubeId,
+          reason: `This curated upload for "${activeTitle}" is no longer available or embeddable on YouTube.`,
+        });
+      }
+    });
+    return () => controller.abort();
+  }, [playMode, isExactFullYoutube, activeYoutubeId, activeTitle]);
 
   // Simultaneously check YouTube (long/official), Internet Archive (archive.org) & Dailymotion
   // so only genuine full-length original prints play while fallback sources are pre-warmed.
@@ -1118,30 +1117,40 @@ export function VideoPlayerModal({
             if (!isGenuineRealVideo({ title: v.title, channelTitle: v.channelTitle })) {
               return false;
             }
+            if (v.embeddable === false) return false;
             if (!isMovieOrDramaFull) return true;
             if (
-              /\b(official\s*trailer|teaser|concept\s*trailer|trailer|promo|short\s*clip|clips?|preview|scene|scenes|status|shorts?|#shorts?|tribute|reaction|review|explained)\b/i.test(
-                v.title
-              )
+              isDisallowedFullMovieUpload({
+                title: v.title,
+                channelTitle: v.channelTitle,
+              })
             ) {
               return false;
             }
             if (isFakePartOneLoop(v.title, cleanTitleForSearch)) return false;
+            if (
+              !verifyReleaseYear(session.mediaItem?.year, v.title, {
+                publishedAt: v.publishedAt,
+              }).ok
+            ) {
+              return false;
+            }
             if (typeof v.durationSeconds !== 'number' || v.durationSeconds < fullModeMinDurationSeconds) {
+              return false;
+            }
+            if (!v.isOfficialVerified) {
               return false;
             }
             return true;
           })
         : [];
 
-    // If opened directly from a Global Category Tab with verified 45+ min matches, play immediately.
+    // If opened directly from a Global Category Tab with verified 45+/60+ min embeddable matches, play immediately.
     if (validInitialMatches.length > 0 && channelPreset === 'auto' && !selectedYtLongId) {
       const preferred =
         (session.youtubeId
           ? validInitialMatches.find((v) => v.videoId === session.youtubeId)
-          : undefined) ??
-        validInitialMatches.find((v) => v.embeddable !== false) ??
-        validInitialMatches[0];
+          : undefined) ?? validInitialMatches[0];
       if (preferred) {
         setYtLongMatches(validInitialMatches);
         setSelectedYtLongId(preferred.videoId);
@@ -1170,41 +1179,62 @@ export function VideoPlayerModal({
     const arcTitle = requestedExactTitle || cleanRequestedTitle(session.title) || activeTitle;
     const primaryArcQuery =
       hindiUrduMovieContext && isMovieOrDramaFull ? `${arcTitle} Hindi full movie` : arcTitle;
+    const arcSearchOpts = {
+      expectedYear: session.mediaItem?.year,
+      expectedTitle: cleanTitleForSearch,
+    };
     const dmQuery = session.customSearchQuery?.trim() || buildDmQueryForTitle();
     const dmOptions = {
       expectedTitle: cleanTitleForSearch,
       minDurationSeconds: fullModeMinDurationSeconds,
+      releaseYear: session.mediaItem?.year,
     };
 
-    const archivePromise = searchArchiveOrgSafe(primaryArcQuery, arcKind, controller.signal)
+    const archivePromise = searchArchiveOrgSafe(
+      primaryArcQuery,
+      arcKind,
+      controller.signal,
+      arcSearchOpts
+    )
       .then(async (firstHits) => {
         let hits = firstHits;
         if (hits.length === 0 && primaryArcQuery !== arcTitle && !controller.signal.aborted) {
-          hits = await searchArchiveOrgSafe(arcTitle, arcKind, controller.signal);
+          hits = await searchArchiveOrgSafe(arcTitle, arcKind, controller.signal, arcSearchOpts);
         }
         if (controller.signal.aborted || hits.length === 0) return;
         setArchiveMatches(hits);
-        const mp4 = await resolveArchiveMp4Url(hits[0].identifier, selectedQuality.tier);
-        if (!controller.signal.aborted && mp4) {
-          preResolvedArchiveRef.current = {
-            identifier: hits[0].identifier,
-            mp4Url: mp4,
-            title: hits[0].title,
-            year: hits[0].year,
-          };
-          if (isPublicDomainOrClassic && !controller.signal.aborted) {
-            setActiveArchiveId(hits[0].identifier);
-            setActiveDirectUrl(mp4);
-            setActiveSubtitle(
-              `${hits[0].year} · Internet Archive Direct MP4 (${selectedQuality.badge})`
-            );
-            setYtEmbedError(null);
-            setIsCopyrightLockedRelease(false);
-            setPlayMode('mp4');
-            reportStreamSource('Archive.org MP4');
-            setYtFallbackNotice(
-              'Playing full-length restored classic stream directly from Internet Archive (archive.org).'
-            );
+        for (const candidate of hits.slice(0, 4)) {
+          if (controller.signal.aborted) return;
+          const verified = await resolveArchiveMp4Verified(
+            candidate.identifier,
+            selectedQuality.tier,
+            fullModeMinDurationSeconds
+          );
+          if (!controller.signal.aborted && verified?.url) {
+            preResolvedArchiveRef.current = {
+              identifier: candidate.identifier,
+              mp4Url: verified.url,
+              title: candidate.title,
+              year: candidate.year,
+            };
+            const yearOk = verifyReleaseYear(session.mediaItem?.year, candidate.title, {
+              candidateYear: candidate.year,
+            }).ok;
+            if (isPublicDomainOrClassic && yearOk && !controller.signal.aborted) {
+              setActiveArchiveId(candidate.identifier);
+              setActiveDirectUrl(verified.url);
+              setActiveSubtitle(
+                `${candidate.year} · Internet Archive Direct MP4 (${selectedQuality.badge})`
+              );
+              setYtEmbedError(null);
+              setIsCopyrightLockedRelease(false);
+              setPlayMode('mp4');
+              reportStreamSource('Archive.org MP4');
+              setYtFallbackNotice(
+                'Playing full-length restored classic stream directly from Internet Archive (archive.org).'
+              );
+            }
+            return;
           }
         }
       })
@@ -1269,7 +1299,9 @@ export function VideoPlayerModal({
     void searchYouTubeLongVideos(fullSearchQuery, youtubeApiKey, controller.signal, 20, ytSearchOpts)
       .then(async (res) => {
         if (controller.signal.aborted) return;
-        let usable = res.videos.filter((v) => !failedYtIdsRef.current.has(v.videoId));
+        let usable = res.videos.filter(
+          (v) => !failedYtIdsRef.current.has(v.videoId) && v.embeddable !== false
+        );
 
         if (
           usable.length === 0 &&
@@ -1285,18 +1317,23 @@ export function VideoPlayerModal({
             ytSearchOpts
           );
           if (controller.signal.aborted) return;
-          usable = secondRes.videos.filter((v) => !failedYtIdsRef.current.has(v.videoId));
+          usable = secondRes.videos.filter(
+            (v) => !failedYtIdsRef.current.has(v.videoId) && v.embeddable !== false
+          );
         }
 
         setYtLongMatches(usable);
 
         if (usable.length > 0) {
-          // Immediately play the #1 top embeddable full-length result (all matching prints stay below the player)
+          // Only pick verified embeddable full-length matches
           const preferredOfficial = officialHindiUrduOnly
-            ? usable.find((v) => v.isOfficialVerified && (v.durationSeconds ?? 0) >= fullModeMinDurationSeconds && v.embeddable !== false) ??
-              usable.find((v) => v.isOfficialVerified && (v.durationSeconds ?? 0) >= fullModeMinDurationSeconds)
+            ? usable.find(
+                (v) =>
+                  v.isOfficialVerified &&
+                  (v.durationSeconds ?? 0) >= fullModeMinDurationSeconds
+              )
             : null;
-          const firstPlayable = preferredOfficial ?? usable.find((v) => v.embeddable !== false) ?? usable[0];
+          const firstPlayable = preferredOfficial ?? usable[0];
           setSelectedYtLongId(firstPlayable.videoId);
           setYtEmbedError(null);
           return;
@@ -1312,7 +1349,8 @@ export function VideoPlayerModal({
 
         setYtEmbedError({
           videoId: 'no-match',
-          reason: res.error || 'No genuine full-length YouTube videos matched this search.',
+          reason:
+            res.error || 'No genuine verified full-length YouTube videos matched this title and year.',
         });
       })
       .finally(() => {
@@ -1440,6 +1478,7 @@ export function VideoPlayerModal({
       {
         expectedTitle: cleanTitleForSearch,
         minDurationSeconds: fullModeMinDurationSeconds,
+        releaseYear: session.mediaItem?.year,
       }
     );
     setDmLoading(false);
@@ -1454,19 +1493,8 @@ export function VideoPlayerModal({
       return;
     }
 
-    const trailerId = getValidOfficialTrailerId();
-    if (trailerId) {
-      setActiveYoutubeId(trailerId);
-      setPlayMode('trailer');
-      reportStreamSource('YouTube Trailer');
-      setYtFallbackNotice(
-        'No Dailymotion match found — playing Official YouTube upload instead.'
-      );
-      return;
-    }
-
     setDmNotice(
-      `No family-safe Dailymotion results found for "${activeTitle}". Try Source 1 (YouTube) or Source 2 (Archive.org MP4).`
+      `Full Movie Currently Unavailable on Dailymotion — no verified official full-length match found for "${activeTitle}". Official trailers remain separate.`
     );
   };
 
@@ -1480,43 +1508,64 @@ export function VideoPlayerModal({
     }
     setArchiveLoading(true);
     setArchiveNotice(null);
-    const kind = session.mediaItem?.category === 'cartoon' ? 'cartoon' : 'all';
-    const matches = await searchArchiveOrgSafe(requestedExactTitle, kind);
+    const kind =
+      session.mediaItem?.category === 'cartoon'
+        ? 'cartoon'
+        : isMovieSession
+          ? 'movie'
+          : 'all';
+    const matches = await searchArchiveOrgSafe(requestedExactTitle, kind, undefined, {
+      expectedYear: session.mediaItem?.year,
+      expectedTitle: cleanTitleForSearch,
+    });
     setArchiveMatches(matches);
     if (matches.length === 0) {
       setArchiveNotice(
-        `No public-domain full MP4 copy of "${activeTitle}" was found on Archive.org. Switch to Source 1 (YouTube) or Source 3 (Dailymotion).`
+        `Full Movie Currently Unavailable on Archive.org — no verified public-domain copy of "${activeTitle}" was found.`
       );
       setArchiveLoading(false);
       return;
     }
-    const mp4 = await resolveArchiveMp4Url(matches[0].identifier, selectedQuality.tier);
-    setArchiveLoading(false);
-    if (mp4) {
-      setActiveArchiveId(matches[0].identifier);
-      setActiveDirectUrl(mp4);
-      reportStreamSource('Archive.org MP4');
-      setActiveSubtitle(
-        `${matches[0].year} · Internet Archive MP4 (${selectedQuality.badge})`
+    for (const candidate of matches.slice(0, 4)) {
+      const verified = await resolveArchiveMp4Verified(
+        candidate.identifier,
+        selectedQuality.tier,
+        fullModeMinDurationSeconds
       );
-    } else {
-      setArchiveNotice('Found an Archive.org item, but no direct playable MP4 file was listed.');
+      if (verified?.url) {
+        setArchiveLoading(false);
+        setActiveArchiveId(candidate.identifier);
+        setActiveDirectUrl(verified.url);
+        reportStreamSource('Archive.org MP4');
+        setActiveSubtitle(
+          `${candidate.year} · Internet Archive MP4 (${selectedQuality.badge})`
+        );
+        return;
+      }
     }
+    setArchiveLoading(false);
+    setArchiveNotice(
+      'Full Movie Currently Unavailable on Archive.org — no verified full-length playable MP4 file was listed.'
+    );
   };
 
   const handleSelectArchiveMatch = async (item: ArchiveItem) => {
     setArchiveLoading(true);
     setArchiveNotice(null);
-    const mp4 = await resolveArchiveMp4Url(item.identifier, selectedQuality.tier);
+    const verified = await resolveArchiveMp4Verified(
+      item.identifier,
+      selectedQuality.tier,
+      fullModeMinDurationSeconds
+    );
     setArchiveLoading(false);
-    if (mp4) {
+    if (verified?.url) {
       setActiveArchiveId(item.identifier);
-      setActiveDirectUrl(mp4);
+      setActiveDirectUrl(verified.url);
       reportStreamSource('Archive.org MP4');
       setActiveTitle(item.title);
       setActiveSubtitle(`${item.year} · Internet Archive MP4 (${selectedQuality.badge})`);
     } else {
-      setArchiveNotice('No playable MP4 file found for that Archive.org upload.');
+      setArchiveNotice('No verified full-length playable MP4 file found for that Archive.org upload.');
     }
   };
 
@@ -1524,14 +1573,18 @@ export function VideoPlayerModal({
   useEffect(() => {
     if (playMode !== 'mp4' || !activeArchiveId) return;
     let cancelled = false;
-    void resolveArchiveMp4Url(activeArchiveId, selectedQuality.tier).then((mp4) => {
-      if (cancelled || !mp4 || mp4 === activeDirectUrl) return;
-      setActiveDirectUrl(mp4);
+    void resolveArchiveMp4Verified(
+      activeArchiveId,
+      selectedQuality.tier,
+      fullModeMinDurationSeconds
+    ).then((verified) => {
+      if (cancelled || !verified?.url || verified.url === activeDirectUrl) return;
+      setActiveDirectUrl(verified.url);
     });
     return () => {
       cancelled = true;
     };
-  }, [playMode, activeArchiveId, selectedQuality.tier]);
+  }, [playMode, activeArchiveId, selectedQuality.tier, fullModeMinDurationSeconds]);
 
   // Search Dailymotion public API (no key required) for verified full-length uploads of this title
   const handleWatchOnDailymotion = async () => {
@@ -1547,6 +1600,7 @@ export function VideoPlayerModal({
     const dmOptions = {
       expectedTitle: cleanTitleForSearch,
       minDurationSeconds: fullModeMinDurationSeconds,
+      releaseYear: session.mediaItem?.year,
     };
     let res = await searchDailymotionDirect(dmQuery, undefined, 10, dmOptions);
     if (!res.error && res.videos.length === 0 && requestedExactTitle) {
@@ -1561,7 +1615,7 @@ export function VideoPlayerModal({
     setDmMatches(res.videos);
     if (res.videos.length === 0) {
       setDmNotice(
-        `No genuine full-length Dailymotion results found for "${activeTitle}". Try Source 1 (YouTube) or Source 2 (Archive.org MP4).`
+        `No genuine verified full-length Dailymotion results found for "${activeTitle}". Try Source 1 (YouTube) or Source 2 (Archive.org MP4).`
       );
       return;
     }
@@ -1615,7 +1669,11 @@ export function VideoPlayerModal({
       undefined,
       15,
       is4KSelected,
-      requestedExactTitle
+      requestedExactTitle,
+      {
+        minDurationSeconds: fullModeMinDurationSeconds,
+        releaseYear: session.mediaItem?.year,
+      }
     );
     setVimeoLoading(false);
     if (res.error) {
@@ -1656,7 +1714,11 @@ export function VideoPlayerModal({
       undefined,
       15,
       is4KSelected,
-      requestedExactTitle
+      requestedExactTitle,
+      {
+        minDurationSeconds: fullModeMinDurationSeconds,
+        releaseYear: session.mediaItem?.year,
+      }
     ).then(
       (res) => {
         if (cancelled || res.error || res.videos.length === 0) return;
@@ -2395,7 +2457,9 @@ export function VideoPlayerModal({
               </div>
               <div className="space-y-1.5">
                 <p className="font-display text-lg font-semibold text-white">
-                  YouTube Embed Unavailable
+                  {playMode === 'full' || isCopyrightLockedRelease
+                    ? 'Full Movie Currently Unavailable'
+                    : 'Video Unavailable'}
                 </p>
                 <p className="text-sm leading-relaxed text-zinc-400">
                   {ytEmbedError.reason}

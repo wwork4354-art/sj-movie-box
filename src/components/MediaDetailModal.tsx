@@ -2,14 +2,22 @@ import { useEffect, useState } from 'react';
 import { Award, Bookmark, Check, Download, Globe, Loader2, Play, Sparkles, Star, X } from 'lucide-react';
 import { CATEGORY_LABELS, LANGUAGES_13 } from '../constants';
 import type { MediaItem } from '../types';
+import { resolveArchiveMp4Verified, searchArchiveOrgSafe } from '../utils/archive';
+import { searchDailymotionDirect } from '../utils/dailymotion';
 import { fetchOmdbByTitle, type OmdbDetails } from '../utils/omdb';
 import { fetchTmdbDetails } from '../utils/tmdb';
+import {
+  getYoutubeKeyPool,
+  searchYouTubeLongVideos,
+  verifyYouTubeVideoOEmbed,
+} from '../utils/youtubeApi';
 import { PosterArtwork } from './PosterArtwork';
 
 interface MediaDetailModalProps {
   item: MediaItem;
   tmdbApiKey: string;
   omdbApiKey?: string;
+  youtubeApiKey?: string;
   isSaved: boolean;
   isDownloaded: boolean;
   onPlay: (item: MediaItem, overrideYoutubeId?: string, initialMode?: 'full' | 'trailer') => void;
@@ -31,6 +39,7 @@ export function MediaDetailModal({
   item,
   tmdbApiKey,
   omdbApiKey,
+  youtubeApiKey,
   isSaved,
   isDownloaded,
   onPlay,
@@ -48,6 +57,21 @@ export function MediaDetailModal({
   const [smartGuide, setSmartGuide] = useState<SmartGuideResult | null>(null);
   const [guideLoading, setGuideLoading] = useState(false);
   const [guideError, setGuideError] = useState<string | null>(null);
+  const [availability, setAvailability] = useState<'checking' | 'available' | 'unavailable'>(
+    item.directVideoUrl ? 'available' : 'checking'
+  );
+
+  const isMovieItem =
+    item.category === 'movie' ||
+    item.category === 'bollywood' ||
+    item.category === 'punjabi' ||
+    item.category === 'south_indian';
+  const isDramaItem =
+    item.category === 'pak_drama' ||
+    item.category === 'turkish_drama' ||
+    item.category === 'series' ||
+    item.mediaType === 'tv';
+  const minDurationSeconds = isMovieItem ? 3600 : isDramaItem ? 2700 : 0;
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -77,8 +101,73 @@ export function MediaDetailModal({
         setOmdb(info);
       }
     });
+
+    // Verify genuine full-length stream availability separately from metadata
+    if (item.directVideoUrl) {
+      setAvailability('available');
+    } else if (item.playExactYoutube && item.youtubeId) {
+      setAvailability('checking');
+      void verifyYouTubeVideoOEmbed(item.youtubeId, controller.signal).then((res) => {
+        if (!controller.signal.aborted) {
+          setAvailability(res.ok ? 'available' : 'unavailable');
+        }
+      });
+    } else {
+      setAvailability('checking');
+      const arcKind: 'all' | 'movie' | 'cartoon' =
+        item.category === 'cartoon' ? 'cartoon' : isMovieItem ? 'movie' : 'all';
+      const searchQuery = isDramaItem
+        ? `${item.title} full drama episode`
+        : `${item.title}${item.year ? ` ${item.year}` : ''} official full movie`;
+
+      const arcCheck = searchArchiveOrgSafe(item.title, arcKind, controller.signal, {
+        expectedYear: item.year,
+        expectedTitle: item.title,
+      })
+        .then(async (hits) => {
+          for (const candidate of hits.slice(0, 4)) {
+            if (controller.signal.aborted) return false;
+            const verified = await resolveArchiveMp4Verified(
+              candidate.identifier,
+              'auto',
+              minDurationSeconds
+            );
+            if (verified?.url) return true;
+          }
+          return false;
+        })
+        .catch(() => false);
+
+      const dmCheck = searchDailymotionDirect(searchQuery, controller.signal, 8, {
+        expectedTitle: item.title,
+        minDurationSeconds,
+        releaseYear: item.year,
+      })
+        .then((res) => !res.error && res.videos.length > 0)
+        .catch(() => false);
+
+      const ytKey = (youtubeApiKey || '').trim();
+      const ytCheck =
+        getYoutubeKeyPool(ytKey).length > 0
+          ? searchYouTubeLongVideos(searchQuery, ytKey, controller.signal, 8, {
+              videoDuration: isMovieItem || isDramaItem ? 'long' : undefined,
+              minDurationSeconds,
+              expectedTitle: item.title,
+              releaseYear: item.year,
+            })
+              .then((res) => res.videos.some((v) => v.embeddable !== false))
+              .catch(() => false)
+          : Promise.resolve(false);
+
+      void Promise.all([arcCheck, dmCheck, ytCheck]).then(([hasArc, hasDm, hasYt]) => {
+        if (!controller.signal.aborted) {
+          setAvailability(hasArc || hasDm || hasYt ? 'available' : 'unavailable');
+        }
+      });
+    }
+
     return () => controller.abort();
-  }, [item, tmdbApiKey, omdbApiKey]);
+  }, [item, tmdbApiKey, omdbApiKey, youtubeApiKey, isMovieItem, isDramaItem, minDurationSeconds]);
 
   const handleFetchSmartGuide = async () => {
     setGuideLoading(true);
@@ -182,30 +271,48 @@ export function MediaDetailModal({
         {/* Scrollable body */}
         <div className="flex-1 space-y-6 overflow-y-auto p-5 sm:p-6">
           <div className="flex flex-wrap items-center gap-2.5">
-            <button
-              type="button"
-              onClick={() => onPlay(item, trailerId, 'full')}
-              className="inline-flex min-h-[44px] cursor-pointer items-center gap-2 rounded-lg bg-[#e50914] px-5 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-[#c80711]"
-            >
-              <Play className="h-4 w-4 fill-current" aria-hidden="true" />
-              <span>
-                {item.category === 'movie' ||
-                item.category === 'bollywood' ||
-                item.category === 'punjabi' ||
-                item.category === 'south_indian'
-                  ? 'Watch Full Movie'
-                  : 'Watch Full Episode'}
-              </span>
-            </button>
+            {availability === 'available' ? (
+              <button
+                type="button"
+                onClick={() => onPlay(item, undefined, 'full')}
+                className="inline-flex min-h-[44px] cursor-pointer items-center gap-2 rounded-lg bg-[#e50914] px-5 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-[#c80711]"
+              >
+                <Play className="h-4 w-4 fill-current" aria-hidden="true" />
+                <span>{isMovieItem ? 'Watch Full Movie' : 'Watch Full Episode'}</span>
+              </button>
+            ) : availability === 'checking' ? (
+              <button
+                type="button"
+                disabled
+                className="inline-flex min-h-[44px] cursor-wait items-center gap-2 rounded-lg border border-white/15 bg-zinc-900 px-5 py-2.5 text-sm font-semibold text-zinc-300 opacity-80"
+              >
+                <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+                <span>Checking Availability...</span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                disabled
+                className="inline-flex min-h-[44px] cursor-not-allowed items-center gap-2 rounded-lg border border-amber-500/30 bg-amber-950/30 px-5 py-2.5 text-sm font-semibold text-amber-200/90"
+              >
+                <span>
+                  {isMovieItem
+                    ? 'Full Movie Currently Unavailable'
+                    : 'Full Episode Currently Unavailable'}
+                </span>
+              </button>
+            )}
 
-            <button
-              type="button"
-              onClick={() => onPlay(item, trailerId, 'trailer')}
-              className="inline-flex min-h-[44px] cursor-pointer items-center gap-2 rounded-lg border border-white/15 bg-zinc-900 px-4 py-2.5 text-sm font-medium text-zinc-100 transition-colors hover:bg-zinc-800"
-            >
-              <Play className="h-4 w-4" aria-hidden="true" />
-              <span>Official Trailer</span>
-            </button>
+            {trailerId ? (
+              <button
+                type="button"
+                onClick={() => onPlay(item, trailerId, 'trailer')}
+                className="inline-flex min-h-[44px] cursor-pointer items-center gap-2 rounded-lg border border-white/15 bg-zinc-900 px-4 py-2.5 text-sm font-medium text-zinc-100 transition-colors hover:bg-zinc-800"
+              >
+                <Play className="h-4 w-4" aria-hidden="true" />
+                <span>Official Trailer</span>
+              </button>
+            ) : null}
 
             <button
               type="button"

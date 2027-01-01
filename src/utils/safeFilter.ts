@@ -124,6 +124,88 @@ export function isGenuineRealVideo(input: {
   return !FAKE_OR_UNOFFICIAL_WORD_REGEX.test(combined);
 }
 
+const DISALLOWED_FULL_MOVIE_PHRASES: readonly string[] = [
+  'official trailer',
+  'concept trailer',
+  'teaser trailer',
+  'theatrical trailer',
+  'first look',
+  'motion poster',
+  'trailer launch',
+  'audio launch',
+  'press meet',
+  'success meet',
+  'behind the scenes',
+  'making of',
+  'best scenes',
+  'comedy scenes',
+  'action scenes',
+  'fight scene',
+  'climax scene',
+  'deleted scenes',
+  'back to back',
+  'all songs',
+  'audio jukebox',
+  'video jukebox',
+  'full album',
+  'non stop',
+  'non-stop',
+  'box office',
+  'ending explained',
+  'movie review',
+  'movie recap',
+  'story explained',
+  'movie facts',
+  'easter eggs',
+  'full screen status',
+  'whatsapp status',
+  'how to watch',
+  'watch online free',
+  'download link',
+  'section 1',
+  'fan made',
+  'fan-made',
+  'ai generated',
+  'ai trailer',
+  'live stream',
+  'premiere countdown',
+  'concept trailer',
+  'full movie link',
+  'theatre print',
+  'theater print',
+  'hall print',
+  'camera print',
+  'screen recording',
+  'screen record',
+  'leaked print',
+];
+
+const DISALLOWED_FULL_MOVIE_REGEX =
+  /\b(trailers?|teasers?|glimpse|promo|promos|preview|previews|compilation|compilations|mashup|mashups|nonstop|jukebox|soundtrack|ost|bgm|ringtone|marathon|recap|summary|breakdown|analysis|podcast|interview|interviews|bts|roast|reviews?|explained|tribute|reaction|reactions|spoof|parody|shorts?|#shorts?|clips?|short\s*clip|scene|scenes|dialogue|dialogues|mimicry|countdown|fake|scam|loop|looped|status|edit|edits|24\/7|camrip|hdcam|dvdrip|hdrip|telesync|reupload|re-upload|leaked|concept)\b/i;
+
+/**
+ * Strictly rejects trailers, teasers, compilations, jukeboxes, reviews, interviews, BTS,
+ * promotional clips, and fake/looped uploads when verifying a genuine full-length movie or drama.
+ * Does NOT run on metadata titles so genuine TMDB cards (e.g. "The Interview") stay visible.
+ */
+export function isDisallowedFullMovieUpload(input: {
+  title?: string | null;
+  description?: string | null;
+  channelTitle?: string | null;
+}): boolean {
+  const titleLower = (input.title ?? '').toLowerCase();
+  const combined = [input.title, input.channelTitle].filter(Boolean).join(' ').toLowerCase();
+  if (!combined) return false;
+
+  for (const phrase of DISALLOWED_FULL_MOVIE_PHRASES) {
+    if (combined.includes(phrase)) return true;
+  }
+  if (DISALLOWED_FULL_MOVIE_REGEX.test(titleLower)) {
+    return true;
+  }
+  return false;
+}
+
 /**
  * Blocks fake "part 1" split/loop uploads whenever the user's requested title
  * did not explicitly ask for Part 1 / Chapter 1.

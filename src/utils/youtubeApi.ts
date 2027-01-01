@@ -6,11 +6,17 @@ import {
 } from './apiOrchestrator';
 import { getCached, setCached } from './cache';
 import { fetchWithTimeout } from './resilientFetch';
-import { isFakePartOneLoop, isGenuineRealVideo, isTextFamilySafe } from './safeFilter';
+import {
+  isDisallowedFullMovieUpload,
+  isFakePartOneLoop,
+  isGenuineRealVideo,
+  isTextFamilySafe,
+} from './safeFilter';
 import {
   cleanRequestedTitle,
   isUnwantedCartoonResult,
   scoreTitleMatch,
+  verifyReleaseYear,
 } from './titleMatch';
 
 const YT_API_BASE = 'https://www.googleapis.com/youtube/v3';
@@ -50,6 +56,7 @@ interface YouTubeSearchItem {
     description?: string;
     channelTitle?: string;
     publishedAt?: string;
+    liveBroadcastContent?: string;
     thumbnails?: {
       high?: { url?: string };
       medium?: { url?: string };
@@ -144,11 +151,11 @@ export const OFFICIAL_VERIFIED_STUDIOS: { name: string; pattern: RegExp }[] = [
   { name: 'Goldmines', pattern: /\bgoldmines\b/i },
   { name: 'T-Series', pattern: /\bt[\s-]?series\b/i },
   { name: 'Yash Raj Films', pattern: /\b(yash\s*raj\s*films|yrf)\b/i },
-  { name: 'Pen Movies', pattern: /\bpen\s*(movies|bhakti|marathi|multiplex|studios)?\b/i },
+  { name: 'Pen Movies', pattern: /\bpen\s*(movies|bhakti|marathi|multiplex|studios)\b/i },
   { name: 'Sony Pictures', pattern: /\bsony\s*(pictures|max|sab|liv|tv|entertainment|india)\b|\bset\s*india\b/i },
   { name: 'Sony Music', pattern: /\bsony\s*music\b/i },
   { name: 'Zee Music Company', pattern: /\bzee\s*music\b/i },
-  { name: 'Zee Studios', pattern: /\bzee\s*(studios|cinema|tv|bangla|marathi|telugu|tamil|classic|anmol|5)?\b|\bzee5\b/i },
+  { name: 'Zee Studios', pattern: /\bzee\s*(studios|cinema|tv|bangla|marathi|telugu|tamil|classic|anmol|5)\b|\bzee5\b/i },
   { name: 'Shemaroo Movies', pattern: /\bshemaroo\b/i },
   { name: 'Eros Now', pattern: /\beros\s*now\b/i },
   { name: 'Rajshri', pattern: /\brajshri\b/i },
@@ -168,38 +175,75 @@ export const OFFICIAL_VERIFIED_STUDIOS: { name: string; pattern: RegExp }[] = [
   { name: 'Geo News', pattern: /\bgeo\s*news\b/i },
   { name: 'Samaa TV', pattern: /\bsamaa\s*(tv|news)\b/i },
   { name: 'Express News', pattern: /\bexpress\s*(news|entertainment)\b/i },
-  { name: 'Green TV Entertainment', pattern: /\bgreen\s*(tv|entertainment)\b/i },
+  { name: 'Green TV Entertainment', pattern: /\bgreen\s*(tv\s*entertainment|entertainment)\b/i },
   { name: 'Al Jazeera', pattern: /\bal\s*jazeera\b/i },
-  { name: 'BBC News', pattern: /\bbbc(\s*news|\s*world|\s*urdu)?\b/i },
-  { name: 'Netflix', pattern: /\bnetflix\b/i },
-  { name: 'Prime Video', pattern: /\b(prime\s*video|amazon\s*mini\s*tv)\b/i },
+  { name: 'BBC News', pattern: /\bbbc(\s*news|\s*world|\s*urdu)\b/i },
+  { name: 'Netflix', pattern: /^netflix(\s*india|\s*pakistan|\s*asia|\s*film|\s*family)?$/i },
+  { name: 'Prime Video', pattern: /^(amazon\s*)?(prime\s*video|amazon\s*mini\s*tv)(\s*india|\s*pakistan|\s*uk|\s*us)?$/i },
   { name: 'Warner Bros.', pattern: /\bwarner\s*bros\b/i },
   { name: 'Universal Pictures', pattern: /\buniversal\s*pictures\b/i },
   { name: 'Paramount Pictures', pattern: /\bparamount\s*pictures\b/i },
-  { name: 'Disney', pattern: /\b(walt\s*)?disney\b/i },
-  { name: 'Marvel Entertainment', pattern: /\bmarvel\b/i },
+  { name: 'Disney', pattern: /^(walt\s*)?disney(\s*studios|\s*india|\s*pictures|\s*plus|\s*animation|\s*channel)?$/i },
+  { name: 'Marvel Entertainment', pattern: /\bmarvel(\s*entertainment|\s*studios)?\b/i },
   { name: 'Lionsgate', pattern: /\blionsgate\b/i },
   { name: 'Crunchyroll', pattern: /\bcrunchyroll\b/i },
   { name: 'Muse Asia', pattern: /\bmuse\s*(asia|india)\b/i },
   { name: 'Ani-One', pattern: /\bani[\s-]?one\b/i },
   { name: 'Cartoon Network', pattern: /\bcartoon\s*network\b/i },
   { name: 'Nickelodeon', pattern: /\bnickelodeon\b/i },
-  { name: 'Blender Foundation', pattern: /\bblender(\s*foundation|\s*studio)?\b/i },
+  { name: 'Blender Foundation', pattern: /^blender(\s*foundation|\s*studio)?$/i },
+  { name: 'YouTube Movies', pattern: /^youtube\s*movies$/i },
+  { name: 'Popcornflix', pattern: /\bpopcornflix\b/i },
+  { name: 'FilmRise', pattern: /\bfilmrise\b/i },
+  { name: 'Maverick Movies', pattern: /\bmaverick\s*movies\b/i },
+  { name: 'Movie Central', pattern: /^movie\s*central$/i },
+  { name: 'Shout! Studios', pattern: /\bshout!?\s*studios\b/i },
+  { name: 'MGM', pattern: /\b(metro[\s-]?goldwyn[\s-]?mayer|\bmgm\b)/i },
+  { name: '20th Century Studios', pattern: /\b20th\s*century\s*(studios|fox)\b/i },
+  { name: 'A24', pattern: /^a24$/i },
+  { name: 'MUBI', pattern: /^mubi$/i },
+  { name: 'Sun NXT', pattern: /\bsun\s*(nxt|tv|pictures)\b/i },
+  { name: 'atv', pattern: /^(kurulus\s*osman\s*urdu\s*by\s*atv|atv|atv\s*turkiye|atv\s*official)$/i },
+  { name: 'TRT', pattern: /\btrt\s*(1|world|urdu|ertugul|ertugrul|television|arsiv)\b/i },
+  { name: 'Classic Cinema', pattern: /^(classic\s*cinema|timeless\s*classic\s*movies|public\s*domain\s*movies)$/i },
 ];
 
 const FAKE_OFFICIAL_CHANNEL_REGEX =
-  /\b(fan|fans|fanmade|fan-made|reaction|reacts|roast|review|edits?|clipz+|status|memes?|parody|spoof|unofficial|tribute)\b/i;
+  /\b(fan|fans|fanmade|fan-made|reaction|reacts|roast|review|reviews|explained|recap|edits?|clipz+|status|memes?|parody|spoof|unofficial|tribute|hub|free\s*movies|full\s*movies\s*hd|reupload|re-upload|pirat|camrip|leaked)\b/i;
 
 export function matchOfficialStudio(channelTitle: string): string | null {
+  const cleaned = channelTitle.trim();
+  if (!cleaned || FAKE_OFFICIAL_CHANNEL_REGEX.test(cleaned)) {
+    return null;
+  }
   for (const studio of OFFICIAL_VERIFIED_STUDIOS) {
-    if (studio.pattern.test(channelTitle)) {
+    if (studio.pattern.test(cleaned)) {
       return studio.name;
     }
   }
-  if (/\bofficial\b/i.test(channelTitle) && !FAKE_OFFICIAL_CHANNEL_REGEX.test(channelTitle)) {
-    return 'Official Channel';
-  }
   return null;
+}
+
+export async function verifyYouTubeVideoOEmbed(
+  videoId: string,
+  signal?: AbortSignal
+): Promise<{ ok: boolean; title?: string; authorName?: string }> {
+  if (!/^[a-zA-Z0-9_-]{11}$/.test(videoId)) return { ok: false };
+  try {
+    const url = `https://www.youtube.com/oembed?url=${encodeURIComponent(
+      `https://www.youtube.com/watch?v=${videoId}`
+    )}&format=json`;
+    const res = await fetchWithTimeout(url, {}, 3500, signal);
+    if (!res.ok) return { ok: false };
+    const data = (await res.json()) as { title?: string; author_name?: string };
+    return {
+      ok: true,
+      title: data.title?.trim(),
+      authorName: data.author_name?.trim(),
+    };
+  } catch {
+    return { ok: false };
+  }
 }
 
 function detectYouTubeDefinitionLabel(title: string, apiDefinition?: string): string | undefined {
@@ -280,7 +324,8 @@ export async function searchYouTubeLongVideos(
   const currentYear = new Date().getFullYear();
   const isRecentOttWindow =
     typeof options?.releaseYear === 'number' && options.releaseYear >= currentYear - 2;
-  const cacheKey = `yt:v17:${count}:${videoCategoryId ?? 'all'}:${videoDurationParam ?? 'any'}:${minDurationSeconds}:${isRecentOttWindow ? 'ott' : 'std'}:${expectedTitle.toLowerCase() || 'any'}:${baseQuery.toLowerCase()}`;
+  const releaseYear = options?.releaseYear;
+  const cacheKey = `yt:v19:${count}:${videoCategoryId ?? 'all'}:${videoDurationParam ?? 'any'}:${minDurationSeconds}:${releaseYear ?? 'any'}:${expectedTitle.toLowerCase() || 'any'}:${baseQuery.toLowerCase()}`;
   const cached = getCached<YouTubeLongVideo[]>(cacheKey);
   if (cached && cached.length > 0) {
     reportStreamSource('YouTube', 1, keyPool.length);
@@ -351,10 +396,23 @@ export async function searchYouTubeLongVideos(
           continue;
         }
 
-        // Strictly block trailers, teasers, promo clips, status cuts, and shorts for full-length searches
-        const TRAILER_OR_SHORT_REGEX =
-          /\b(official\s*trailer|teaser|concept\s*trailer|trailer|promo|short\s*clip|clips?|preview|scene|scenes|status|shorts?|#shorts?|tribute|reaction|review|explained)\b/i;
-        if (minDurationSeconds >= 2700 && TRAILER_OR_SHORT_REGEX.test(title)) {
+        // Reject live streams masquerading as full movies
+        if (minDurationSeconds >= 2700 && item.snippet?.liveBroadcastContent && item.snippet.liveBroadcastContent !== 'none') {
+          continue;
+        }
+
+        // Strictly block trailers, teasers, compilations, jukeboxes, reviews, interviews, BTS, promos, and shorts
+        if (
+          minDurationSeconds >= 2700 &&
+          isDisallowedFullMovieUpload({ title, description: desc, channelTitle: channel })
+        ) {
+          continue;
+        }
+
+        const officialStudio = matchOfficialStudio(channel);
+
+        // Require verified official studios/broadcasters when matching a specific full-length movie or drama
+        if (minDurationSeconds >= 2700 && expectedTitle && !officialStudio) {
           continue;
         }
 
@@ -364,10 +422,15 @@ export async function searchYouTubeLongVideos(
           if (isFakePartOneLoop(title, expectedTitle)) continue;
           const match = scoreTitleMatch(expectedTitle, title);
           if (!match.matched) continue;
-          titleScore = match.score;
+
+          // Verify release year against title and upload date (never accept wrong-era remakes or pre-release fakes)
+          const yearCheck = verifyReleaseYear(options?.releaseYear, title, {
+            publishedAt: item.snippet?.publishedAt,
+          });
+          if (!yearCheck.ok) continue;
+          titleScore = match.score + (yearCheck.matchedYear ? 180 : 0);
         }
 
-        const officialStudio = matchOfficialStudio(channel);
         if (!expectedTitle && !officialStudio && isFakePartOneLoop(title)) {
           continue;
         }
@@ -413,6 +476,9 @@ export async function searchYouTubeLongVideos(
         if (detail && detail.status?.privacyStatus && detail.status.privacyStatus !== 'public') {
           continue;
         }
+        if (detail && detail.status?.uploadStatus && detail.status.uploadStatus !== 'processed') {
+          continue;
+        }
 
         const isEmbeddable = detail?.status?.embeddable !== false;
         if (!isEmbeddable) {
@@ -437,12 +503,12 @@ export async function searchYouTubeLongVideos(
         }
         const viewCount = Number(detail?.statistics?.viewCount ?? 0) || 0;
 
-        // Recent OTT-window releases (last 2 years) are never legitimately free on obscure non-studio channels
-        if (minDurationSeconds >= 2700 && isRecentOttWindow && !v.isOfficialVerified) {
+        // Require verified official channels for ALL full-length movie/drama searches
+        if (minDurationSeconds >= 2700 && !v.isOfficialVerified) {
           continue;
         }
-        // Reject obscure low-view unofficial uploads for full-length movies/dramas to prevent scam/loop prints
-        if (minDurationSeconds >= 2700 && !v.isOfficialVerified && viewCount > 0 && viewCount < 50000) {
+        // Extra guard: recent OTT-window releases (last 2 years) from unofficial uploads are always rejected
+        if (minDurationSeconds >= 2700 && isRecentOttWindow && !v.isOfficialVerified) {
           continue;
         }
 
@@ -527,10 +593,12 @@ export async function searchYouTubeOfficialTrailerOrSongs(
     searchYouTubeLongVideos(trailerQuery, apiKey, signal, 8, {
       minDurationSeconds: 0,
       expectedTitle: cleaned,
+      releaseYear: year,
     }),
     searchYouTubeLongVideos(songsQuery, apiKey, signal, 8, {
       minDurationSeconds: 0,
       expectedTitle: cleaned,
+      releaseYear: year,
     }),
   ]);
 

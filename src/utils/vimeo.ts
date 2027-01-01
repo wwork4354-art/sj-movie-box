@@ -8,8 +8,8 @@ import {
 import { getCached, setCached } from './cache';
 import { formatDurationSeconds } from './dailymotion';
 import { fetchWithTimeout } from './resilientFetch';
-import { isTextFamilySafe } from './safeFilter';
-import { cleanRequestedTitle, scoreTitleMatch } from './titleMatch';
+import { isDisallowedFullMovieUpload, isTextFamilySafe } from './safeFilter';
+import { cleanRequestedTitle, scoreTitleMatch, verifyReleaseYear } from './titleMatch';
 
 const VIMEO_API_BASE = 'https://api.vimeo.com/videos';
 const VIMEO_CACHE_TTL = 30 * 60 * 1000;
@@ -120,7 +120,8 @@ export async function searchVimeoSafeVideos(
   signal?: AbortSignal,
   perPage = 15,
   prefer4K = false,
-  expectedTitle?: string
+  expectedTitle?: string,
+  options?: { minDurationSeconds?: number; releaseYear?: number | null }
 ): Promise<{ videos: VimeoVideo[]; error?: string }> {
   const pool = getVimeoTokenPool(token);
   const baseQuery = query.trim();
@@ -136,12 +137,14 @@ export async function searchVimeoSafeVideos(
   }
 
   const targetTitle = expectedTitle ? cleanRequestedTitle(expectedTitle) : '';
+  const minDurationSeconds = Math.max(0, options?.minDurationSeconds ?? 0);
+  const releaseYear = options?.releaseYear ?? null;
   const effectiveQuery =
     prefer4K && !/\b(4k|uhd|2160p|ultra\s*hd)\b/i.test(baseQuery)
       ? `${baseQuery} 4K UHD`
       : baseQuery;
 
-  const cacheKey = `vimeo:v3:${perPage}:${prefer4K ? '4k' : 'hd'}:${targetTitle.toLowerCase() || 'preset'}:${effectiveQuery.toLowerCase()}`;
+  const cacheKey = `vimeo:v4:${perPage}:${prefer4K ? '4k' : 'hd'}:${minDurationSeconds}:${releaseYear ?? 'any'}:${targetTitle.toLowerCase() || 'preset'}:${effectiveQuery.toLowerCase()}`;
   const cached = getCached<VimeoVideo[]>(cacheKey);
   if (cached && cached.length > 0) {
     return { videos: cached };
@@ -201,11 +204,23 @@ export async function searchVimeoSafeVideos(
           continue;
         }
 
+        if (minDurationSeconds > 0 && durationSeconds < minDurationSeconds) {
+          continue;
+        }
+        if (
+          minDurationSeconds >= 2700 &&
+          isDisallowedFullMovieUpload({ title, description, channelTitle: ownerName })
+        ) {
+          continue;
+        }
+
         let matchScore = 100;
         if (targetTitle) {
           const match = scoreTitleMatch(targetTitle, title);
           if (!match.matched) continue;
-          matchScore = match.score;
+          const yearCheck = verifyReleaseYear(releaseYear, title);
+          if (!yearCheck.ok) continue;
+          matchScore = match.score + (yearCheck.matchedYear ? 180 : 0);
         }
 
         const sizes = item.pictures?.sizes ?? [];

@@ -3,7 +3,7 @@ import { Download, Loader2, Play, Search, ShieldCheck, X } from 'lucide-react';
 import type { ArchiveItem } from '../types';
 import {
   CURATED_ARCHIVE_ITEMS,
-  resolveArchiveMp4Url,
+  resolveArchiveMp4Verified,
   searchArchiveOrgSafe,
 } from '../utils/archive';
 import {
@@ -80,10 +80,14 @@ export function FreeArchiveSection({
 
   const handlePlay = async (item: ArchiveItem) => {
     setLoadingId(item.id);
-    const mp4 = item.directMp4Url || (await resolveArchiveMp4Url(item.identifier));
+    const minSecs = filter === 'movie' || item.kind === 'movie' ? 3600 : 0;
+    const mp4 =
+      item.directMp4Url ||
+      (await resolveArchiveMp4Verified(item.identifier, 'auto', minSecs))?.url ||
+      null;
     setLoadingId(null);
     if (!mp4) {
-      onNotify('Could not resolve a direct MP4 stream for this item. Opening Archive page.');
+      onNotify('Full Movie Currently Unavailable — no verified playable MP4 stream was listed for this item.');
       return;
     }
     onPlayArchiveItem(item, mp4);
@@ -91,7 +95,11 @@ export function FreeArchiveSection({
 
   const handleDownload = async (item: ArchiveItem) => {
     setDownloadingId(item.id);
-    const mp4 = item.directMp4Url || (await resolveArchiveMp4Url(item.identifier));
+    const minSecs = filter === 'movie' || item.kind === 'movie' ? 3600 : 0;
+    const mp4 =
+      item.directMp4Url ||
+      (await resolveArchiveMp4Verified(item.identifier, 'auto', minSecs))?.url ||
+      null;
     setDownloadingId(null);
     if (!mp4) {
       onNotify('Direct MP4 link unavailable for this Archive.org item.');

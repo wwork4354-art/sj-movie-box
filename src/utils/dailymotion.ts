@@ -1,8 +1,46 @@
 import type { DailymotionVideo } from '../types';
 import { getCached, setCached } from './cache';
 import { fetchWithTimeout } from './resilientFetch';
-import { isGenuineRealVideo, isTextFamilySafe } from './safeFilter';
-import { cleanRequestedTitle, isUnwantedCartoonResult, scoreTitleMatch } from './titleMatch';
+import { isDisallowedFullMovieUpload, isFakePartOneLoop, isGenuineRealVideo, isTextFamilySafe } from './safeFilter';
+import {
+  cleanRequestedTitle,
+  isUnwantedCartoonResult,
+  scoreTitleMatch,
+  verifyReleaseYear,
+} from './titleMatch';
+
+const VERIFIED_DAILYMOTION_OWNERS = [
+  /\bgoldmines\b/i,
+  /\bshemaroo\b/i,
+  /\brajshri\b/i,
+  /\byash\s*raj|\byrf\b/i,
+  /\bt[\s-]?series\b/i,
+  /\bzee\s*(studios|cinema|tv|music|5)\b|\bzee5\b/i,
+  /\bsony\s*(pictures|max|liv|sab|tv|india)\b/i,
+  /\bultra\s*(movie|cinema|bollywood)\b/i,
+  /\beros\s*now\b/i,
+  /\bhum\s*tv\b/i,
+  /\bary\s*digital\b/i,
+  /\bhar\s*pal\s*geo\b|\bgeo\s*entertainment\b/i,
+  /\bgreen\s*tv\s*entertainment\b/i,
+  /\bexpress\s*entertainment\b/i,
+  /\bpopcorntimes\b/i,
+  /\bfilmrise\b/i,
+  /\bmaverick\s*movies\b/i,
+  /\bshout!?\s*studios\b/i,
+  /\bdailymotion\s*movies\b/i,
+  /^(kurulus\s*osman\s*urdu\s*by\s*atv|atv|atv\s*turkiye|atv\s*official)$/i,
+  /\btrt\s*(1|world|urdu|ertugul|ertugrul|television|arsiv)\b/i,
+];
+
+function isVerifiedDailymotionOwner(ownerName: string): boolean {
+  const cleaned = ownerName.trim();
+  if (!cleaned) return false;
+  if (/\b(hub|free|watchquery|unofficial|fan|pirat|hdmovies|fullmovies|movies\s*time|reupload|re-upload|review|explained)\b/i.test(cleaned)) {
+    return false;
+  }
+  return VERIFIED_DAILYMOTION_OWNERS.some((rx) => rx.test(cleaned));
+}
 
 const DM_API_BASE = 'https://api.dailymotion.com/videos';
 const DM_CACHE_TTL = 30 * 60 * 1000;
@@ -70,7 +108,7 @@ export async function searchDailymotionLongVideos(
   query: string,
   signal?: AbortSignal,
   limit = 15,
-  options?: { expectedTitle?: string; minDurationSeconds?: number }
+  options?: { expectedTitle?: string; minDurationSeconds?: number; releaseYear?: number | null }
 ): Promise<{ videos: DailymotionVideo[]; error?: string }> {
   const cleaned = query.trim();
   if (!cleaned) {
@@ -87,7 +125,8 @@ export async function searchDailymotionLongVideos(
   const expectedTitle = options?.expectedTitle
     ? cleanRequestedTitle(options.expectedTitle)
     : '';
-  const cacheKey = `dm:v5:${limit}:${minDurationSeconds}:${expectedTitle.toLowerCase() || 'direct'}:${cleaned.toLowerCase()}`;
+  const releaseYear = options?.releaseYear ?? null;
+  const cacheKey = `dm:v7:${limit}:${minDurationSeconds}:${releaseYear ?? 'any'}:${expectedTitle.toLowerCase() || 'direct'}:${cleaned.toLowerCase()}`;
   const cached = getCached<DailymotionVideo[]>(cacheKey);
   if (cached && cached.length > 0) {
     return { videos: cached };
@@ -140,10 +179,11 @@ export async function searchDailymotionLongVideos(
         continue;
       }
 
-      // Block all trailers, teasers, shorts, and clips under 45 minutes for full-length mode
-      const TRAILER_OR_SHORT_REGEX =
-        /\b(official\s*trailer|teaser|concept\s*trailer|trailer|promo|short\s*clip|clips?|preview|scene|scenes|status|shorts?|#shorts?|tribute|reaction|review|explained)\b/i;
-      if (minDurationSeconds >= 2700 && TRAILER_OR_SHORT_REGEX.test(title)) {
+      // Block all trailers, teasers, compilations, jukeboxes, reviews, promos, interviews, and clips
+      if (
+        minDurationSeconds >= 2700 &&
+        isDisallowedFullMovieUpload({ title, channelTitle: owner })
+      ) {
         continue;
       }
       if (minDurationSeconds >= 2700 && durationSeconds < 2700) {
@@ -152,13 +192,20 @@ export async function searchDailymotionLongVideos(
       if (minDurationSeconds >= 3600 && durationSeconds < 3600) {
         continue;
       }
+      // Require verified official Dailymotion distributor/broadcaster for ALL full-movie/drama searches
+      if (minDurationSeconds >= 2700 && !isVerifiedDailymotionOwner(owner)) {
+        continue;
+      }
 
       let matchScore = 100;
       if (expectedTitle) {
         if (isUnwantedCartoonResult(expectedTitle, title)) continue;
+        if (isFakePartOneLoop(title, expectedTitle)) continue;
         const match = scoreTitleMatch(expectedTitle, title);
         if (!match.matched) continue;
-        matchScore = match.score;
+        const yearCheck = verifyReleaseYear(releaseYear, title);
+        if (!yearCheck.ok) continue;
+        matchScore = match.score + (yearCheck.matchedYear ? 180 : 0);
       }
 
       if (!scored.has(id)) {
@@ -217,21 +264,23 @@ export async function searchDailymotionFullMovies(
   return searchDailymotionLongVideos(`${cleanedTitle}${yearToken} official full movie`, signal, 10, {
     expectedTitle: cleanedTitle,
     minDurationSeconds: 3600,
+    releaseYear: year,
   });
 }
 
 /**
  * Direct keyless Dailymotion search (`limit=10`), honoring optional `minDurationSeconds`
- * (e.g. 2400s for 40+ min movies & dramas) and anti-fake title filtering.
+ * and `releaseYear`, verified official owner checks, and anti-fake filtering.
  */
 export async function searchDailymotionDirect(
   query: string,
   signal?: AbortSignal,
   limit = 10,
-  options?: { expectedTitle?: string; minDurationSeconds?: number }
+  options?: { expectedTitle?: string; minDurationSeconds?: number; releaseYear?: number | null }
 ): Promise<{ videos: DailymotionVideo[]; error?: string }> {
   return searchDailymotionLongVideos(query, signal, limit, {
     expectedTitle: options?.expectedTitle,
     minDurationSeconds: options?.minDurationSeconds ?? 0,
+    releaseYear: options?.releaseYear ?? null,
   });
 }

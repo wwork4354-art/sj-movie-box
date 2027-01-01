@@ -532,13 +532,17 @@ export default function App() {
     reportMetadataSource(
       item.source === 'tmdb'
         ? 'TMDB'
-        : item.source === 'archive'
-          ? 'Archive.org'
-          : item.source === 'dailymotion'
-            ? 'Dailymotion'
-            : item.source === 'vimeo'
-              ? 'Vimeo HD'
-              : 'Catalog'
+        : item.source === 'trakt'
+          ? 'Trakt'
+          : item.source === 'tvmaze'
+            ? 'TVmaze'
+            : item.source === 'archive'
+              ? 'Archive.org'
+              : item.source === 'dailymotion'
+                ? 'Dailymotion'
+                : item.source === 'vimeo'
+                  ? 'Vimeo HD'
+                  : 'Catalog'
     );
     if (item.directVideoUrl) {
       reportStreamSource(
@@ -956,7 +960,10 @@ export default function App() {
         showToast(`Searching Internet Archive for "${anime.title}"...`);
       }
       void (async () => {
-        const archiveHits = await searchArchiveOrgSafe(anime.title, 'cartoon');
+        const archiveHits = await searchArchiveOrgSafe(anime.title, 'cartoon', undefined, {
+          expectedYear: anime.year || undefined,
+          expectedTitle: anime.title,
+        });
         const firstHit = archiveHits[0];
         if (!firstHit) {
           if (mode === 'archive') {
@@ -1776,6 +1783,7 @@ export default function App() {
           item={selectedMedia}
           tmdbApiKey={preferences.tmdbApiKey}
           omdbApiKey={getEffectiveOmdbApiKey(preferences.omdbApiKey)}
+          youtubeApiKey={getEffectiveYoutubeApiKey(preferences.youtubeApiKey)}
           isSaved={savedIds.has(selectedMedia.id)}
           isDownloaded={downloadedIds.has(selectedMedia.id)}
           onPlay={(item, ytId, mode) => openMediaPlayer(item, ytId, mode)}
