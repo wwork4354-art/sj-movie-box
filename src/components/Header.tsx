@@ -901,6 +901,7 @@ export function Header({
                             src={vid.thumbnailUrl}
                             alt={vid.title}
                             loading="lazy"
+                            decoding="async"
                             className="h-full w-full object-cover"
                           />
                           {vid.durationLabel ? (

@@ -7,6 +7,10 @@ import {
 import { getCached, setCached } from './cache';
 import { fetchWithTimeout } from './resilientFetch';
 import {
+  computeMovieMinDurationSeconds,
+  scoreDurationProximity,
+} from './runtimeMatch';
+import {
   isDisallowedFullMovieUpload,
   isFakePartOneLoop,
   isGenuineRealVideo,
@@ -138,6 +142,7 @@ export interface YouTubeSearchOptions {
   expectedTitle?: string;
   strictExactTitle?: boolean;
   releaseYear?: number;
+  expectedRuntimeMinutes?: number | null;
 }
 
 const MUSIC_QUERY_REGEX =
@@ -315,7 +320,12 @@ export async function searchYouTubeLongVideos(
 
   const count = Math.min(Math.max(1, maxResults), 25);
   const videoCategoryId = options?.videoCategoryId;
-  const minDurationSeconds = Math.max(0, options?.minDurationSeconds ?? 0);
+  const rawMinDurationSeconds = Math.max(0, options?.minDurationSeconds ?? 0);
+  const expectedRuntimeMinutes = options?.expectedRuntimeMinutes ?? null;
+  const minDurationSeconds =
+    rawMinDurationSeconds >= 3600
+      ? computeMovieMinDurationSeconds(expectedRuntimeMinutes, rawMinDurationSeconds)
+      : rawMinDurationSeconds;
   const videoDurationParam =
     options?.videoDuration ?? (minDurationSeconds >= 1200 ? 'long' : undefined);
   const expectedTitle = options?.expectedTitle
@@ -325,7 +335,7 @@ export async function searchYouTubeLongVideos(
   const isRecentOttWindow =
     typeof options?.releaseYear === 'number' && options.releaseYear >= currentYear - 2;
   const releaseYear = options?.releaseYear;
-  const cacheKey = `yt:v19:${count}:${videoCategoryId ?? 'all'}:${videoDurationParam ?? 'any'}:${minDurationSeconds}:${releaseYear ?? 'any'}:${expectedTitle.toLowerCase() || 'any'}:${baseQuery.toLowerCase()}`;
+  const cacheKey = `yt:v20:${count}:${videoCategoryId ?? 'all'}:${videoDurationParam ?? 'any'}:${minDurationSeconds}:${expectedRuntimeMinutes ?? 'any'}:${releaseYear ?? 'any'}:${expectedTitle.toLowerCase() || 'any'}:${baseQuery.toLowerCase()}`;
   const cached = getCached<YouTubeLongVideo[]>(cacheKey);
   if (cached && cached.length > 0) {
     reportStreamSource('YouTube', 1, keyPool.length);
@@ -528,6 +538,10 @@ export async function searchYouTubeLongVideos(
         };
 
         const officialBoost = enrichedVideo.isOfficialVerified ? 2000 : 0;
+        const durationProximityBoost =
+          minDurationSeconds >= 3600
+            ? scoreDurationProximity(durationSeconds, expectedRuntimeMinutes)
+            : 0;
         const fullMovieBonus = /\bfull\s*(movie|film|episode)\b/i.test(enrichedVideo.title)
           ? 220
           : 0;
@@ -537,7 +551,13 @@ export async function searchYouTubeLongVideos(
 
         scoredEnriched.push({
           video: enrichedVideo,
-          rankScore: titleScore + officialBoost + fullMovieBonus + hindiUrduBonus + viewBonus,
+          rankScore:
+            titleScore +
+            officialBoost +
+            durationProximityBoost +
+            fullMovieBonus +
+            hindiUrduBonus +
+            viewBonus,
         });
       }
 

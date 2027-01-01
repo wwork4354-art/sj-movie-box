@@ -8,7 +8,11 @@ import {
 import { getCached, setCached } from './cache';
 import { formatDurationSeconds } from './dailymotion';
 import { fetchWithTimeout } from './resilientFetch';
-import { isDisallowedFullMovieUpload, isTextFamilySafe } from './safeFilter';
+import {
+  computeMovieMinDurationSeconds,
+  scoreDurationProximity,
+} from './runtimeMatch';
+import { isDisallowedFullMovieUpload, isGenuineRealVideo, isTextFamilySafe } from './safeFilter';
 import { cleanRequestedTitle, scoreTitleMatch, verifyReleaseYear } from './titleMatch';
 
 const VIMEO_API_BASE = 'https://api.vimeo.com/videos';
@@ -121,7 +125,11 @@ export async function searchVimeoSafeVideos(
   perPage = 15,
   prefer4K = false,
   expectedTitle?: string,
-  options?: { minDurationSeconds?: number; releaseYear?: number | null }
+  options?: {
+    minDurationSeconds?: number;
+    releaseYear?: number | null;
+    expectedRuntimeMinutes?: number | null;
+  }
 ): Promise<{ videos: VimeoVideo[]; error?: string }> {
   const pool = getVimeoTokenPool(token);
   const baseQuery = query.trim();
@@ -137,14 +145,19 @@ export async function searchVimeoSafeVideos(
   }
 
   const targetTitle = expectedTitle ? cleanRequestedTitle(expectedTitle) : '';
-  const minDurationSeconds = Math.max(0, options?.minDurationSeconds ?? 0);
+  const rawMinDurationSeconds = Math.max(0, options?.minDurationSeconds ?? 0);
+  const expectedRuntimeMinutes = options?.expectedRuntimeMinutes ?? null;
+  const minDurationSeconds =
+    rawMinDurationSeconds >= 3600
+      ? computeMovieMinDurationSeconds(expectedRuntimeMinutes, rawMinDurationSeconds)
+      : rawMinDurationSeconds;
   const releaseYear = options?.releaseYear ?? null;
   const effectiveQuery =
     prefer4K && !/\b(4k|uhd|2160p|ultra\s*hd)\b/i.test(baseQuery)
       ? `${baseQuery} 4K UHD`
       : baseQuery;
 
-  const cacheKey = `vimeo:v4:${perPage}:${prefer4K ? '4k' : 'hd'}:${minDurationSeconds}:${releaseYear ?? 'any'}:${targetTitle.toLowerCase() || 'preset'}:${effectiveQuery.toLowerCase()}`;
+  const cacheKey = `vimeo:v6:${perPage}:${prefer4K ? '4k' : 'hd'}:${minDurationSeconds}:${expectedRuntimeMinutes ?? 'any'}:${releaseYear ?? 'any'}:${targetTitle.toLowerCase() || 'preset'}:${effectiveQuery.toLowerCase()}`;
   const cached = getCached<VimeoVideo[]>(cacheKey);
   if (cached && cached.length > 0) {
     return { videos: cached };
@@ -199,7 +212,8 @@ export async function searchVimeoSafeVideos(
           item.privacy?.embed === 'private' ||
           !isTextFamilySafe(title) ||
           !isTextFamilySafe(description) ||
-          !isTextFamilySafe(ownerName)
+          !isTextFamilySafe(ownerName) ||
+          !isGenuineRealVideo({ title, description, channelTitle: ownerName })
         ) {
           continue;
         }
@@ -258,6 +272,11 @@ export async function searchVimeoSafeVideos(
       };
       const videos = Array.from(scored.values())
         .sort((a, b) => {
+          if (minDurationSeconds >= 3600) {
+            const aProx = scoreDurationProximity(a.video.durationSeconds, expectedRuntimeMinutes);
+            const bProx = scoreDurationProximity(b.video.durationSeconds, expectedRuntimeMinutes);
+            if (bProx !== aProx) return bProx - aProx;
+          }
           if (b.score !== a.score) return b.score - a.score;
           if (prefer4K) return rank(b.video) - rank(a.video) || (b.video.width ?? 0) - (a.video.width ?? 0);
           return 0;

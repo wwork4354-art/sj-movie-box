@@ -1,6 +1,10 @@
 import type { DailymotionVideo } from '../types';
 import { getCached, setCached } from './cache';
 import { fetchWithTimeout } from './resilientFetch';
+import {
+  computeMovieMinDurationSeconds,
+  scoreDurationProximity,
+} from './runtimeMatch';
 import { isDisallowedFullMovieUpload, isFakePartOneLoop, isGenuineRealVideo, isTextFamilySafe } from './safeFilter';
 import {
   cleanRequestedTitle,
@@ -108,7 +112,12 @@ export async function searchDailymotionLongVideos(
   query: string,
   signal?: AbortSignal,
   limit = 15,
-  options?: { expectedTitle?: string; minDurationSeconds?: number; releaseYear?: number | null }
+  options?: {
+    expectedTitle?: string;
+    minDurationSeconds?: number;
+    releaseYear?: number | null;
+    expectedRuntimeMinutes?: number | null;
+  }
 ): Promise<{ videos: DailymotionVideo[]; error?: string }> {
   const cleaned = query.trim();
   if (!cleaned) {
@@ -121,12 +130,17 @@ export async function searchDailymotionLongVideos(
     };
   }
 
-  const minDurationSeconds = Math.max(0, options?.minDurationSeconds ?? 1200);
+  const rawMinDurationSeconds = Math.max(0, options?.minDurationSeconds ?? 1200);
+  const expectedRuntimeMinutes = options?.expectedRuntimeMinutes ?? null;
+  const minDurationSeconds =
+    rawMinDurationSeconds >= 3600
+      ? computeMovieMinDurationSeconds(expectedRuntimeMinutes, rawMinDurationSeconds)
+      : rawMinDurationSeconds;
   const expectedTitle = options?.expectedTitle
     ? cleanRequestedTitle(options.expectedTitle)
     : '';
   const releaseYear = options?.releaseYear ?? null;
-  const cacheKey = `dm:v7:${limit}:${minDurationSeconds}:${releaseYear ?? 'any'}:${expectedTitle.toLowerCase() || 'direct'}:${cleaned.toLowerCase()}`;
+  const cacheKey = `dm:v8:${limit}:${minDurationSeconds}:${expectedRuntimeMinutes ?? 'any'}:${releaseYear ?? 'any'}:${expectedTitle.toLowerCase() || 'direct'}:${cleaned.toLowerCase()}`;
   const cached = getCached<DailymotionVideo[]>(cacheKey);
   if (cached && cached.length > 0) {
     return { videos: cached };
@@ -141,7 +155,7 @@ export async function searchDailymotionLongVideos(
   if (minDurationSeconds > 0) {
     const longerThanMinutes =
       minDurationSeconds >= 3600
-        ? '59'
+        ? String(Math.max(59, Math.floor(minDurationSeconds / 60) - 1))
         : String(Math.max(1, Math.floor(minDurationSeconds / 60)));
     params.set('longer_than', longerThanMinutes);
   }
@@ -230,6 +244,11 @@ export async function searchDailymotionLongVideos(
         const aFull = a.video.durationSeconds >= 3600 ? 1 : 0;
         const bFull = b.video.durationSeconds >= 3600 ? 1 : 0;
         if (bFull !== aFull) return bFull - aFull;
+        if (minDurationSeconds >= 3600) {
+          const aProx = scoreDurationProximity(a.video.durationSeconds, expectedRuntimeMinutes);
+          const bProx = scoreDurationProximity(b.video.durationSeconds, expectedRuntimeMinutes);
+          if (bProx !== aProx) return bProx - aProx;
+        }
         if (b.score !== a.score) return b.score - a.score;
         return b.video.durationSeconds - a.video.durationSeconds;
       })
@@ -251,7 +270,8 @@ export async function searchDailymotionLongVideos(
 export async function searchDailymotionFullMovies(
   title: string,
   signal?: AbortSignal,
-  year?: number | null
+  year?: number | null,
+  expectedRuntimeMinutes?: number | null
 ): Promise<{ videos: DailymotionVideo[]; error?: string }> {
   const cleanedTitle = cleanRequestedTitle(title);
   if (!cleanedTitle) {
@@ -265,22 +285,29 @@ export async function searchDailymotionFullMovies(
     expectedTitle: cleanedTitle,
     minDurationSeconds: 3600,
     releaseYear: year,
+    expectedRuntimeMinutes,
   });
 }
 
 /**
- * Direct keyless Dailymotion search (`limit=10`), honoring optional `minDurationSeconds`
- * and `releaseYear`, verified official owner checks, and anti-fake filtering.
+ * Direct keyless Dailymotion search (`limit=10`), honoring optional `minDurationSeconds`,
+ * `expectedRuntimeMinutes`, `releaseYear`, verified official owner checks, and anti-fake filtering.
  */
 export async function searchDailymotionDirect(
   query: string,
   signal?: AbortSignal,
   limit = 10,
-  options?: { expectedTitle?: string; minDurationSeconds?: number; releaseYear?: number | null }
+  options?: {
+    expectedTitle?: string;
+    minDurationSeconds?: number;
+    releaseYear?: number | null;
+    expectedRuntimeMinutes?: number | null;
+  }
 ): Promise<{ videos: DailymotionVideo[]; error?: string }> {
   return searchDailymotionLongVideos(query, signal, limit, {
     expectedTitle: options?.expectedTitle,
     minDurationSeconds: options?.minDurationSeconds ?? 0,
     releaseYear: options?.releaseYear ?? null,
+    expectedRuntimeMinutes: options?.expectedRuntimeMinutes ?? null,
   });
 }

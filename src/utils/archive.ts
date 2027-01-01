@@ -1,6 +1,10 @@
 import type { ArchiveItem, MediaCategory } from '../types';
 import { getCached, setCached } from './cache';
 import { fetchWithTimeout } from './resilientFetch';
+import {
+  computeMovieMinDurationSeconds,
+  scoreDurationProximity,
+} from './runtimeMatch';
 import { isDisallowedFullMovieUpload, isGenuineRealVideo, isTextFamilySafe } from './safeFilter';
 import { scoreTitleMatch, verifyReleaseYear } from './titleMatch';
 
@@ -187,9 +191,14 @@ function formatQualityScore(file: ArchiveFileEntry): number {
 export async function resolveArchiveMp4Verified(
   identifier: string,
   qualityTier: ArchiveQualityTier = 'auto',
-  minDurationSeconds = 0
+  minDurationSeconds = 0,
+  expectedRuntimeMinutes?: number | null
 ): Promise<{ url: string; durationSeconds: number; sizeBytes: number } | null> {
-  const cacheKey = `arc:mp4:v3:${identifier}:${qualityTier}:${minDurationSeconds}`;
+  const effectiveMinDurationSeconds =
+    minDurationSeconds >= 3600
+      ? computeMovieMinDurationSeconds(expectedRuntimeMinutes, minDurationSeconds)
+      : Math.max(0, minDurationSeconds);
+  const cacheKey = `arc:mp4:v4:${identifier}:${qualityTier}:${effectiveMinDurationSeconds}:${expectedRuntimeMinutes ?? 'any'}`;
   const cached = getCached<{ url: string; durationSeconds: number; sizeBytes: number }>(cacheKey);
   if (cached) return cached;
 
@@ -203,24 +212,29 @@ export async function resolveArchiveMp4Verified(
     const data = (await res.json()) as { files?: ArchiveFileEntry[] };
     const files = Array.isArray(data.files) ? data.files : [];
 
-    // Filter strictly to safe full-length .mp4 (MPEG4 / h.264) video files — block trailers, promos, samples, clips
+    // Filter strictly to safe full-length .mp4 (MPEG4 / h.264) video files — block trailers, teasers, promos, clips, scenes, reviews, explained, status, shorts
     const mp4Files = files.filter((f) => {
       if (!f.name || !f.name.toLowerCase().endsWith('.mp4')) return false;
       const lower = f.name.toLowerCase();
       if (
-        /\b(trailer|teaser|sample|preview|promo|clip|featurette|interview|bts)\b/i.test(lower) ||
+        /\b(trailers?|teasers?|samples?|previews?|promos?|clips?|scenes?|reviews?|explained|status|shorts?|featurette|interview|bts|xrecorder|slideshow)\b/i.test(
+          lower
+        ) ||
         !isTextFamilySafe(f.name)
       ) {
         return false;
       }
-      if (minDurationSeconds > 0) {
+      if (effectiveMinDurationSeconds > 0) {
         const len = parseArchiveLengthSeconds(f.length);
         const sizeBytes = Number(f.size || 0);
-        if (len > 0 && len < minDurationSeconds) {
+        if (len > 0 && len < effectiveMinDurationSeconds) {
           return false;
         }
-        // When length metadata is absent on a full-movie request, reject tiny (<40MB) non-feature files
-        if (len === 0 && minDurationSeconds >= 2700 && sizeBytes > 0 && sizeBytes < 40 * 1024 * 1024) {
+        // When length metadata is absent on a full-movie request, reject files under 200MB (and under 40MB for dramas)
+        if (len === 0 && effectiveMinDurationSeconds >= 3600 && sizeBytes < 200 * 1024 * 1024) {
+          return false;
+        }
+        if (len === 0 && effectiveMinDurationSeconds >= 2700 && sizeBytes > 0 && sizeBytes < 40 * 1024 * 1024) {
           return false;
         }
       }
@@ -228,6 +242,24 @@ export async function resolveArchiveMp4Verified(
     });
 
     if (mp4Files.length === 0) return null;
+
+    // If an item contains multiple MP4s (e.g. a feature + a shorter bonus reel), prioritize those closest to official runtime
+    let candidatePool = mp4Files;
+    if (effectiveMinDurationSeconds >= 3600 && mp4Files.length > 1) {
+      const scoredByDur = mp4Files.map((f) => ({
+        file: f,
+        prox: scoreDurationProximity(parseArchiveLengthSeconds(f.length), expectedRuntimeMinutes),
+      }));
+      const bestProx = Math.max(...scoredByDur.map((x) => x.prox));
+      if (bestProx > 0) {
+        const closeMatches = scoredByDur
+          .filter((x) => x.prox >= bestProx - 100)
+          .map((x) => x.file);
+        if (closeMatches.length > 0) {
+          candidatePool = closeMatches;
+        }
+      }
+    }
 
     let chosen: ArchiveFileEntry;
 
@@ -237,13 +269,13 @@ export async function resolveArchiveMp4Verified(
       qualityTier === '360p' ||
       qualityTier === '480p'
     ) {
-      const sortedSmall = [...mp4Files].sort(
+      const sortedSmall = [...candidatePool].sort(
         (a, b) => Number(a.size || 0) - Number(b.size || 0)
       );
       chosen =
         sortedSmall.find((f) => Number(f.size || 0) >= 5 * 1024 * 1024) ?? sortedSmall[0];
     } else if (qualityTier === '720p') {
-      const with720 = mp4Files.filter(
+      const with720 = candidatePool.filter(
         (f) =>
           (Number(f.height || 0) >= 600 && Number(f.height || 0) <= 800) ||
           /720/i.test(f.name)
@@ -252,13 +284,13 @@ export async function resolveArchiveMp4Verified(
         with720.sort((a, b) => Number(b.size || 0) - Number(a.size || 0));
         chosen = with720[0];
       } else {
-        const sortedAsc = [...mp4Files].sort(
+        const sortedAsc = [...candidatePool].sort(
           (a, b) => Number(a.size || 0) - Number(b.size || 0)
         );
         chosen = sortedAsc[Math.floor((sortedAsc.length - 1) / 2)];
       }
     } else {
-      const sortedHigh = [...mp4Files].sort((a, b) => {
+      const sortedHigh = [...candidatePool].sort((a, b) => {
         const aPx = filePixels(a);
         const bPx = filePixels(b);
         if (aPx !== bPx) return bPx - aPx;
@@ -289,9 +321,15 @@ export async function resolveArchiveMp4Verified(
 export async function resolveArchiveMp4Url(
   identifier: string,
   qualityTier: ArchiveQualityTier = 'auto',
-  minDurationSeconds = 0
+  minDurationSeconds = 0,
+  expectedRuntimeMinutes?: number | null
 ): Promise<string | null> {
-  const verified = await resolveArchiveMp4Verified(identifier, qualityTier, minDurationSeconds);
+  const verified = await resolveArchiveMp4Verified(
+    identifier,
+    qualityTier,
+    minDurationSeconds,
+    expectedRuntimeMinutes
+  );
   return verified?.url ?? null;
 }
 
@@ -318,7 +356,7 @@ export async function searchArchiveOrgSafe(
 
   const expectedYear = options?.expectedYear ?? null;
   const targetTitle = (options?.expectedTitle || cleaned).trim();
-  const cacheKey = `arc:search:v4:${kind}:${expectedYear ?? 'any'}:${cleaned.toLowerCase()}`;
+  const cacheKey = `arc:search:v6:${kind}:${expectedYear ?? 'any'}:${cleaned.toLowerCase()}`;
   const cached = getCached<ArchiveItem[]>(cacheKey);
   if (cached && cached.length > 0) return cached;
 
@@ -341,12 +379,12 @@ export async function searchArchiveOrgSafe(
     kind === 'cartoon'
       ? '(collection:animationandcartoons OR subject:cartoon OR subject:animation)'
       : kind === 'movie'
-        ? '(collection:feature_films OR collection:moviesandfilms OR collection:classic_films OR collection:silent_films OR collection:opensource_movies)'
+        ? '(collection:feature_films OR collection:moviesandfilms OR collection:classic_films OR collection:silent_films)'
         : '(collection:feature_films OR collection:animationandcartoons OR collection:moviesandfilms)';
 
   const textClause = cleaned ? `AND (title:(${cleaned}) OR description:(${cleaned}))` : '';
   const safetyExclusions =
-    'AND -subject:(adult OR erotica OR xxx OR nsfw OR gore OR horror OR explicit OR nudity) AND -title:(trailer OR teaser OR promo)';
+    'AND -subject:(adult OR erotica OR xxx OR nsfw OR gore OR horror OR explicit OR nudity) AND -title:(trailer OR teaser OR promo OR clip OR scene OR review OR explained OR status OR shorts OR xrecorder OR slideshow OR "ai movie" OR "ai full movie" OR "ai generated")';
 
   const q = `mediatype:movies AND format:MPEG4 AND ${collectionClause} ${textClause} ${safetyExclusions}`;
   const url = `https://archive.org/advancedsearch.php?q=${encodeURIComponent(

@@ -6,7 +6,9 @@ import {
   reportMetadataSource,
 } from './apiOrchestrator';
 import { getCached, setCached } from './cache';
+import { fetchOmdbByTitle } from './omdb';
 import { fetchWithTimeout } from './resilientFetch';
+import { parseRuntimeMinutes } from './runtimeMatch';
 import {
   filterMediaItems,
   isGenuineRealVideo,
@@ -14,6 +16,7 @@ import {
   isTextFamilySafe,
   isTmdbRecordFamilySafe,
 } from './safeFilter';
+import { cleanRequestedTitle, scoreTitleMatch, verifyReleaseYear } from './titleMatch';
 
 function getTmdbEnvKeys(): Array<string | undefined> {
   return [
@@ -434,15 +437,17 @@ export async function fetchTmdbDetails(
   apiKey: string,
   tmdbId: number,
   mediaType: 'movie' | 'tv'
-): Promise<{ cast: string[]; youtubeId?: string }> {
+): Promise<{ cast: string[]; youtubeId?: string; runtimeMinutes?: number }> {
   const pool = getTmdbKeyPool(apiKey);
   if (pool.length === 0) return { cast: [] };
-  const detailsCacheKey = `tmdb:details:${mediaType}:${tmdbId}`;
-  const cachedDetails = getCached<{ cast: string[]; youtubeId?: string }>(detailsCacheKey);
+  const detailsCacheKey = `tmdb:details:v2:${mediaType}:${tmdbId}`;
+  const cachedDetails = getCached<{ cast: string[]; youtubeId?: string; runtimeMinutes?: number }>(
+    detailsCacheKey
+  );
   if (cachedDetails) return cachedDetails;
 
   try {
-    const [videosRes, creditsRes] = await Promise.allSettled([
+    const [videosRes, creditsRes, infoRes] = await Promise.allSettled([
       fetchTmdbWithPool<{
         results?: { site: string; type: string; key: string; name?: string; official?: boolean }[];
       }>(
@@ -454,6 +459,15 @@ export async function fetchTmdbDetails(
         apiKey,
         (activeKey) =>
           `${TMDB_BASE}/${mediaType}/${tmdbId}/credits?api_key=${encodeURIComponent(activeKey)}`
+      ),
+      fetchTmdbWithPool<{
+        runtime?: number | null;
+        episode_run_time?: number[];
+        last_episode_to_air?: { runtime?: number | null } | null;
+      }>(
+        apiKey,
+        (activeKey) =>
+          `${TMDB_BASE}/${mediaType}/${tmdbId}?api_key=${encodeURIComponent(activeKey)}`
       ),
     ]);
 
@@ -481,12 +495,134 @@ export async function fetchTmdbDetails(
         ? creditsRes.value.cast.slice(0, 6).map((c) => c.name)
         : [];
 
-    const result = { cast, youtubeId };
-    if (cast.length > 0 || youtubeId) {
+    let runtimeMinutes: number | undefined;
+    if (infoRes.status === 'fulfilled' && infoRes.value) {
+      const rawRuntime =
+        mediaType === 'movie'
+          ? infoRes.value.runtime
+          : infoRes.value.episode_run_time?.[0] ?? infoRes.value.last_episode_to_air?.runtime;
+      runtimeMinutes = parseRuntimeMinutes(rawRuntime) ?? undefined;
+    }
+
+    const result = { cast, youtubeId, runtimeMinutes };
+    if (cast.length > 0 || youtubeId || runtimeMinutes) {
       setCached(detailsCacheKey, result, TMDB_DETAILS_TTL);
     }
     return result;
   } catch {
     return { cast: [] };
   }
+}
+
+const RUNTIME_CACHE_TTL = 24 * 60 * 60 * 1000;
+
+/**
+ * Resolves the official release runtime (in minutes) of a movie from TMDB and OMDb in parallel.
+ * Used before listing or playing movie streams to enforce >=60m and >=75% official runtime matching.
+ */
+export async function resolveOfficialMovieRuntime(params: {
+  title: string;
+  year?: number | null;
+  tmdbId?: number;
+  mediaType?: 'movie' | 'tv';
+  tmdbApiKey?: string;
+  omdbApiKey?: string;
+  signal?: AbortSignal;
+}): Promise<{ runtimeMinutes: number | null; source: 'tmdb' | 'omdb' | 'none' }> {
+  const cleanedTitle = cleanRequestedTitle(params.title) || params.title.trim();
+  if (!cleanedTitle && !params.tmdbId) {
+    return { runtimeMinutes: null, source: 'none' };
+  }
+
+  const validYear =
+    typeof params.year === 'number' && params.year >= 1920 && params.year <= new Date().getFullYear() + 1
+      ? params.year
+      : undefined;
+  const targetMediaType = params.mediaType ?? 'movie';
+  const cacheKey = `runtime:official:v1:${targetMediaType}:${params.tmdbId ?? 'search'}:${validYear ?? 'any'}:${cleanedTitle.toLowerCase()}`;
+  const cached = getCached<{ runtimeMinutes: number | null; source: 'tmdb' | 'omdb' | 'none' }>(
+    cacheKey
+  );
+  if (cached) return cached;
+
+  const tmdbKey = getEffectiveTmdbApiKey(params.tmdbApiKey);
+  const tmdbPromise = (async (): Promise<number | null> => {
+    if (getTmdbKeyPool(tmdbKey).length === 0) return null;
+    try {
+      let resolvedId = params.tmdbId;
+      if (!resolvedId && cleanedTitle) {
+        const searchData = await fetchTmdbWithPool<{ results?: TmdbResult[] }>(
+          tmdbKey,
+          (activeKey) => {
+            const qp = new URLSearchParams({
+              api_key: activeKey,
+              include_adult: 'false',
+              language: 'en-US',
+              query: cleanedTitle,
+              page: '1',
+            });
+            if (validYear && targetMediaType === 'movie') {
+              qp.set('primary_release_year', String(validYear));
+            }
+            return `${TMDB_BASE}/search/${targetMediaType}?${qp.toString()}`;
+          },
+          params.signal
+        );
+        const candidates = (searchData?.results ?? []).filter((r) => isTmdbRecordFamilySafe(r));
+        const best = candidates
+          .map((r) => {
+            const recTitle = r.title || r.name || '';
+            const m = scoreTitleMatch(cleanedTitle, recTitle);
+            if (!m.matched) return null;
+            const dateStr = r.release_date || r.first_air_date || '';
+            const recYear = dateStr ? Number(dateStr.slice(0, 4)) : undefined;
+            const yr = verifyReleaseYear(validYear, recTitle, { candidateYear: recYear });
+            if (!yr.ok) return null;
+            return { id: r.id, score: m.score + (yr.matchedYear ? 150 : 0) };
+          })
+          .filter((x): x is { id: number; score: number } => Boolean(x))
+          .sort((a, b) => b.score - a.score)[0];
+        resolvedId = best?.id;
+      }
+      if (!resolvedId || params.signal?.aborted) return null;
+
+      const info = await fetchTmdbWithPool<{
+        runtime?: number | null;
+        episode_run_time?: number[];
+        last_episode_to_air?: { runtime?: number | null } | null;
+      }>(
+        tmdbKey,
+        (activeKey) =>
+          `${TMDB_BASE}/${targetMediaType}/${resolvedId}?api_key=${encodeURIComponent(activeKey)}`,
+        params.signal
+      );
+      if (!info) return null;
+      const rawRuntime =
+        targetMediaType === 'movie'
+          ? info.runtime
+          : info.episode_run_time?.[0] ?? info.last_episode_to_air?.runtime;
+      return parseRuntimeMinutes(rawRuntime);
+    } catch {
+      return null;
+    }
+  })();
+
+  const omdbPromise = cleanedTitle
+    ? fetchOmdbByTitle(cleanedTitle, validYear, params.omdbApiKey, params.signal)
+        .then((d) => d?.runtimeMinutes ?? parseRuntimeMinutes(d?.runtime))
+        .catch(() => null)
+    : Promise.resolve(null);
+
+  const [tmdbMin, omdbMin] = await Promise.all([tmdbPromise, omdbPromise]);
+  const outcome: { runtimeMinutes: number | null; source: 'tmdb' | 'omdb' | 'none' } =
+    tmdbMin && tmdbMin > 0
+      ? { runtimeMinutes: tmdbMin, source: 'tmdb' }
+      : omdbMin && omdbMin > 0
+        ? { runtimeMinutes: omdbMin, source: 'omdb' }
+        : { runtimeMinutes: null, source: 'none' };
+
+  if (outcome.runtimeMinutes !== null && !params.signal?.aborted) {
+    setCached(cacheKey, outcome, RUNTIME_CACHE_TTL);
+  }
+  return outcome;
 }

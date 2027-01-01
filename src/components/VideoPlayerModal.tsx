@@ -68,7 +68,14 @@ import {
   getVimeoTokenPool,
   searchVimeoSafeVideos,
 } from '../utils/vimeo';
+import { getCached, setCached } from '../utils/cache';
 import { fetchOmdbByTitle, type OmdbDetails } from '../utils/omdb';
+import {
+  computeMovieMinDurationSeconds,
+  formatOfficialRuntimeLabel,
+  scoreDurationProximity,
+} from '../utils/runtimeMatch';
+import { resolveOfficialMovieRuntime } from '../utils/tmdb';
 import {
   fetchWatchmodeAvailability,
   type WatchmodeAvailabilityResult,
@@ -97,6 +104,7 @@ interface VideoPlayerModalProps {
   youtubeApiKey: string;
   vimeoToken: string;
   jamendoClientId?: string;
+  tmdbApiKey?: string;
   omdbApiKey?: string;
   watchmodeApiKey?: string;
   sjDownloaderUrl?: string;
@@ -117,6 +125,7 @@ export function VideoPlayerModal({
   youtubeApiKey,
   vimeoToken,
   jamendoClientId,
+  tmdbApiKey,
   omdbApiKey,
   watchmodeApiKey,
   sjDownloaderUrl,
@@ -194,6 +203,7 @@ export function VideoPlayerModal({
   const autoFallbackTriggeredRef = useRef(false);
   const triedArchiveFallbackRef = useRef(false);
   const triedDmFallbackRef = useRef(false);
+  const triedVimeoFallbackRef = useRef(false);
   const preResolvedArchiveRef = useRef<{
     identifier: string;
     mp4Url: string;
@@ -201,6 +211,7 @@ export function VideoPlayerModal({
     year: number | string;
   } | null>(null);
   const dmMatchesRef = useRef<DailymotionVideo[]>([]);
+  const vimeoMatchesRef = useRef<VimeoVideo[]>([]);
   const parallelLookupRef = useRef<Promise<void> | null>(null);
   const [orchestratorStatus, setOrchestratorStatus] = useState(() =>
     getOrchestratorStatus()
@@ -234,6 +245,8 @@ export function VideoPlayerModal({
   const [audioMode, setAudioMode] = useState<AudioQualityMode>('original');
   const [aspectMode, setAspectMode] = useState<AspectRatioMode>('16:9');
   const [omdbDetails, setOmdbDetails] = useState<OmdbDetails | null>(null);
+  const [officialRuntimeMinutes, setOfficialRuntimeMinutes] = useState<number | null>(null);
+  const [runtimeResolvedKey, setRuntimeResolvedKey] = useState<string | null>(null);
   const [watchmodeAvailability, setWatchmodeAvailability] =
     useState<WatchmodeAvailabilityResult | null>(null);
   const [downloadingDirect, setDownloadingDirect] = useState(false);
@@ -320,6 +333,8 @@ export function VideoPlayerModal({
         ? session.mediaItem?.genre
         : undefined;
 
+  // Note: archive.org/download/* 302-redirects to dn*.ca.archive.org without Access-Control-Allow-Origin,
+  // so setting crossOrigin="anonymous" blocks Archive.org MP4 playback in Chrome with a CORS error.
   const isCorsEqSafe = Boolean(
     activeDirectUrl &&
       (() => {
@@ -327,7 +342,6 @@ export function VideoPlayerModal({
           const parsed = new URL(activeDirectUrl, window.location.origin);
           if (parsed.origin === window.location.origin) return true;
           return (
-            parsed.hostname.endsWith('archive.org') ||
             parsed.hostname.endsWith('mux.dev') ||
             parsed.hostname.endsWith('unified-streaming.com')
           );
@@ -738,22 +752,23 @@ export function VideoPlayerModal({
       customQueryTrimmed
     );
 
-  const baseFullSearchQuery =
-    officialHindiUrduOnly
-      ? `${cleanTitleForSearch}${session.mediaItem?.year ? ` ${session.mediaItem.year}` : ''} official full movie Hindi dubbed`
-      : customQueryTrimmed && channelPreset === 'auto' && (hasExplicitPlaybackKeyword || isMusicSearch)
-        ? customQueryTrimmed
-        : buildOrchestratedVideoQuery({
-            title: customQueryTrimmed || cleanTitleForSearch,
-            year: session.mediaItem?.year,
-            language: session.mediaItem?.language,
-            appLanguageCode: languageCode,
-            category: session.mediaItem?.category,
-            isMusic: isMusicSearch,
-            channelPresetId: channelPreset,
-          });
+  const isDramaFromQuery =
+    /\b(full\s*episode|full\s*drama|drama\s*episode|episodes|turkish\s*drama|pakistani\s*drama|osman|ertugrul|kurulus|season\s*\d+)\b/i.test(
+      customQueryTrimmed
+    );
 
-  const fullSearchQuery = baseFullSearchQuery.trim();
+  const isCollectionOrStarSearch = Boolean(
+    !session.mediaItem &&
+      customQueryTrimmed &&
+      /\b(allu\s*arjun|prabhas|mahesh\s*babu|sidhu\s*moose|goldmines|shemaroo|rajshri|t[\s-]?series|yrf|bollywood|hollywood|south\s*indian|punjabi\s*(?:full\s*)?movies?|pakistani\s*dramas?|turkish\s*dramas?|official\s*songs?|jukebox)\b/i.test(
+        customQueryTrimmed
+      )
+  );
+
+  // Use exact title + year verification for real movies/dramas; leave blank ONLY for broad star/channel collection queries
+  // (which still strictly enforce official verified studios, anti-fake checks, and 45+/60+ min durations).
+  const expectedTitleForMatch = isCollectionOrStarSearch ? '' : cleanTitleForSearch;
+
   const isLiveNewsSession =
     /\b(live\s*news|live\s*tv|24\/7\s*live)\b/i.test(session.subtitle) ||
     /\blive\b/i.test(customQueryTrimmed);
@@ -769,7 +784,8 @@ export function VideoPlayerModal({
     session.mediaItem?.category === 'pak_drama' ||
     session.mediaItem?.category === 'turkish_drama' ||
     session.mediaItem?.category === 'series' ||
-    session.mediaItem?.mediaType === 'tv';
+    session.mediaItem?.mediaType === 'tv' ||
+    isDramaFromQuery;
 
   const isMovieSession =
     session.mediaItem?.category === 'movie' ||
@@ -781,8 +797,43 @@ export function VideoPlayerModal({
 
   const isMovieOrDramaFull = isMovieSession || isDramaSession;
 
-  // Strictly 60+ minutes (3600s) for movies, 45+ minutes (2700s) for dramas, blocking all clips/trailers under 45m
-  const fullModeMinDurationSeconds = isMovieSession ? 3600 : isDramaSession ? 2700 : 0;
+  const baseFullSearchQuery =
+    officialHindiUrduOnly
+      ? isCollectionOrStarSearch && customQueryTrimmed
+        ? customQueryTrimmed
+        : isDramaSession
+          ? /\b(episode|urdu|hindi)\b/i.test(customQueryTrimmed) && !session.mediaItem
+            ? customQueryTrimmed
+            : `${cleanTitleForSearch}${session.mediaItem?.year ? ` ${session.mediaItem.year}` : ''} official Urdu full episode`
+          : `${cleanTitleForSearch}${session.mediaItem?.year ? ` ${session.mediaItem.year}` : ''} official full movie Hindi dubbed`
+      : customQueryTrimmed && channelPreset === 'auto' && (hasExplicitPlaybackKeyword || isMusicSearch)
+        ? customQueryTrimmed
+        : buildOrchestratedVideoQuery({
+            title: customQueryTrimmed || cleanTitleForSearch,
+            year: session.mediaItem?.year,
+            language: session.mediaItem?.language,
+            appLanguageCode: languageCode,
+            category: session.mediaItem?.category,
+            isMusic: isMusicSearch,
+            channelPresetId: channelPreset,
+          });
+
+  const fullSearchQuery = baseFullSearchQuery.trim();
+
+  // Strictly 60+ minutes (3600s) AND >= 75% of official TMDB/OMDb runtime for movies,
+  // 45+ minutes (2700s) for dramas, blocking all clips/trailers/teasers/promos/shorts.
+  const runtimeLookupKey =
+    isMovieSession && !isCollectionOrStarSearch && !session.isCustomStream && !isMusicSession
+      ? `${session.mediaItem?.tmdbId ?? 'search'}|${session.mediaItem?.year ?? 'any'}|${cleanTitleForSearch.toLowerCase()}`
+      : null;
+  const effectiveOfficialRuntimeMinutes =
+    runtimeLookupKey && runtimeResolvedKey === runtimeLookupKey ? officialRuntimeMinutes : null;
+  const isRuntimeCheckReady = !runtimeLookupKey || runtimeResolvedKey === runtimeLookupKey;
+  const fullModeMinDurationSeconds = isMovieSession
+    ? computeMovieMinDurationSeconds(effectiveOfficialRuntimeMinutes, 3600)
+    : isDramaSession
+      ? 2700
+      : 0;
 
   const isPublicDomainOrClassic = Boolean(
     (session.mediaItem?.year && session.mediaItem.year <= 1975) ||
@@ -801,7 +852,9 @@ export function VideoPlayerModal({
   });
   const secondaryHindiYouTubeQuery =
     hindiUrduMovieContext && isMovieOrDramaFull && !isMusicSearch && channelPreset === 'auto'
-      ? `${cleanTitleForSearch} official full movie Hindi`.trim()
+      ? isDramaSession
+        ? `${cleanTitleForSearch} official Urdu full episode`.trim()
+        : `${cleanTitleForSearch} official full movie Hindi`.trim()
       : null;
 
   const ytVqParam = encodeURIComponent(selectedQuality.ytVq);
@@ -860,6 +913,52 @@ export function VideoPlayerModal({
   const requestedExactTitle = cleanRequestedTitle(
     session.customSearchQuery || session.title || activeTitle
   );
+
+  // Resolve official movie release runtime from TMDB / OMDb when not already handled by the full-mode parallel racer
+  useEffect(() => {
+    if (!runtimeLookupKey || (playMode === 'full' && !session.isCustomStream && !isMusicSession)) {
+      if (!runtimeLookupKey) {
+        setOfficialRuntimeMinutes(null);
+      }
+      return;
+    }
+    if (runtimeResolvedKey === runtimeLookupKey) return;
+    const controller = new AbortController();
+    const targetTitle = cleanTitleForSearch || session.title;
+    void resolveOfficialMovieRuntime({
+      title: targetTitle,
+      year: session.mediaItem?.year,
+      tmdbId: session.mediaItem?.tmdbId,
+      mediaType: session.mediaItem?.mediaType ?? 'movie',
+      tmdbApiKey,
+      omdbApiKey,
+      signal: controller.signal,
+    })
+      .then((res) => {
+        if (controller.signal.aborted) return;
+        setOfficialRuntimeMinutes(res.runtimeMinutes);
+        setRuntimeResolvedKey(runtimeLookupKey);
+      })
+      .catch(() => {
+        if (controller.signal.aborted) return;
+        setOfficialRuntimeMinutes(null);
+        setRuntimeResolvedKey(runtimeLookupKey);
+      });
+    return () => controller.abort();
+  }, [
+    playMode,
+    session.isCustomStream,
+    isMusicSession,
+    runtimeLookupKey,
+    runtimeResolvedKey,
+    cleanTitleForSearch,
+    session.title,
+    session.mediaItem?.year,
+    session.mediaItem?.tmdbId,
+    session.mediaItem?.mediaType,
+    tmdbApiKey,
+    omdbApiKey,
+  ]);
 
   // Enrich player header with official OMDb IMDb rating, RT score, runtime, box office, director, actors & awards
   useEffect(() => {
@@ -926,7 +1025,11 @@ export function VideoPlayerModal({
     return candidate;
   };
 
-  const triggerSmartFallbackToDailymotionOrArchive = async (reason: string) => {
+  const triggerSmartFallbackToDailymotionOrArchive = async (
+    reason: string,
+    signal?: AbortSignal
+  ) => {
+    if (signal?.aborted) return;
     setYtFallbackNotice(null);
     setDmNotice(null);
     setArchiveNotice(null);
@@ -934,6 +1037,7 @@ export function VideoPlayerModal({
     if (parallelLookupRef.current) {
       await parallelLookupRef.current.catch(() => {});
     }
+    if (signal?.aborted) return;
 
     // Source 2: Internet Archive (archive.org) direct MP4 — already fetched in parallel when available
     if (!triedArchiveFallbackRef.current) {
@@ -969,20 +1073,24 @@ export function VideoPlayerModal({
           hindiUrduMovieContext && isMovieOrDramaFull ? `${arcTitle} Hindi full movie` : arcTitle;
         const arcSearchOpts = {
           expectedYear: session.mediaItem?.year,
-          expectedTitle: cleanTitleForSearch,
+          expectedTitle: expectedTitleForMatch,
         };
-        let archiveHits = await searchArchiveOrgSafe(primaryArcQuery, archiveKind, undefined, arcSearchOpts);
-        if (archiveHits.length === 0 && primaryArcQuery !== arcTitle) {
-          archiveHits = await searchArchiveOrgSafe(arcTitle, archiveKind, undefined, arcSearchOpts);
+        let archiveHits = await searchArchiveOrgSafe(primaryArcQuery, archiveKind, signal, arcSearchOpts);
+        if (archiveHits.length === 0 && primaryArcQuery !== arcTitle && !signal?.aborted) {
+          archiveHits = await searchArchiveOrgSafe(arcTitle, archiveKind, signal, arcSearchOpts);
         }
+        if (signal?.aborted) return;
         if (archiveHits.length > 0) {
           setArchiveMatches(archiveHits);
           for (const candidate of archiveHits.slice(0, 4)) {
+            if (signal?.aborted) return;
             const verified = await resolveArchiveMp4Verified(
               candidate.identifier,
               selectedQuality.tier,
-              fullModeMinDurationSeconds
+              fullModeMinDurationSeconds,
+              effectiveOfficialRuntimeMinutes
             );
+            if (signal?.aborted) return;
             if (verified?.url) {
               setActiveArchiveId(candidate.identifier);
               setActiveDirectUrl(verified.url);
@@ -1001,9 +1109,11 @@ export function VideoPlayerModal({
           }
         }
       } finally {
-        setArchiveLoading(false);
+        if (!signal?.aborted) setArchiveLoading(false);
       }
     }
+
+    if (signal?.aborted) return;
 
     // Source 3: Dailymotion full-length stream fallback (reusing parallel match when already loaded)
     if (!triedDmFallbackRef.current) {
@@ -1029,14 +1139,17 @@ export function VideoPlayerModal({
       try {
         const dmQuery = session.customSearchQuery?.trim() || buildDmQueryForTitle();
         const dmOptions = {
-          expectedTitle: cleanTitleForSearch,
+          expectedTitle: expectedTitleForMatch,
           minDurationSeconds: fullModeMinDurationSeconds,
           releaseYear: session.mediaItem?.year,
+          expectedRuntimeMinutes: effectiveOfficialRuntimeMinutes,
         };
-        let dmRes = await searchDailymotionDirect(dmQuery, undefined, 10, dmOptions);
+        let dmRes = await searchDailymotionDirect(dmQuery, signal, 10, dmOptions);
+        if (signal?.aborted) return;
         if ((dmRes.error || dmRes.videos.length === 0) && requestedExactTitle) {
-          dmRes = await searchDailymotionDirect(requestedExactTitle, undefined, 10, dmOptions);
+          dmRes = await searchDailymotionDirect(requestedExactTitle, signal, 10, dmOptions);
         }
+        if (signal?.aborted) return;
 
         if (!dmRes.error && dmRes.videos.length > 0) {
           dmMatchesRef.current = dmRes.videos;
@@ -1055,9 +1168,34 @@ export function VideoPlayerModal({
           return;
         }
       } finally {
-        setDmLoading(false);
+        if (!signal?.aborted) setDmLoading(false);
       }
     }
+
+    if (signal?.aborted) return;
+
+    // Source 4: Vimeo HD full-length stream fallback (reusing parallel match when already loaded)
+    if (!triedVimeoFallbackRef.current && getVimeoTokenPool(vimeoToken).length > 0) {
+      triedVimeoFallbackRef.current = true;
+      const cachedVimeo = vimeoMatchesRef.current;
+      if (cachedVimeo.length > 0) {
+        setVimeoMatches(cachedVimeo);
+        setActiveVimeoId(cachedVimeo[0].id);
+        setActiveSubtitle(
+          `${cachedVimeo[0].durationLabel} · ${cachedVimeo[0].qualityLabel ?? 'HD'} · ${cachedVimeo[0].ownerName} · Vimeo`
+        );
+        setYtEmbedError(null);
+        setIsCopyrightLockedRelease(false);
+        setPlayMode('vimeo');
+        reportStreamSource('Vimeo HD');
+        setYtFallbackNotice(
+          'Switched automatically to verified Source 4 (Vimeo HD) for uninterrupted playback.'
+        );
+        return;
+      }
+    }
+
+    if (signal?.aborted) return;
 
     // Honest unavailability state: NEVER auto-play a trailer, song, or unverified upload as a full movie.
     setIsCopyrightLockedRelease(true);
@@ -1066,10 +1204,11 @@ export function VideoPlayerModal({
         cleanTitleForSearch,
         session.mediaItem?.year,
         youtubeApiKey,
-        undefined,
+        signal,
         hindiUrduMovieContext
       )
         .then((studioClips) => {
+          if (signal?.aborted) return;
           const validStudioClips = studioClips.filter((v) => !failedYtIdsRef.current.has(v.videoId));
           if (validStudioClips.length > 0) {
             setOfficialTrailerSongs(validStudioClips);
@@ -1104,53 +1243,149 @@ export function VideoPlayerModal({
     return () => controller.abort();
   }, [playMode, isExactFullYoutube, activeYoutubeId, activeTitle]);
 
-  // Simultaneously check YouTube (long/official), Internet Archive (archive.org) & Dailymotion
-  // so only genuine full-length original prints play while fallback sources are pre-warmed.
+  // Reset fallback guards whenever the requested title/query/preset changes
+  useEffect(() => {
+    autoFallbackTriggeredRef.current = false;
+    triedArchiveFallbackRef.current = false;
+    triedDmFallbackRef.current = false;
+    triedVimeoFallbackRef.current = false;
+  }, [session.title, session.customSearchQuery, session.mediaItem?.id, channelPreset, officialHindiUrduOnly]);
+
+  // Fastest-Source-Wins Parallel API Racing (YouTube + Internet Archive + Dailymotion + Vimeo + TMDB/OMDb Runtime)
+  // Fires ALL sources simultaneously at t=0, uses Promise.any so the FIRST valid full-length stream plays immediately,
+  // caches verified winning streams in memory & localStorage for 0ms repeat loads, and preserves strict >=60m & >=75% runtime rules.
   useEffect(() => {
     if (playMode !== 'full' || session.isCustomStream || isMusicSession) {
       return;
     }
 
+    const winnerCacheKey =
+      !isCollectionOrStarSearch && channelPreset === 'auto'
+        ? `stream:winner:v1:${isMovieSession ? 'm' : isDramaSession ? 'd' : 'o'}:${officialHindiUrduOnly ? 'hu' : 'all'}:${session.mediaItem?.year ?? 'any'}:${(cleanTitleForSearch || session.title).toLowerCase()}`
+        : null;
+
+    type CachedStreamWinner =
+      | { source: 'youtube'; video: YouTubeLongVideo; runtimeMinutes: number | null }
+      | { source: 'archive'; identifier: string; mp4Url: string; title: string; year: number; runtimeMinutes: number | null }
+      | { source: 'dailymotion'; video: DailymotionVideo; runtimeMinutes: number | null }
+      | { source: 'vimeo'; video: VimeoVideo; runtimeMinutes: number | null };
+
+    // 0ms instant replay from memory/localStorage cache on revisit/tab switch
+    if (winnerCacheKey && !selectedYtLongId && !activeDirectUrl && !activeDmId && !activeVimeoId) {
+      const cachedWinner = getCached<CachedStreamWinner>(winnerCacheKey);
+      if (cachedWinner) {
+        if (cachedWinner.runtimeMinutes) {
+          setOfficialRuntimeMinutes(cachedWinner.runtimeMinutes);
+          if (runtimeLookupKey) setRuntimeResolvedKey(runtimeLookupKey);
+        }
+        if (cachedWinner.source === 'youtube' && !failedYtIdsRef.current.has(cachedWinner.video.videoId)) {
+          setYtLongMatches((prev) => (prev.length > 0 ? prev : [cachedWinner.video]));
+          setSelectedYtLongId(cachedWinner.video.videoId);
+          setYtEmbedError(null);
+          setYtLoading(false);
+          reportStreamSource('YouTube');
+          return;
+        }
+        if (cachedWinner.source === 'archive') {
+          setActiveArchiveId(cachedWinner.identifier);
+          setActiveDirectUrl(cachedWinner.mp4Url);
+          setActiveSubtitle(`${cachedWinner.year} · Internet Archive Direct MP4 (${selectedQuality.badge})`);
+          setYtEmbedError(null);
+          setYtLoading(false);
+          setIsCopyrightLockedRelease(false);
+          setPlayMode('mp4');
+          reportStreamSource('Archive.org MP4');
+          return;
+        }
+        if (cachedWinner.source === 'dailymotion') {
+          dmMatchesRef.current = [cachedWinner.video];
+          setDmMatches([cachedWinner.video]);
+          setActiveDmId(cachedWinner.video.id);
+          setActiveSubtitle(`${cachedWinner.video.durationLabel} · ${cachedWinner.video.ownerName} · Dailymotion`);
+          setYtEmbedError(null);
+          setYtLoading(false);
+          setIsCopyrightLockedRelease(false);
+          setPlayMode('dailymotion');
+          reportStreamSource('Dailymotion');
+          return;
+        }
+        if (cachedWinner.source === 'vimeo') {
+          vimeoMatchesRef.current = [cachedWinner.video];
+          setVimeoMatches([cachedWinner.video]);
+          setActiveVimeoId(cachedWinner.video.id);
+          setActiveSubtitle(
+            `${cachedWinner.video.durationLabel} · ${cachedWinner.video.qualityLabel ?? 'HD'} · ${cachedWinner.video.ownerName} · Vimeo`
+          );
+          setYtEmbedError(null);
+          setYtLoading(false);
+          setIsCopyrightLockedRelease(false);
+          setPlayMode('vimeo');
+          reportStreamSource('Vimeo HD');
+          return;
+        }
+      }
+    }
+
     const validInitialMatches =
       session.initialYtMatches && session.initialYtMatches.length > 0
-        ? session.initialYtMatches.filter((v) => {
-            if (!isGenuineRealVideo({ title: v.title, channelTitle: v.channelTitle })) {
-              return false;
-            }
-            if (v.embeddable === false) return false;
-            if (!isMovieOrDramaFull) return true;
-            if (
-              isDisallowedFullMovieUpload({
-                title: v.title,
-                channelTitle: v.channelTitle,
-              })
-            ) {
-              return false;
-            }
-            if (isFakePartOneLoop(v.title, cleanTitleForSearch)) return false;
-            if (
-              !verifyReleaseYear(session.mediaItem?.year, v.title, {
-                publishedAt: v.publishedAt,
-              }).ok
-            ) {
-              return false;
-            }
-            if (typeof v.durationSeconds !== 'number' || v.durationSeconds < fullModeMinDurationSeconds) {
-              return false;
-            }
-            if (!v.isOfficialVerified) {
-              return false;
-            }
-            return true;
-          })
+        ? session.initialYtMatches
+            .filter((v) => {
+              if (!isGenuineRealVideo({ title: v.title, channelTitle: v.channelTitle })) {
+                return false;
+              }
+              if (v.embeddable === false) return false;
+              if (!isMovieOrDramaFull) return true;
+              if (
+                isDisallowedFullMovieUpload({
+                  title: v.title,
+                  channelTitle: v.channelTitle,
+                })
+              ) {
+                return false;
+              }
+              if (isFakePartOneLoop(v.title, expectedTitleForMatch)) return false;
+              if (
+                !verifyReleaseYear(session.mediaItem?.year, v.title, {
+                  publishedAt: v.publishedAt,
+                }).ok
+              ) {
+                return false;
+              }
+              const floorMin = isMovieSession
+                ? computeMovieMinDurationSeconds(effectiveOfficialRuntimeMinutes, 3600)
+                : isDramaSession
+                  ? 2700
+                  : 0;
+              if (typeof v.durationSeconds !== 'number' || v.durationSeconds < floorMin) {
+                return false;
+              }
+              if (!v.isOfficialVerified) {
+                return false;
+              }
+              return true;
+            })
+            .sort((a, b) => {
+              if (!isMovieSession) return 0;
+              return (
+                scoreDurationProximity(b.durationSeconds ?? 0, effectiveOfficialRuntimeMinutes) -
+                scoreDurationProximity(a.durationSeconds ?? 0, effectiveOfficialRuntimeMinutes)
+              );
+            })
         : [];
 
-    // If opened directly from a Global Category Tab with verified 45+/60+ min embeddable matches, play immediately.
-    if (validInitialMatches.length > 0 && channelPreset === 'auto' && !selectedYtLongId) {
+    // Instant play if opened directly from a Global Category Tab with verified matches & runtime already known
+    if (
+      validInitialMatches.length > 0 &&
+      channelPreset === 'auto' &&
+      !selectedYtLongId &&
+      (!isMovieSession || isRuntimeCheckReady)
+    ) {
       const preferred =
-        (session.youtubeId
-          ? validInitialMatches.find((v) => v.videoId === session.youtubeId)
-          : undefined) ?? validInitialMatches[0];
+        (isMovieSession && effectiveOfficialRuntimeMinutes
+          ? validInitialMatches[0]
+          : session.youtubeId
+            ? validInitialMatches.find((v) => v.videoId === session.youtubeId)
+            : undefined) ?? validInitialMatches[0];
       if (preferred) {
         setYtLongMatches(validInitialMatches);
         setSelectedYtLongId(preferred.videoId);
@@ -1168,8 +1403,102 @@ export function VideoPlayerModal({
     setOfficialTrailerSongs([]);
     preResolvedArchiveRef.current = null;
     dmMatchesRef.current = [];
+    vimeoMatchesRef.current = [];
+    autoFallbackTriggeredRef.current = false;
+    triedArchiveFallbackRef.current = false;
+    triedDmFallbackRef.current = false;
+    triedVimeoFallbackRef.current = false;
+    setYtLongMatches([]);
+    setYtLoading(true);
+    setSelectedYtLongId(null);
 
     const controller = new AbortController();
+    let winnerChosen = false;
+
+    // 1. Fire TMDB + OMDb official runtime lookup SIMULTANEOUSLY with all 4 stream sources (no serial delay!)
+    const runtimePromise: Promise<number | null> = runtimeLookupKey
+      ? resolveOfficialMovieRuntime({
+          title: cleanTitleForSearch || session.title,
+          year: session.mediaItem?.year,
+          tmdbId: session.mediaItem?.tmdbId,
+          mediaType: session.mediaItem?.mediaType ?? 'movie',
+          tmdbApiKey,
+          omdbApiKey,
+          signal: controller.signal,
+        })
+          .then((res) => {
+            if (!controller.signal.aborted) {
+              setOfficialRuntimeMinutes(res.runtimeMinutes);
+              setRuntimeResolvedKey(runtimeLookupKey);
+            }
+            return res.runtimeMinutes;
+          })
+          .catch(() => {
+            if (!controller.signal.aborted) {
+              setRuntimeResolvedKey(runtimeLookupKey);
+            }
+            return null;
+          })
+      : Promise.resolve(effectiveOfficialRuntimeMinutes);
+
+    const initialFloorSeconds = isMovieSession ? 3600 : isDramaSession ? 2700 : 0;
+
+    const getStrictMinSeconds = (rt: number | null) =>
+      isMovieSession ? computeMovieMinDurationSeconds(rt, 3600) : initialFloorSeconds;
+
+    const applyWinner = (winner: CachedStreamWinner) => {
+      if (winnerChosen || controller.signal.aborted) return;
+      winnerChosen = true;
+      if (winnerCacheKey) {
+        setCached(winnerCacheKey, winner, 30 * 60 * 1000);
+      }
+      setYtLoading(false);
+      setYtEmbedError(null);
+      setIsCopyrightLockedRelease(false);
+
+      if (winner.source === 'youtube') {
+        setSelectedYtLongId(winner.video.videoId);
+        reportStreamSource('YouTube');
+        return;
+      }
+      if (winner.source === 'archive') {
+        setActiveArchiveId(winner.identifier);
+        setActiveDirectUrl(winner.mp4Url);
+        setActiveSubtitle(
+          `${winner.year} · Internet Archive Direct MP4 (${selectedQuality.badge})`
+        );
+        setPlayMode('mp4');
+        reportStreamSource('Archive.org MP4');
+        setYtFallbackNotice(
+          isPublicDomainOrClassic
+            ? 'Playing full-length restored classic stream directly from Internet Archive (archive.org).'
+            : 'Fastest verified full-length source ready: Archive.org Direct MP4.'
+        );
+        return;
+      }
+      if (winner.source === 'dailymotion') {
+        setActiveDmId(winner.video.id);
+        setActiveSubtitle(
+          `${winner.video.durationLabel} · ${winner.video.ownerName} · Dailymotion`
+        );
+        setPlayMode('dailymotion');
+        reportStreamSource('Dailymotion');
+        setYtFallbackNotice(
+          'Fastest verified full-length source ready: Dailymotion.'
+        );
+        return;
+      }
+      setActiveVimeoId(winner.video.id);
+      setActiveSubtitle(
+        `${winner.video.durationLabel} · ${winner.video.qualityLabel ?? 'HD'} · ${winner.video.ownerName} · Vimeo`
+      );
+      setPlayMode('vimeo');
+      reportStreamSource('Vimeo HD');
+      setYtFallbackNotice(
+        'Fastest verified full-length source ready: Vimeo HD.'
+      );
+    };
+
     const arcKind: 'all' | 'movie' | 'cartoon' =
       session.mediaItem?.category === 'cartoon'
         ? 'cartoon'
@@ -1181,180 +1510,234 @@ export function VideoPlayerModal({
       hindiUrduMovieContext && isMovieOrDramaFull ? `${arcTitle} Hindi full movie` : arcTitle;
     const arcSearchOpts = {
       expectedYear: session.mediaItem?.year,
-      expectedTitle: cleanTitleForSearch,
+      expectedTitle: expectedTitleForMatch,
     };
     const dmQuery = session.customSearchQuery?.trim() || buildDmQueryForTitle();
     const dmOptions = {
-      expectedTitle: cleanTitleForSearch,
-      minDurationSeconds: fullModeMinDurationSeconds,
+      expectedTitle: expectedTitleForMatch,
+      minDurationSeconds: initialFloorSeconds,
+      releaseYear: session.mediaItem?.year,
+    };
+    const ytSearchOpts = {
+      isMusic: isMusicSearch,
+      videoDuration: isMovieOrDramaFull ? ('long' as const) : undefined,
+      minDurationSeconds: initialFloorSeconds,
+      expectedTitle: expectedTitleForMatch,
       releaseYear: session.mediaItem?.year,
     };
 
-    const archivePromise = searchArchiveOrgSafe(
-      primaryArcQuery,
-      arcKind,
-      controller.signal,
-      arcSearchOpts
-    )
-      .then(async (firstHits) => {
-        let hits = firstHits;
-        if (hits.length === 0 && primaryArcQuery !== arcTitle && !controller.signal.aborted) {
-          hits = await searchArchiveOrgSafe(arcTitle, arcKind, controller.signal, arcSearchOpts);
+    // 2. Internet Archive racer
+    const archiveRace = (async (): Promise<CachedStreamWinner> => {
+      let hits = await searchArchiveOrgSafe(
+        primaryArcQuery,
+        arcKind,
+        controller.signal,
+        arcSearchOpts
+      );
+      if (hits.length === 0 && primaryArcQuery !== arcTitle && !controller.signal.aborted) {
+        hits = await searchArchiveOrgSafe(arcTitle, arcKind, controller.signal, arcSearchOpts);
+      }
+      if (controller.signal.aborted || hits.length === 0) throw new Error('no-archive');
+      setArchiveMatches(hits);
+      const rt = await runtimePromise;
+      if (controller.signal.aborted) throw new Error('aborted');
+      const strictMin = getStrictMinSeconds(rt);
+      for (const candidate of hits.slice(0, 4)) {
+        if (controller.signal.aborted) throw new Error('aborted');
+        const verified = await resolveArchiveMp4Verified(
+          candidate.identifier,
+          selectedQuality.tier,
+          strictMin,
+          rt
+        );
+        if (verified?.url) {
+          preResolvedArchiveRef.current = {
+            identifier: candidate.identifier,
+            mp4Url: verified.url,
+            title: candidate.title,
+            year: candidate.year,
+          };
+          return {
+            source: 'archive',
+            identifier: candidate.identifier,
+            mp4Url: verified.url,
+            title: candidate.title,
+            year: candidate.year,
+            runtimeMinutes: rt,
+          };
         }
-        if (controller.signal.aborted || hits.length === 0) return;
-        setArchiveMatches(hits);
-        for (const candidate of hits.slice(0, 4)) {
-          if (controller.signal.aborted) return;
-          const verified = await resolveArchiveMp4Verified(
-            candidate.identifier,
-            selectedQuality.tier,
-            fullModeMinDurationSeconds
-          );
-          if (!controller.signal.aborted && verified?.url) {
-            preResolvedArchiveRef.current = {
-              identifier: candidate.identifier,
-              mp4Url: verified.url,
-              title: candidate.title,
-              year: candidate.year,
-            };
-            const yearOk = verifyReleaseYear(session.mediaItem?.year, candidate.title, {
-              candidateYear: candidate.year,
-            }).ok;
-            if (isPublicDomainOrClassic && yearOk && !controller.signal.aborted) {
-              setActiveArchiveId(candidate.identifier);
-              setActiveDirectUrl(verified.url);
-              setActiveSubtitle(
-                `${candidate.year} · Internet Archive Direct MP4 (${selectedQuality.badge})`
-              );
-              setYtEmbedError(null);
-              setIsCopyrightLockedRelease(false);
-              setPlayMode('mp4');
-              reportStreamSource('Archive.org MP4');
-              setYtFallbackNotice(
-                'Playing full-length restored classic stream directly from Internet Archive (archive.org).'
-              );
-            }
-            return;
-          }
-        }
-      })
-      .catch(() => {});
+      }
+      throw new Error('no-archive-mp4');
+    })();
 
-    const dmPromise = searchDailymotionDirect(dmQuery, controller.signal, 10, dmOptions)
-      .then(async (dmRes) => {
-        if (controller.signal.aborted) return;
-        if ((!dmRes.error && dmRes.videos.length > 0) || !requestedExactTitle) {
-          if (!dmRes.error && dmRes.videos.length > 0) {
-            dmMatchesRef.current = dmRes.videos;
-            setDmMatches(dmRes.videos);
-          }
-          return;
-        }
-        const retryRes = await searchDailymotionDirect(
+    // 3. Dailymotion racer
+    const dmRace = (async (): Promise<CachedStreamWinner> => {
+      let dmRes = await searchDailymotionDirect(dmQuery, controller.signal, 10, dmOptions);
+      if (controller.signal.aborted) throw new Error('aborted');
+      if ((dmRes.error || dmRes.videos.length === 0) && requestedExactTitle) {
+        dmRes = await searchDailymotionDirect(
           requestedExactTitle,
           controller.signal,
           10,
           dmOptions
         );
-        if (!controller.signal.aborted && !retryRes.error && retryRes.videos.length > 0) {
-          dmMatchesRef.current = retryRes.videos;
-          setDmMatches(retryRes.videos);
-        }
-      })
-      .catch(() => {});
-
-    parallelLookupRef.current = Promise.allSettled([archivePromise, dmPromise]).then(() => {});
-
-    if (getYoutubeKeyPool(youtubeApiKey).length === 0) {
-      setYtLongMatches([]);
-      setSelectedYtLongId(null);
-      setYtLoading(false);
-      if (!autoFallbackTriggeredRef.current) {
-        autoFallbackTriggeredRef.current = true;
-        void triggerSmartFallbackToDailymotionOrArchive(
-          'YouTube API key pool is not configured.'
-        );
-      } else {
-        setYtEmbedError({
-          videoId: 'no-api-key',
-          reason:
-            'Add VITE_YOUTUBE_API_KEY in Settings for direct YouTube Top-20 search, or switch to Source 2 (Archive.org MP4) / Source 3 (Dailymotion).',
-        });
       }
+      if (controller.signal.aborted || dmRes.error || dmRes.videos.length === 0) {
+        throw new Error('no-dm');
+      }
+      const rt = await runtimePromise;
+      if (controller.signal.aborted) throw new Error('aborted');
+      const strictMin = getStrictMinSeconds(rt);
+      const valid = dmRes.videos
+        .filter((v) => v.durationSeconds >= strictMin)
+        .sort((a, b) =>
+          isMovieSession
+            ? scoreDurationProximity(b.durationSeconds, rt) -
+              scoreDurationProximity(a.durationSeconds, rt)
+            : 0
+        );
+      if (valid.length === 0) throw new Error('dm-too-short');
+      dmMatchesRef.current = valid;
+      setDmMatches(valid);
+      return { source: 'dailymotion', video: valid[0], runtimeMinutes: rt };
+    })();
+
+    // 4. Vimeo HD racer
+    const vimeoRace = (async (): Promise<CachedStreamWinner> => {
+      if (getVimeoTokenPool(vimeoToken).length === 0 || !(requestedExactTitle || fullSearchQuery)) {
+        throw new Error('no-vimeo-key');
+      }
+      const vRes = await searchVimeoSafeVideos(
+        requestedExactTitle || fullSearchQuery,
+        vimeoToken,
+        controller.signal,
+        10,
+        is4KSelected,
+        expectedTitleForMatch || undefined,
+        {
+          minDurationSeconds: initialFloorSeconds,
+          releaseYear: session.mediaItem?.year,
+        }
+      );
+      if (controller.signal.aborted || vRes.error || vRes.videos.length === 0) {
+        throw new Error('no-vimeo');
+      }
+      const rt = await runtimePromise;
+      if (controller.signal.aborted) throw new Error('aborted');
+      const strictMin = getStrictMinSeconds(rt);
+      const valid = vRes.videos
+        .filter((v) => v.durationSeconds >= strictMin)
+        .sort((a, b) =>
+          isMovieSession
+            ? scoreDurationProximity(b.durationSeconds, rt) -
+              scoreDurationProximity(a.durationSeconds, rt)
+            : 0
+        );
+      if (valid.length === 0) throw new Error('vimeo-too-short');
+      vimeoMatchesRef.current = valid;
+      setVimeoMatches(valid);
+      return { source: 'vimeo', video: valid[0], runtimeMinutes: rt };
+    })();
+
+    // 5. YouTube Data API racer (with multi-key rotation)
+    const ytRace = (async (): Promise<CachedStreamWinner> => {
+      if (getYoutubeKeyPool(youtubeApiKey).length === 0) {
+        throw new Error('no-yt-key');
+      }
+      const res = await searchYouTubeLongVideos(
+        fullSearchQuery,
+        youtubeApiKey,
+        controller.signal,
+        20,
+        ytSearchOpts
+      );
+      if (controller.signal.aborted) throw new Error('aborted');
+      let usable = res.videos.filter(
+        (v) => !failedYtIdsRef.current.has(v.videoId) && v.embeddable !== false
+      );
+
+      if (
+        usable.length === 0 &&
+        secondaryHindiYouTubeQuery &&
+        secondaryHindiYouTubeQuery.toLowerCase() !== fullSearchQuery.toLowerCase() &&
+        !controller.signal.aborted
+      ) {
+        const secondRes = await searchYouTubeLongVideos(
+          secondaryHindiYouTubeQuery,
+          youtubeApiKey,
+          controller.signal,
+          20,
+          ytSearchOpts
+        );
+        if (controller.signal.aborted) throw new Error('aborted');
+        usable = secondRes.videos.filter(
+          (v) => !failedYtIdsRef.current.has(v.videoId) && v.embeddable !== false
+        );
+      }
+
+      const rt = await runtimePromise;
+      if (controller.signal.aborted) throw new Error('aborted');
+      const strictMin = getStrictMinSeconds(rt);
+      const valid = usable
+        .filter((v) => (v.durationSeconds ?? 0) >= strictMin)
+        .sort((a, b) =>
+          isMovieSession
+            ? scoreDurationProximity(b.durationSeconds ?? 0, rt) -
+              scoreDurationProximity(a.durationSeconds ?? 0, rt)
+            : 0
+        );
+      if (valid.length === 0) throw new Error('no-yt-match');
+      setYtLongMatches(valid);
+      const preferredOfficial = officialHindiUrduOnly
+        ? valid.find((v) => v.isOfficialVerified && (v.durationSeconds ?? 0) >= strictMin)
+        : null;
+      return { source: 'youtube', video: preferredOfficial ?? valid[0], runtimeMinutes: rt };
+    })();
+
+    // Keep background promise so manual fallback buttons reuse finished lookups instantaneously
+    parallelLookupRef.current = Promise.allSettled([
+      archiveRace,
+      dmRace,
+      vimeoRace,
+      ytRace,
+    ]).then(() => {});
+
+    // When a user selects a specific channel preset (e.g. Goldmines / Shemaroo), prioritize YouTube first.
+    if (channelPreset !== 'auto' && getYoutubeKeyPool(youtubeApiKey).length > 0) {
+      void ytRace
+        .then((ytWin) => applyWinner(ytWin))
+        .catch(() =>
+          Promise.any([archiveRace, dmRace, vimeoRace])
+            .then((altWin) => applyWinner(altWin))
+            .catch(() => {
+              if (!controller.signal.aborted && !winnerChosen) {
+                autoFallbackTriggeredRef.current = true;
+                void triggerSmartFallbackToDailymotionOrArchive(
+                  'No verified full-length stream matched this preset.',
+                  controller.signal
+                );
+              }
+            })
+        )
+        .finally(() => {
+          if (!controller.signal.aborted) setYtLoading(false);
+        });
       return () => controller.abort();
     }
 
-    setYtLongMatches([]);
-    setYtLoading(true);
-    setSelectedYtLongId(null);
-
-    const ytSearchOpts = {
-      isMusic: isMusicSearch,
-      videoDuration: isMovieOrDramaFull ? ('long' as const) : undefined,
-      minDurationSeconds: fullModeMinDurationSeconds,
-      expectedTitle: cleanTitleForSearch,
-      releaseYear: session.mediaItem?.year,
-    };
-
-    void searchYouTubeLongVideos(fullSearchQuery, youtubeApiKey, controller.signal, 20, ytSearchOpts)
-      .then(async (res) => {
-        if (controller.signal.aborted) return;
-        let usable = res.videos.filter(
-          (v) => !failedYtIdsRef.current.has(v.videoId) && v.embeddable !== false
-        );
-
-        if (
-          usable.length === 0 &&
-          secondaryHindiYouTubeQuery &&
-          secondaryHindiYouTubeQuery.toLowerCase() !== fullSearchQuery.toLowerCase() &&
-          !controller.signal.aborted
-        ) {
-          const secondRes = await searchYouTubeLongVideos(
-            secondaryHindiYouTubeQuery,
-            youtubeApiKey,
-            controller.signal,
-            20,
-            ytSearchOpts
-          );
-          if (controller.signal.aborted) return;
-          usable = secondRes.videos.filter(
-            (v) => !failedYtIdsRef.current.has(v.videoId) && v.embeddable !== false
-          );
-        }
-
-        setYtLongMatches(usable);
-
-        if (usable.length > 0) {
-          // Only pick verified embeddable full-length matches
-          const preferredOfficial = officialHindiUrduOnly
-            ? usable.find(
-                (v) =>
-                  v.isOfficialVerified &&
-                  (v.durationSeconds ?? 0) >= fullModeMinDurationSeconds
-              )
-            : null;
-          const firstPlayable = preferredOfficial ?? usable[0];
-          setSelectedYtLongId(firstPlayable.videoId);
-          setYtEmbedError(null);
-          return;
-        }
-
-        if (!autoFallbackTriggeredRef.current) {
-          autoFallbackTriggeredRef.current = true;
-          void triggerSmartFallbackToDailymotionOrArchive(
-            res.error || 'No verified full-length YouTube prints returned for this search.'
-          );
-          return;
-        }
-
-        setYtEmbedError({
-          videoId: 'no-match',
-          reason:
-            res.error || 'No genuine verified full-length YouTube videos matched this title and year.',
-        });
+    // TRUE FASTEST-SOURCE WINS: race YouTube, Archive.org, Dailymotion, and Vimeo via Promise.any!
+    void Promise.any([ytRace, archiveRace, dmRace, vimeoRace])
+      .then((winner) => {
+        applyWinner(winner);
       })
-      .finally(() => {
-        if (!controller.signal.aborted) setYtLoading(false);
+      .catch(() => {
+        if (controller.signal.aborted || winnerChosen) return;
+        setYtLoading(false);
+        autoFallbackTriggeredRef.current = true;
+        void triggerSmartFallbackToDailymotionOrArchive(
+          'No verified official full-length stream matched the title, year, and runtime across all sources.',
+          controller.signal
+        );
       });
 
     return () => controller.abort();
@@ -1365,16 +1748,25 @@ export function VideoPlayerModal({
     hindiUrduMovieContext,
     officialHindiUrduOnly,
     youtubeApiKey,
+    vimeoToken,
+    tmdbApiKey,
+    omdbApiKey,
     session.isCustomStream,
     session.initialYtMatches,
     session.youtubeId,
     session.mediaItem?.year,
+    session.mediaItem?.tmdbId,
+    session.mediaItem?.mediaType,
     channelPreset,
     isMusicSession,
     isMusicSearch,
     isMovieOrDramaFull,
     isPublicDomainOrClassic,
-    fullModeMinDurationSeconds,
+    isMovieSession,
+    isDramaSession,
+    isCollectionOrStarSearch,
+    runtimeLookupKey,
+    expectedTitleForMatch,
     cleanTitleForSearch,
   ]);
 
@@ -1476,9 +1868,10 @@ export function VideoPlayerModal({
       undefined,
       10,
       {
-        expectedTitle: cleanTitleForSearch,
+        expectedTitle: expectedTitleForMatch,
         minDurationSeconds: fullModeMinDurationSeconds,
         releaseYear: session.mediaItem?.year,
+        expectedRuntimeMinutes: effectiveOfficialRuntimeMinutes,
       }
     );
     setDmLoading(false);
@@ -1516,7 +1909,7 @@ export function VideoPlayerModal({
           : 'all';
     const matches = await searchArchiveOrgSafe(requestedExactTitle, kind, undefined, {
       expectedYear: session.mediaItem?.year,
-      expectedTitle: cleanTitleForSearch,
+      expectedTitle: expectedTitleForMatch,
     });
     setArchiveMatches(matches);
     if (matches.length === 0) {
@@ -1530,7 +1923,8 @@ export function VideoPlayerModal({
       const verified = await resolveArchiveMp4Verified(
         candidate.identifier,
         selectedQuality.tier,
-        fullModeMinDurationSeconds
+        fullModeMinDurationSeconds,
+        effectiveOfficialRuntimeMinutes
       );
       if (verified?.url) {
         setArchiveLoading(false);
@@ -1555,7 +1949,8 @@ export function VideoPlayerModal({
     const verified = await resolveArchiveMp4Verified(
       item.identifier,
       selectedQuality.tier,
-      fullModeMinDurationSeconds
+      fullModeMinDurationSeconds,
+      effectiveOfficialRuntimeMinutes
     );
     setArchiveLoading(false);
     if (verified?.url) {
@@ -1576,7 +1971,8 @@ export function VideoPlayerModal({
     void resolveArchiveMp4Verified(
       activeArchiveId,
       selectedQuality.tier,
-      fullModeMinDurationSeconds
+      fullModeMinDurationSeconds,
+      effectiveOfficialRuntimeMinutes
     ).then((verified) => {
       if (cancelled || !verified?.url || verified.url === activeDirectUrl) return;
       setActiveDirectUrl(verified.url);
@@ -1584,7 +1980,7 @@ export function VideoPlayerModal({
     return () => {
       cancelled = true;
     };
-  }, [playMode, activeArchiveId, selectedQuality.tier, fullModeMinDurationSeconds]);
+  }, [playMode, activeArchiveId, selectedQuality.tier, fullModeMinDurationSeconds, effectiveOfficialRuntimeMinutes]);
 
   // Search Dailymotion public API (no key required) for verified full-length uploads of this title
   const handleWatchOnDailymotion = async () => {
@@ -1598,9 +1994,10 @@ export function VideoPlayerModal({
     setDmNotice(null);
     const dmQuery = session.customSearchQuery?.trim() || buildDmQueryForTitle();
     const dmOptions = {
-      expectedTitle: cleanTitleForSearch,
+      expectedTitle: expectedTitleForMatch,
       minDurationSeconds: fullModeMinDurationSeconds,
       releaseYear: session.mediaItem?.year,
+      expectedRuntimeMinutes: effectiveOfficialRuntimeMinutes,
     };
     let res = await searchDailymotionDirect(dmQuery, undefined, 10, dmOptions);
     if (!res.error && res.videos.length === 0 && requestedExactTitle) {
@@ -1673,6 +2070,7 @@ export function VideoPlayerModal({
       {
         minDurationSeconds: fullModeMinDurationSeconds,
         releaseYear: session.mediaItem?.year,
+        expectedRuntimeMinutes: effectiveOfficialRuntimeMinutes,
       }
     );
     setVimeoLoading(false);
@@ -1718,6 +2116,7 @@ export function VideoPlayerModal({
       {
         minDurationSeconds: fullModeMinDurationSeconds,
         releaseYear: session.mediaItem?.year,
+        expectedRuntimeMinutes: effectiveOfficialRuntimeMinutes,
       }
     ).then(
       (res) => {
@@ -1824,10 +2223,12 @@ export function VideoPlayerModal({
           </div>
           <p className="flex items-center gap-1.5 truncate text-xs text-zinc-400">
             <span className="truncate">{activeSubtitle}</span>
-            {omdbDetails?.runtime ? (
+            {omdbDetails?.runtime || formatOfficialRuntimeLabel(effectiveOfficialRuntimeMinutes) ? (
               <>
                 <span aria-hidden="true">·</span>
-                <span className="shrink-0 font-mono text-zinc-300">{omdbDetails.runtime}</span>
+                <span className="shrink-0 font-mono text-zinc-300">
+                  {omdbDetails?.runtime || formatOfficialRuntimeLabel(effectiveOfficialRuntimeMinutes)}
+                </span>
               </>
             ) : null}
             {omdbDetails?.boxOffice ? (
@@ -2411,6 +2812,13 @@ export function VideoPlayerModal({
                 controls
                 playsInline
                 crossOrigin={isCorsEqSafe ? 'anonymous' : undefined}
+                onError={() => {
+                  if (playMode === 'mp4' && activeDirectUrl) {
+                    setStreamError(
+                      'This direct MP4 stream could not be loaded by your browser. Try switching to Dailymotion or Official YouTube.'
+                    );
+                  }
+                }}
                 className={`h-full w-full bg-black transition-transform duration-300 ${
                   aspectMode === 'stretch'
                     ? 'object-fill'
@@ -2736,6 +3144,7 @@ export function VideoPlayerModal({
                       src={vid.thumbnailUrl}
                       alt={vid.title}
                       loading="lazy"
+                      decoding="async"
                       className="h-full w-full object-cover transition-transform duration-200 group-hover:scale-105"
                     />
                     {isPicked ? (
@@ -2836,6 +3245,7 @@ export function VideoPlayerModal({
                       src={vid.thumbnailUrl}
                       alt={vid.title}
                       loading="lazy"
+                      decoding="async"
                       className="h-full w-full object-cover transition-transform duration-200 group-hover:scale-105"
                     />
                     {isPicked ? (

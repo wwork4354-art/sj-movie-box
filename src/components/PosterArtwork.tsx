@@ -41,18 +41,28 @@ export function PosterArtwork({
   className = '',
 }: PosterArtworkProps) {
   const [failed, setFailed] = useState(false);
+  const [loaded, setLoaded] = useState(false);
 
   if (src && !failed) {
     return (
-      <img
-        src={src}
-        alt={alt}
-        referrerPolicy="no-referrer"
-        loading="lazy"
-        decoding="async"
-        onError={() => setFailed(true)}
-        className={`h-full w-full object-cover ${className}`}
-      />
+      <div className="relative h-full w-full overflow-hidden bg-zinc-900">
+        {!loaded ? (
+          <div
+            aria-hidden="true"
+            className="absolute inset-0 animate-pulse bg-gradient-to-br from-zinc-800 via-zinc-900 to-zinc-800"
+          />
+        ) : null}
+        <img
+          src={src}
+          alt={alt}
+          referrerPolicy="no-referrer"
+          loading="lazy"
+          decoding="async"
+          onLoad={() => setLoaded(true)}
+          onError={() => setFailed(true)}
+          className={`h-full w-full object-cover transition-opacity duration-200 ${loaded ? 'opacity-100' : 'opacity-0'} ${className}`}
+        />
+      </div>
     );
   }
 

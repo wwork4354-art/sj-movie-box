@@ -5,7 +5,9 @@ import type { MediaItem } from '../types';
 import { resolveArchiveMp4Verified, searchArchiveOrgSafe } from '../utils/archive';
 import { searchDailymotionDirect } from '../utils/dailymotion';
 import { fetchOmdbByTitle, type OmdbDetails } from '../utils/omdb';
-import { fetchTmdbDetails } from '../utils/tmdb';
+import { computeMovieMinDurationSeconds } from '../utils/runtimeMatch';
+import { fetchTmdbDetails, resolveOfficialMovieRuntime } from '../utils/tmdb';
+import { getVimeoTokenPool, searchVimeoSafeVideos } from '../utils/vimeo';
 import {
   getYoutubeKeyPool,
   searchYouTubeLongVideos,
@@ -18,6 +20,7 @@ interface MediaDetailModalProps {
   tmdbApiKey: string;
   omdbApiKey?: string;
   youtubeApiKey?: string;
+  vimeoToken?: string;
   isSaved: boolean;
   isDownloaded: boolean;
   onPlay: (item: MediaItem, overrideYoutubeId?: string, initialMode?: 'full' | 'trailer') => void;
@@ -40,6 +43,7 @@ export function MediaDetailModal({
   tmdbApiKey,
   omdbApiKey,
   youtubeApiKey,
+  vimeoToken,
   isSaved,
   isDownloaded,
   onPlay,
@@ -102,7 +106,8 @@ export function MediaDetailModal({
       }
     });
 
-    // Verify genuine full-length stream availability separately from metadata
+    // Verify genuine full-length stream availability separately from metadata,
+    // FIRST fetching official movie runtime from TMDB/OMDb so >=60m and >=75% runtime rules apply strictly.
     if (item.directVideoUrl) {
       setAvailability('available');
     } else if (item.playExactYoutube && item.youtubeId) {
@@ -120,54 +125,138 @@ export function MediaDetailModal({
         ? `${item.title} full drama episode`
         : `${item.title}${item.year ? ` ${item.year}` : ''} official full movie`;
 
-      const arcCheck = searchArchiveOrgSafe(item.title, arcKind, controller.signal, {
-        expectedYear: item.year,
-        expectedTitle: item.title,
-      })
-        .then(async (hits) => {
+      const runAvailabilityChecks = async () => {
+        // Fire official TMDB/OMDb runtime lookup simultaneously with ALL 4 stream checks
+        const runtimePromise = isMovieItem
+          ? resolveOfficialMovieRuntime({
+              title: item.title,
+              year: item.year,
+              tmdbId: item.tmdbId,
+              mediaType: item.mediaType ?? 'movie',
+              tmdbApiKey,
+              omdbApiKey,
+              signal: controller.signal,
+            })
+              .then((r) => r.runtimeMinutes)
+              .catch(() => null)
+          : Promise.resolve<number | null>(null);
+
+        const initialMinDuration = isMovieItem ? 3600 : minDurationSeconds;
+
+        const verifyWithRuntime = async (durationSeconds: number): Promise<boolean> => {
+          if (!isMovieItem) return true;
+          const officialRuntime = await runtimePromise;
+          if (controller.signal.aborted) return false;
+          const strictMin = computeMovieMinDurationSeconds(officialRuntime, 3600);
+          return durationSeconds >= strictMin;
+        };
+
+        const arcRace = (async (): Promise<'archive'> => {
+          const hits = await searchArchiveOrgSafe(item.title, arcKind, controller.signal, {
+            expectedYear: item.year,
+            expectedTitle: item.title,
+          });
+          if (controller.signal.aborted || hits.length === 0) {
+            throw new Error('no-archive');
+          }
+          const officialRuntime = await runtimePromise;
+          if (controller.signal.aborted) throw new Error('aborted');
+          const strictMin = isMovieItem
+            ? computeMovieMinDurationSeconds(officialRuntime, 3600)
+            : initialMinDuration;
           for (const candidate of hits.slice(0, 4)) {
-            if (controller.signal.aborted) return false;
+            if (controller.signal.aborted) throw new Error('aborted');
             const verified = await resolveArchiveMp4Verified(
               candidate.identifier,
               'auto',
-              minDurationSeconds
+              strictMin,
+              officialRuntime
             );
-            if (verified?.url) return true;
+            if (verified?.url) return 'archive';
           }
-          return false;
-        })
-        .catch(() => false);
+          throw new Error('no-archive-mp4');
+        })();
 
-      const dmCheck = searchDailymotionDirect(searchQuery, controller.signal, 8, {
-        expectedTitle: item.title,
-        minDurationSeconds,
-        releaseYear: item.year,
-      })
-        .then((res) => !res.error && res.videos.length > 0)
-        .catch(() => false);
+        const dmRace = (async (): Promise<'dailymotion'> => {
+          const res = await searchDailymotionDirect(searchQuery, controller.signal, 8, {
+            expectedTitle: item.title,
+            minDurationSeconds: initialMinDuration,
+            releaseYear: item.year,
+          });
+          if (controller.signal.aborted || res.error || res.videos.length === 0) {
+            throw new Error('no-dm');
+          }
+          for (const vid of res.videos) {
+            if (await verifyWithRuntime(vid.durationSeconds)) {
+              return 'dailymotion';
+            }
+          }
+          throw new Error('dm-runtime-too-short');
+        })();
 
-      const ytKey = (youtubeApiKey || '').trim();
-      const ytCheck =
-        getYoutubeKeyPool(ytKey).length > 0
-          ? searchYouTubeLongVideos(searchQuery, ytKey, controller.signal, 8, {
-              videoDuration: isMovieItem || isDramaItem ? 'long' : undefined,
-              minDurationSeconds,
-              expectedTitle: item.title,
+        const ytKey = (youtubeApiKey || '').trim();
+        const ytRace = (async (): Promise<'youtube'> => {
+          if (getYoutubeKeyPool(ytKey).length === 0) throw new Error('no-yt-key');
+          const res = await searchYouTubeLongVideos(searchQuery, ytKey, controller.signal, 8, {
+            videoDuration: isMovieItem || isDramaItem ? 'long' : undefined,
+            minDurationSeconds: initialMinDuration,
+            expectedTitle: item.title,
+            releaseYear: item.year,
+          });
+          if (controller.signal.aborted) throw new Error('aborted');
+          for (const vid of res.videos) {
+            if (vid.embeddable === false) continue;
+            if (await verifyWithRuntime(vid.durationSeconds ?? 0)) {
+              return 'youtube';
+            }
+          }
+          throw new Error('no-yt-match');
+        })();
+
+        const vimeoKey = (vimeoToken || '').trim();
+        const vimeoRace = (async (): Promise<'vimeo'> => {
+          if (getVimeoTokenPool(vimeoKey).length === 0) throw new Error('no-vimeo-key');
+          const res = await searchVimeoSafeVideos(
+            item.title,
+            vimeoKey,
+            controller.signal,
+            6,
+            false,
+            item.title,
+            {
+              minDurationSeconds: initialMinDuration,
               releaseYear: item.year,
-            })
-              .then((res) => res.videos.some((v) => v.embeddable !== false))
-              .catch(() => false)
-          : Promise.resolve(false);
+            }
+          );
+          if (controller.signal.aborted || res.error || res.videos.length === 0) {
+            throw new Error('no-vimeo');
+          }
+          for (const vid of res.videos) {
+            if (await verifyWithRuntime(vid.durationSeconds)) {
+              return 'vimeo';
+            }
+          }
+          throw new Error('vimeo-runtime-too-short');
+        })();
 
-      void Promise.all([arcCheck, dmCheck, ytCheck]).then(([hasArc, hasDm, hasYt]) => {
-        if (!controller.signal.aborted) {
-          setAvailability(hasArc || hasDm || hasYt ? 'available' : 'unavailable');
+        try {
+          // Fastest valid full-length source wins immediately without waiting for slower APIs
+          await Promise.any([arcRace, dmRace, ytRace, vimeoRace]);
+          if (!controller.signal.aborted) {
+            setAvailability('available');
+          }
+        } catch {
+          if (!controller.signal.aborted) {
+            setAvailability('unavailable');
+          }
         }
-      });
+      };
+
+      void runAvailabilityChecks();
     }
 
     return () => controller.abort();
-  }, [item, tmdbApiKey, omdbApiKey, youtubeApiKey, isMovieItem, isDramaItem, minDurationSeconds]);
+  }, [item, tmdbApiKey, omdbApiKey, youtubeApiKey, vimeoToken, isMovieItem, isDramaItem, minDurationSeconds]);
 
   const handleFetchSmartGuide = async () => {
     setGuideLoading(true);

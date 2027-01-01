@@ -78,8 +78,27 @@ const FAKE_OR_UNOFFICIAL_PHRASES: readonly string[] = [
   'concept trailer',
   'teaser concept',
   'ai trailer',
+  'ai movie',
+  'ai full movie',
+  'ai film',
+  'ai version',
+  'ai remake',
   'ai generated',
   'ai-generated',
+  'created with ai',
+  'made with ai',
+  'xrecorder',
+  'az screen recorder',
+  'mobizen',
+  'du recorder',
+  'bandicam',
+  'screenrecorder',
+  'screen recorder',
+  'screen recording',
+  'photo slideshow',
+  'slideshow',
+  'clickbait',
+  '10 second clip',
   'ending explained',
   'dp movie reviews',
   'fumes by happy',
@@ -94,7 +113,7 @@ const FAKE_OR_UNOFFICIAL_PHRASES: readonly string[] = [
 ];
 
 const FAKE_OR_UNOFFICIAL_WORD_REGEX =
-  /\b(fan\s*made|fanmade|concept|concept\s*trailer|teaser\s*concept|ai\s*trailer|ai\s*generated|fake|spoof|parody|reactions?|reviews?|ending\s*explained|explained|shorts?|status|edits?|loop|looped|looping|scam|prank|fumes|tristow)\b/i;
+  /\b(fan\s*made|fanmade|concept|concept\s*trailer|teaser\s*concept|ai\s*trailer|ai\s*generated|ai\s*(?:full\s*)?(?:movie|film|remake|version)|xrecorder|screen\s*record(?:er|ing)?|mobizen|bandicam|slideshow|clickbait|fake|spoof|parody|reactions?|reviews?|ending\s*explained|explained|shorts?|status|edits?|loop|looped|looping|scam|prank|fumes|tristow)\b/i;
 
 const FAKE_PART1_LOOP_REGEX =
   /\bpart\s*0?1\b.*\b(loop|status|clip|cuts?|teaser|promo|shorts?|fake|scam)\b|\b(loop|1\s*hour|2\s*hour|3\s*hour)\b.*\bpart\s*0?1\b/i;
@@ -166,6 +185,14 @@ const DISALLOWED_FULL_MOVIE_PHRASES: readonly string[] = [
   'fan made',
   'fan-made',
   'ai generated',
+  'ai-generated',
+  'ai movie',
+  'ai full movie',
+  'ai film',
+  'ai version',
+  'ai remake',
+  'created with ai',
+  'made with ai',
   'ai trailer',
   'live stream',
   'premiere countdown',
@@ -177,11 +204,18 @@ const DISALLOWED_FULL_MOVIE_PHRASES: readonly string[] = [
   'camera print',
   'screen recording',
   'screen record',
+  'screenrecorder',
+  'xrecorder',
+  'mobizen',
+  'du recorder',
+  'bandicam',
+  'slideshow',
+  'clickbait',
   'leaked print',
 ];
 
 const DISALLOWED_FULL_MOVIE_REGEX =
-  /\b(trailers?|teasers?|glimpse|promo|promos|preview|previews|compilation|compilations|mashup|mashups|nonstop|jukebox|soundtrack|ost|bgm|ringtone|marathon|recap|summary|breakdown|analysis|podcast|interview|interviews|bts|roast|reviews?|explained|tribute|reaction|reactions|spoof|parody|shorts?|#shorts?|clips?|short\s*clip|scene|scenes|dialogue|dialogues|mimicry|countdown|fake|scam|loop|looped|status|edit|edits|24\/7|camrip|hdcam|dvdrip|hdrip|telesync|reupload|re-upload|leaked|concept)\b/i;
+  /\b(trailers?|teasers?|glimpse|promo|promos|preview|previews|compilation|compilations|mashup|mashups|nonstop|jukebox|soundtrack|ost|bgm|ringtone|marathon|recap|summary|breakdown|analysis|podcast|interview|interviews|bts|roast|reviews?|explained|tribute|reaction|reactions|spoof|parody|shorts?|clips?|short\s*clip|scene|scenes|dialogue|dialogues|mimicry|countdown|fake|scam|loop|looped|status|edit|edits|24\/7|camrip|hdcam|dvdrip|hdrip|telesync|reupload|re-upload|leaked|concept|xrecorder|slideshow|clickbait|screenrecord(?:er|ing)?|mobizen|bandicam)\b|#(trailers?|teasers?|promos?|clips?|scenes?|reviews?|explained|status|shorts?)\b|(official|movie|full)(trailer|teaser|promo|clip|scene|review|explained|status|shorts)\b/i;
 
 /**
  * Strictly rejects trailers, teasers, compilations, jukeboxes, reviews, interviews, BTS,

@@ -11,9 +11,9 @@ const memoryCache = new Map<string, CacheEntry<unknown>>();
 function getCacheLimits() {
   const lowMem = isLowMemoryDevice();
   return {
-    maxMemoryItems: lowMem ? 24 : 50,
-    maxLocalItems: lowMem ? 24 : 50,
-    maxLocalBytes: lowMem ? 512 * 1024 : 1536 * 1024, // 512 KB on 2GB RAM, 1.5 MB otherwise
+    maxMemoryItems: lowMem ? 48 : 120,
+    maxLocalItems: lowMem ? 48 : 120,
+    maxLocalBytes: lowMem ? 768 * 1024 : 2560 * 1024, // 768 KB on 2GB RAM, 2.5 MB otherwise
   };
 }
 

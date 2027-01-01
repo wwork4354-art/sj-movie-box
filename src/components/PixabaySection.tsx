@@ -276,6 +276,7 @@ export function PixabaySection({
                           src={vid.thumbnailUrl}
                           alt={vid.tags}
                           loading="lazy"
+                          decoding="async"
                           className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-105"
                         />
                       ) : (
@@ -326,6 +327,7 @@ export function PixabaySection({
                       src={img.previewUrl}
                       alt={img.tags}
                       loading="lazy"
+                      decoding="async"
                       className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-105"
                     />
                     <span className="absolute left-2 top-2 rounded bg-black/80 px-1.5 py-0.5 font-mono text-[10px] font-bold text-zinc-100 tabular-nums">

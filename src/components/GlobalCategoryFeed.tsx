@@ -202,10 +202,27 @@ export function GlobalCategoryFeed({
     );
 
     const archiveTask = searchArchiveOrgSafe(backupQuery, archiveKind, controller.signal).then(
-      (items) => {
+      async (items) => {
         if (controller.signal.aborted) return;
-        setArchiveItems(items.slice(0, 12));
-        if (items.length > 0) {
+        const limited = items.slice(0, 12);
+        if (!isMoviesCategory) {
+          setArchiveItems(limited);
+          if (limited.length > 0) {
+            markReady();
+          }
+          return;
+        }
+        // Strictly hide movie Archive items shorter than 60 minutes (3600s)
+        const checked = await Promise.all(
+          limited.map(async (item) => {
+            const verified = await resolveArchiveMp4Verified(item.identifier, 'auto', 3600);
+            return verified?.url ? item : null;
+          })
+        );
+        if (controller.signal.aborted) return;
+        const validMovies = checked.filter((x): x is ArchiveItem => Boolean(x));
+        setArchiveItems(validMovies);
+        if (validMovies.length > 0) {
           markReady();
         }
       }

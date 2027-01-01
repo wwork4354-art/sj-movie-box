@@ -7,6 +7,7 @@ import {
 } from './apiOrchestrator';
 import { getCached, setCached } from './cache';
 import { fetchWithTimeout } from './resilientFetch';
+import { parseRuntimeMinutes } from './runtimeMatch';
 import { isTextFamilySafe } from './safeFilter';
 import { cleanRequestedTitle } from './titleMatch';
 
@@ -19,6 +20,7 @@ export interface OmdbDetails {
   year: string;
   rated?: string;
   runtime?: string;
+  runtimeMinutes?: number;
   genre?: string;
   director?: string;
   actors?: string;
@@ -117,6 +119,7 @@ function parseOmdbDetails(data: OmdbRawResponse): OmdbDetails | null {
     year: data.Year || '',
     rated: cleanField(data.Rated),
     runtime: cleanField(data.Runtime),
+    runtimeMinutes: parseRuntimeMinutes(data.Runtime) ?? undefined,
     genre: cleanField(data.Genre),
     director: cleanField(data.Director),
     actors: cleanField(data.Actors),

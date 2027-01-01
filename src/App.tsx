@@ -1784,6 +1784,7 @@ export default function App() {
           tmdbApiKey={preferences.tmdbApiKey}
           omdbApiKey={getEffectiveOmdbApiKey(preferences.omdbApiKey)}
           youtubeApiKey={getEffectiveYoutubeApiKey(preferences.youtubeApiKey)}
+          vimeoToken={getEffectiveVimeoToken(preferences.vimeoToken)}
           isSaved={savedIds.has(selectedMedia.id)}
           isDownloaded={downloadedIds.has(selectedMedia.id)}
           onPlay={(item, ytId, mode) => openMediaPlayer(item, ytId, mode)}
@@ -1848,6 +1849,7 @@ export default function App() {
           youtubeApiKey={getEffectiveYoutubeApiKey(preferences.youtubeApiKey)}
           vimeoToken={getEffectiveVimeoToken(preferences.vimeoToken)}
           jamendoClientId={getEffectiveJamendoClientId(preferences.jamendoClientId)}
+          tmdbApiKey={getEffectiveTmdbApiKey(preferences.tmdbApiKey)}
           omdbApiKey={getEffectiveOmdbApiKey(preferences.omdbApiKey)}
           watchmodeApiKey={getEffectiveWatchmodeApiKey(preferences.watchmodeApiKey)}
           sjDownloaderUrl={preferences.sjDownloaderUrl}

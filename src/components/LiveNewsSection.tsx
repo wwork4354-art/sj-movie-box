@@ -388,6 +388,8 @@ export function LiveNewsSection({ onPlayChannel, onNotify }: LiveNewsSectionProp
                   <img
                     src={activeArticle.thumbnailUrl}
                     alt={activeArticle.title}
+                    loading="lazy"
+                    decoding="async"
                     referrerPolicy="no-referrer"
                     className="h-full w-full object-cover"
                   />
