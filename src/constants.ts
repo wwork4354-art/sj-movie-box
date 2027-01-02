@@ -397,13 +397,13 @@ export const QUALITY_OPTIONS: {
 }[] = [
   {
     id: 'Auto (Best)',
-    label: 'Auto (Best)',
+    label: 'Auto (Fast Start)',
     shortLabel: 'Auto',
-    badge: 'AUTO BEST',
-    bitrate: 'Adaptive',
-    res: 'Best Available',
+    badge: 'AUTO FAST HD',
+    bitrate: '720p → 1080p',
+    res: 'Adaptive HD',
     tier: 'auto',
-    ytVq: 'hd1080',
+    ytVq: 'hd720',
   },
   {
     id: '8K Ultra HD (4320p)',
@@ -581,13 +581,13 @@ export function normalizeQualityOption(raw?: string | null): QualityOption {
     case '480p':
       return '480p Data Saver';
     default:
-      return '1080p Full HD';
+      return 'Auto (Best)';
   }
 }
 
 export function getQualityMeta(q: QualityOption) {
   const normalized = normalizeQualityOption(q);
-  return QUALITY_OPTIONS.find((opt) => opt.id === normalized) ?? QUALITY_OPTIONS[4];
+  return QUALITY_OPTIONS.find((opt) => opt.id === normalized) ?? QUALITY_OPTIONS[0];
 }
 
 export const LANGUAGES_13: LanguageOption[] = [

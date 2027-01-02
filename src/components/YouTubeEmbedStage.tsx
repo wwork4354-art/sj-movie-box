@@ -16,6 +16,7 @@ interface YouTubeEmbedStageProps {
 export function YouTubeEmbedStage({
   videoId,
   title,
+  vq,
   onEmbedError,
 }: YouTubeEmbedStageProps) {
   const iframeRef = useRef<HTMLIFrameElement>(null);
@@ -25,24 +26,23 @@ export function YouTubeEmbedStage({
   const watchdogRef = useRef<number | null>(null);
   onErrorRef.current = onEmbedError;
 
-  const embedSrc = useMemo(
-    () =>
-      `https://www.youtube.com/embed/${encodeURIComponent(videoId)}?autoplay=1&rel=0&modestbranding=1&playsinline=1`,
-    [videoId]
-  );
+  const embedSrc = useMemo(() => {
+    const base = `https://www.youtube.com/embed/${encodeURIComponent(videoId)}?autoplay=1&rel=0&modestbranding=1&playsinline=1`;
+    return vq ? `${base}&vq=${encodeURIComponent(vq)}` : base;
+  }, [videoId, vq]);
 
   useEffect(() => {
     let cancelled = false;
     loadedRef.current = false;
     reportedErrorRef.current = false;
 
-    // Auto-skip to next server if iframe never finishes loading within 10s
+    // Auto-skip to next server if iframe never finishes loading within 5s
     watchdogRef.current = window.setTimeout(() => {
       if (!cancelled && !loadedRef.current && !reportedErrorRef.current) {
         reportedErrorRef.current = true;
         onErrorRef.current(videoId, 'YouTube iframe did not finish loading in time.', -1);
       }
-    }, 10000);
+    }, 5000);
 
     return () => {
       cancelled = true;

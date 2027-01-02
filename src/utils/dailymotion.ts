@@ -12,6 +12,11 @@ import {
   scoreTitleMatch,
   verifyReleaseYear,
 } from './titleMatch';
+import {
+  isSouthIndianMovie,
+  verifyAudioLanguage,
+  type AudioLanguagePreference,
+} from './audioLanguage';
 
 const VERIFIED_DAILYMOTION_OWNERS = [
   /\bgoldmines\b/i,
@@ -71,6 +76,8 @@ export const DAILYMOTION_FILTER_PRESETS: {
 interface DailymotionApiItem {
   id?: string;
   title?: string;
+  description?: string;
+  tags?: string[];
   thumbnail_720_url?: string;
   thumbnail_480_url?: string;
   duration?: number;
@@ -96,7 +103,7 @@ export function formatDurationSeconds(totalSeconds: number): string {
 export function buildDailymotionEmbedUrl(videoId: string): string {
   return `https://www.dailymotion.com/embed/video/${encodeURIComponent(
     videoId
-  )}?autoplay=1&ui-highlight=e50914&sharing-enable=false`;
+  )}?autoplay=1&ui-highlight=e50914&sharing-enable=false&api=postMessage`;
 }
 
 export function buildDailymotionWatchUrl(videoId: string): string {
@@ -117,6 +124,9 @@ export async function searchDailymotionLongVideos(
     minDurationSeconds?: number;
     releaseYear?: number | null;
     expectedRuntimeMinutes?: number | null;
+    audioLanguage?: AudioLanguagePreference;
+    isSouthIndian?: boolean;
+    isDrama?: boolean;
   }
 ): Promise<{ videos: DailymotionVideo[]; error?: string }> {
   const cleaned = query.trim();
@@ -140,7 +150,8 @@ export async function searchDailymotionLongVideos(
     ? cleanRequestedTitle(options.expectedTitle)
     : '';
   const releaseYear = options?.releaseYear ?? null;
-  const cacheKey = `dm:v8:${limit}:${minDurationSeconds}:${expectedRuntimeMinutes ?? 'any'}:${releaseYear ?? 'any'}:${expectedTitle.toLowerCase() || 'direct'}:${cleaned.toLowerCase()}`;
+  const audioLang = options?.audioLanguage ?? 'auto';
+  const cacheKey = `dm:v9:${limit}:${audioLang}:${options?.isSouthIndian ? 's' : 'g'}:${minDurationSeconds}:${expectedRuntimeMinutes ?? 'any'}:${releaseYear ?? 'any'}:${expectedTitle.toLowerCase() || 'direct'}:${cleaned.toLowerCase()}`;
   const cached = getCached<DailymotionVideo[]>(cacheKey);
   if (cached && cached.length > 0) {
     return { videos: cached };
@@ -148,7 +159,8 @@ export async function searchDailymotionLongVideos(
 
   const params = new URLSearchParams({
     search: cleaned,
-    fields: 'id,title,duration,thumbnail_480_url,thumbnail_720_url,explicit,owner.screenname',
+    fields:
+      'id,title,description,tags,duration,thumbnail_480_url,thumbnail_720_url,explicit,owner.screenname',
     family_filter: 'true',
     limit: String(limit),
   });
@@ -178,6 +190,8 @@ export async function searchDailymotionLongVideos(
       const id = item.id?.trim();
       const title = item.title?.trim() ?? '';
       const owner = item['owner.screenname']?.trim() || 'Dailymotion';
+      const desc = item.description?.trim() ?? '';
+      const tags = Array.isArray(item.tags) ? item.tags : [];
       const durationSeconds = Number(item.duration ?? 0);
 
       if (
@@ -187,8 +201,9 @@ export async function searchDailymotionLongVideos(
         item.explicit === true ||
         durationSeconds < minDurationSeconds ||
         !isTextFamilySafe(title) ||
+        !isTextFamilySafe(desc) ||
         !isTextFamilySafe(owner) ||
-        !isGenuineRealVideo({ title, channelTitle: owner })
+        !isGenuineRealVideo({ title, description: desc, channelTitle: owner })
       ) {
         continue;
       }
@@ -196,7 +211,7 @@ export async function searchDailymotionLongVideos(
       // Block all trailers, teasers, compilations, jukeboxes, reviews, promos, interviews, and clips
       if (
         minDurationSeconds >= 2700 &&
-        isDisallowedFullMovieUpload({ title, channelTitle: owner })
+        isDisallowedFullMovieUpload({ title, description: desc, channelTitle: owner })
       ) {
         continue;
       }
@@ -211,7 +226,31 @@ export async function searchDailymotionLongVideos(
         continue;
       }
 
-      let matchScore = 100;
+      // Strict Audio Language Verification (blocks Tamil/Telugu/Malayalam/Kannada when Hindi/Urdu is active)
+      let audioScoreDelta = 0;
+      if (audioLang !== 'auto') {
+        const isSouthCtx =
+          Boolean(options?.isSouthIndian) ||
+          isSouthIndianMovie({
+            title: expectedTitle || title,
+            description: `${desc} ${tags.join(' ')}`,
+          });
+        const langCheck = verifyAudioLanguage(
+          { title, description: desc, tags, channelTitle: owner },
+          audioLang,
+          {
+            isSouthIndian: isSouthCtx,
+            requireDubbedForSouth: isSouthCtx && minDurationSeconds >= 2700,
+            isDrama: options?.isDrama,
+          }
+        );
+        if (!langCheck.ok) {
+          continue;
+        }
+        audioScoreDelta = langCheck.scoreDelta;
+      }
+
+      let matchScore = 100 + audioScoreDelta;
       if (expectedTitle) {
         if (isUnwantedCartoonResult(expectedTitle, title)) continue;
         if (isFakePartOneLoop(title, expectedTitle)) continue;
@@ -219,7 +258,7 @@ export async function searchDailymotionLongVideos(
         if (!match.matched) continue;
         const yearCheck = verifyReleaseYear(releaseYear, title);
         if (!yearCheck.ok) continue;
-        matchScore = match.score + (yearCheck.matchedYear ? 180 : 0);
+        matchScore = match.score + (yearCheck.matchedYear ? 180 : 0) + audioScoreDelta;
       }
 
       if (!scored.has(id)) {
@@ -302,6 +341,9 @@ export async function searchDailymotionDirect(
     minDurationSeconds?: number;
     releaseYear?: number | null;
     expectedRuntimeMinutes?: number | null;
+    audioLanguage?: AudioLanguagePreference;
+    isSouthIndian?: boolean;
+    isDrama?: boolean;
   }
 ): Promise<{ videos: DailymotionVideo[]; error?: string }> {
   return searchDailymotionLongVideos(query, signal, limit, {
@@ -309,5 +351,8 @@ export async function searchDailymotionDirect(
     minDurationSeconds: options?.minDurationSeconds ?? 0,
     releaseYear: options?.releaseYear ?? null,
     expectedRuntimeMinutes: options?.expectedRuntimeMinutes ?? null,
+    audioLanguage: options?.audioLanguage,
+    isSouthIndian: options?.isSouthIndian,
+    isDrama: options?.isDrama,
   });
 }

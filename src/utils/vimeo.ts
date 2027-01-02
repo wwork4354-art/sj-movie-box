@@ -14,6 +14,11 @@ import {
 } from './runtimeMatch';
 import { isDisallowedFullMovieUpload, isGenuineRealVideo, isTextFamilySafe } from './safeFilter';
 import { cleanRequestedTitle, scoreTitleMatch, verifyReleaseYear } from './titleMatch';
+import {
+  isSouthIndianMovie,
+  verifyAudioLanguage,
+  type AudioLanguagePreference,
+} from './audioLanguage';
 
 const VIMEO_API_BASE = 'https://api.vimeo.com/videos';
 const VIMEO_CACHE_TTL = 30 * 60 * 1000;
@@ -65,7 +70,7 @@ export function hasEnvVimeoToken(): boolean {
 export function buildVimeoEmbedUrl(videoId: string): string {
   return `https://player.vimeo.com/video/${encodeURIComponent(
     videoId
-  )}?autoplay=1&title=0&byline=0&portrait=0`;
+  )}?autoplay=1&title=0&byline=0&portrait=0&api=1`;
 }
 
 export function buildVimeoWatchUrl(videoId: string): string {
@@ -83,6 +88,7 @@ interface VimeoApiItem {
   content_rating_class?: string;
   privacy?: { embed?: string };
   user?: { name?: string };
+  tags?: { name?: string; tag?: string }[];
   pictures?: {
     sizes?: { width?: number; link?: string }[];
   };
@@ -129,6 +135,9 @@ export async function searchVimeoSafeVideos(
     minDurationSeconds?: number;
     releaseYear?: number | null;
     expectedRuntimeMinutes?: number | null;
+    audioLanguage?: AudioLanguagePreference;
+    isSouthIndian?: boolean;
+    isDrama?: boolean;
   }
 ): Promise<{ videos: VimeoVideo[]; error?: string }> {
   const pool = getVimeoTokenPool(token);
@@ -152,12 +161,13 @@ export async function searchVimeoSafeVideos(
       ? computeMovieMinDurationSeconds(expectedRuntimeMinutes, rawMinDurationSeconds)
       : rawMinDurationSeconds;
   const releaseYear = options?.releaseYear ?? null;
+  const audioLang = options?.audioLanguage ?? 'auto';
   const effectiveQuery =
     prefer4K && !/\b(4k|uhd|2160p|ultra\s*hd)\b/i.test(baseQuery)
       ? `${baseQuery} 4K UHD`
       : baseQuery;
 
-  const cacheKey = `vimeo:v6:${perPage}:${prefer4K ? '4k' : 'hd'}:${minDurationSeconds}:${expectedRuntimeMinutes ?? 'any'}:${releaseYear ?? 'any'}:${targetTitle.toLowerCase() || 'preset'}:${effectiveQuery.toLowerCase()}`;
+  const cacheKey = `vimeo:v7:${perPage}:${audioLang}:${options?.isSouthIndian ? 's' : 'g'}:${prefer4K ? '4k' : 'hd'}:${minDurationSeconds}:${expectedRuntimeMinutes ?? 'any'}:${releaseYear ?? 'any'}:${targetTitle.toLowerCase() || 'preset'}:${effectiveQuery.toLowerCase()}`;
   const cached = getCached<VimeoVideo[]>(cacheKey);
   if (cached && cached.length > 0) {
     return { videos: cached };
@@ -228,13 +238,39 @@ export async function searchVimeoSafeVideos(
           continue;
         }
 
-        let matchScore = 100;
+        const tags = Array.isArray(item.tags)
+          ? item.tags.map((t) => t.name || t.tag || '').filter(Boolean)
+          : [];
+        let audioScoreDelta = 0;
+        if (audioLang !== 'auto') {
+          const isSouthCtx =
+            Boolean(options?.isSouthIndian) ||
+            isSouthIndianMovie({
+              title: targetTitle || title,
+              description: `${description} ${tags.join(' ')}`,
+            });
+          const langCheck = verifyAudioLanguage(
+            { title, description, tags, channelTitle: ownerName },
+            audioLang,
+            {
+              isSouthIndian: isSouthCtx,
+              requireDubbedForSouth: isSouthCtx && minDurationSeconds >= 2700,
+              isDrama: options?.isDrama,
+            }
+          );
+          if (!langCheck.ok) {
+            continue;
+          }
+          audioScoreDelta = langCheck.scoreDelta;
+        }
+
+        let matchScore = 100 + audioScoreDelta;
         if (targetTitle) {
           const match = scoreTitleMatch(targetTitle, title);
           if (!match.matched) continue;
           const yearCheck = verifyReleaseYear(releaseYear, title);
           if (!yearCheck.ok) continue;
-          matchScore = match.score + (yearCheck.matchedYear ? 180 : 0);
+          matchScore = match.score + (yearCheck.matchedYear ? 180 : 0) + audioScoreDelta;
         }
 
         const sizes = item.pictures?.sizes ?? [];

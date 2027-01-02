@@ -127,7 +127,7 @@ const DEFAULT_PREFS: UserPreferences = {
   traktClientId: '',
   watchmodeApiKey: '',
   sjDownloaderUrl: '',
-  defaultQuality: '1080p Full HD',
+  defaultQuality: 'Auto (Best)',
   defaultLanguage: 'ur',
   autoplayNext: true,
 };

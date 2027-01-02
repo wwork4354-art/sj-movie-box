@@ -17,6 +17,11 @@ import {
   isTextFamilySafe,
 } from './safeFilter';
 import {
+  isSouthIndianMovie,
+  verifyAudioLanguage,
+  type AudioLanguagePreference,
+} from './audioLanguage';
+import {
   cleanRequestedTitle,
   isUnwantedCartoonResult,
   scoreTitleMatch,
@@ -76,6 +81,12 @@ interface YouTubeSearchResponse {
 
 interface YouTubeVideoDetailItem {
   id?: string;
+  snippet?: {
+    description?: string;
+    tags?: string[];
+    defaultAudioLanguage?: string;
+    defaultLanguage?: string;
+  };
   contentDetails?: {
     duration?: string;
     definition?: string;
@@ -143,6 +154,9 @@ export interface YouTubeSearchOptions {
   strictExactTitle?: boolean;
   releaseYear?: number;
   expectedRuntimeMinutes?: number | null;
+  audioLanguage?: AudioLanguagePreference;
+  isSouthIndian?: boolean;
+  isDrama?: boolean;
 }
 
 const MUSIC_QUERY_REGEX =
@@ -270,7 +284,7 @@ async function fetchVideoDetailsBatch(
 
   try {
     const params = new URLSearchParams({
-      part: 'contentDetails,statistics,status',
+      part: 'snippet,contentDetails,statistics,status',
       id: uniqueIds.join(','),
       key: apiKey,
     });
@@ -335,7 +349,8 @@ export async function searchYouTubeLongVideos(
   const isRecentOttWindow =
     typeof options?.releaseYear === 'number' && options.releaseYear >= currentYear - 2;
   const releaseYear = options?.releaseYear;
-  const cacheKey = `yt:v20:${count}:${videoCategoryId ?? 'all'}:${videoDurationParam ?? 'any'}:${minDurationSeconds}:${expectedRuntimeMinutes ?? 'any'}:${releaseYear ?? 'any'}:${expectedTitle.toLowerCase() || 'any'}:${baseQuery.toLowerCase()}`;
+  const audioLang = options?.audioLanguage ?? 'auto';
+  const cacheKey = `yt:v21:${count}:${audioLang}:${options?.isSouthIndian ? 's' : 'g'}:${videoCategoryId ?? 'all'}:${videoDurationParam ?? 'any'}:${minDurationSeconds}:${expectedRuntimeMinutes ?? 'any'}:${releaseYear ?? 'any'}:${expectedTitle.toLowerCase() || 'any'}:${baseQuery.toLowerCase()}`;
   const cached = getCached<YouTubeLongVideo[]>(cacheKey);
   if (cached && cached.length > 0) {
     reportStreamSource('YouTube', 1, keyPool.length);
@@ -389,7 +404,10 @@ export async function searchYouTubeLongVideos(
       }
 
       const items = Array.isArray(data.items) ? data.items : [];
-      const byId = new Map<string, { video: YouTubeLongVideo; titleScore: number }>();
+      const byId = new Map<
+        string,
+        { video: YouTubeLongVideo; titleScore: number; desc: string }
+      >();
 
       for (const item of items) {
         const videoId = item.id?.videoId;
@@ -450,9 +468,30 @@ export async function searchYouTubeLongVideos(
           item.snippet?.thumbnails?.default?.url ||
           `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`;
 
+        // Strict early audio language filter (skip Tamil/Telugu/Malayalam/Kannada when Hindi/Urdu is active)
+        const isSouthCtx =
+          Boolean(options?.isSouthIndian) ||
+          isSouthIndianMovie({ title: expectedTitle || baseQuery, description: desc });
+        if (!options?.isMusic && audioLang !== 'auto') {
+          const earlyLangCheck = verifyAudioLanguage(
+            { title, description: desc, channelTitle: channel },
+            audioLang,
+            {
+              isSouthIndian: isSouthCtx,
+              // Wait until full snippet.tags/description are fetched before strictly rejecting missing dub labels
+              requireDubbedForSouth: false,
+              isDrama: options?.isDrama,
+            }
+          );
+          if (!earlyLangCheck.ok) {
+            continue;
+          }
+        }
+
         if (!byId.has(videoId)) {
           byId.set(videoId, {
             titleScore,
+            desc,
             video: {
               videoId,
               title: title || baseQuery,
@@ -481,7 +520,7 @@ export async function searchYouTubeLongVideos(
       );
 
       const scoredEnriched: { video: YouTubeLongVideo; rankScore: number }[] = [];
-      for (const { video: v, titleScore } of candidates) {
+      for (const { video: v, titleScore, desc } of candidates) {
         const detail = detailsMap?.get(v.videoId);
         if (detail && detail.status?.privacyStatus && detail.status.privacyStatus !== 'public') {
           continue;
@@ -537,6 +576,44 @@ export async function searchYouTubeLongVideos(
           viewCountLabel: formatViewCount(viewCount),
         };
 
+        // Full audio language verification using snippet description, tags & defaultAudioLanguage
+        let audioScoreDelta = 0;
+        if (!options?.isMusic && audioLang !== 'auto') {
+          const fullDesc = detail?.snippet?.description || desc;
+          const tags = detail?.snippet?.tags ?? [];
+          const defAudio = (detail?.snippet?.defaultAudioLanguage ?? '').toLowerCase();
+          if (
+            (audioLang === 'hi_ur' || audioLang === 'hi' || audioLang === 'ur') &&
+            /^(ta|te|ml|kn)(-|$)/.test(defAudio)
+          ) {
+            continue;
+          }
+          const isSouthCtx =
+            Boolean(options?.isSouthIndian) ||
+            isSouthIndianMovie({
+              title: expectedTitle || v.title,
+              description: `${fullDesc} ${tags.join(' ')}`,
+            });
+          const langCheck = verifyAudioLanguage(
+            {
+              title: v.title,
+              description: fullDesc,
+              tags,
+              channelTitle: v.channelTitle,
+            },
+            audioLang,
+            {
+              isSouthIndian: isSouthCtx,
+              requireDubbedForSouth: isSouthCtx && minDurationSeconds >= 2700,
+              isDrama: options?.isDrama,
+            }
+          );
+          if (!langCheck.ok) {
+            continue;
+          }
+          audioScoreDelta = langCheck.scoreDelta;
+        }
+
         const officialBoost = enrichedVideo.isOfficialVerified ? 2000 : 0;
         const durationProximityBoost =
           minDurationSeconds >= 3600
@@ -557,6 +634,7 @@ export async function searchYouTubeLongVideos(
             durationProximityBoost +
             fullMovieBonus +
             hindiUrduBonus +
+            audioScoreDelta +
             viewBonus,
         });
       }

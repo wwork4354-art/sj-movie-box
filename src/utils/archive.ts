@@ -7,6 +7,11 @@ import {
 } from './runtimeMatch';
 import { isDisallowedFullMovieUpload, isGenuineRealVideo, isTextFamilySafe } from './safeFilter';
 import { scoreTitleMatch, verifyReleaseYear } from './titleMatch';
+import {
+  isSouthIndianMovie,
+  verifyAudioLanguage,
+  type AudioLanguagePreference,
+} from './audioLanguage';
 
 const ARCHIVE_MP4_TTL = 60 * 60 * 1000;
 const ARCHIVE_SEARCH_TTL = 30 * 60 * 1000;
@@ -274,14 +279,15 @@ export async function resolveArchiveMp4Verified(
       );
       chosen =
         sortedSmall.find((f) => Number(f.size || 0) >= 5 * 1024 * 1024) ?? sortedSmall[0];
-    } else if (qualityTier === '720p') {
+    } else if (qualityTier === '720p' || qualityTier === 'auto') {
+      // Auto (Fast Start) and 720p both prefer crisp 720p MP4 first for instant 1-2s playback
       const with720 = candidatePool.filter(
         (f) =>
           (Number(f.height || 0) >= 600 && Number(f.height || 0) <= 800) ||
           /720/i.test(f.name)
       );
       if (with720.length > 0) {
-        with720.sort((a, b) => Number(b.size || 0) - Number(a.size || 0));
+        with720.sort((a, b) => formatQualityScore(b) - formatQualityScore(a) || Number(a.size || 0) - Number(b.size || 0));
         chosen = with720[0];
       } else {
         const sortedAsc = [...candidatePool].sort(
@@ -337,6 +343,7 @@ interface ArchiveSearchDoc {
   identifier: string;
   title?: string;
   description?: string | string[];
+  subject?: string | string[];
   year?: number | string;
   creator?: string | string[];
   collection?: string | string[];
@@ -349,14 +356,21 @@ export async function searchArchiveOrgSafe(
   query: string,
   kind: 'all' | 'movie' | 'cartoon' = 'all',
   signal?: AbortSignal,
-  options?: { expectedYear?: number | null; expectedTitle?: string }
+  options?: {
+    expectedYear?: number | null;
+    expectedTitle?: string;
+    audioLanguage?: AudioLanguagePreference;
+    isSouthIndian?: boolean;
+    isDrama?: boolean;
+  }
 ): Promise<ArchiveItem[]> {
   const cleaned = query.trim();
   if (cleaned && !isTextFamilySafe(cleaned)) return [];
 
   const expectedYear = options?.expectedYear ?? null;
   const targetTitle = (options?.expectedTitle || cleaned).trim();
-  const cacheKey = `arc:search:v6:${kind}:${expectedYear ?? 'any'}:${cleaned.toLowerCase()}`;
+  const audioLang = options?.audioLanguage ?? 'auto';
+  const cacheKey = `arc:search:v7:${kind}:${audioLang}:${options?.isSouthIndian ? 's' : 'g'}:${expectedYear ?? 'any'}:${cleaned.toLowerCase()}`;
   const cached = getCached<ArchiveItem[]>(cacheKey);
   if (cached && cached.length > 0) return cached;
 
@@ -389,7 +403,7 @@ export async function searchArchiveOrgSafe(
   const q = `mediatype:movies AND format:MPEG4 AND ${collectionClause} ${textClause} ${safetyExclusions}`;
   const url = `https://archive.org/advancedsearch.php?q=${encodeURIComponent(
     q
-  )}&fl[]=identifier&fl[]=title&fl[]=description&fl[]=year&fl[]=creator&fl[]=collection&sort[]=downloads+desc&rows=20&page=1&output=json`;
+  )}&fl[]=identifier&fl[]=title&fl[]=description&fl[]=subject&fl[]=year&fl[]=creator&fl[]=collection&sort[]=downloads+desc&rows=20&page=1&output=json`;
 
   try {
     const res = await fetchWithTimeout(url, {}, 4000, signal);
@@ -416,8 +430,39 @@ export async function searchArchiveOrgSafe(
 
       const rawYear = d.year ? Number(String(d.year).slice(0, 4)) : undefined;
       const parsedYear = rawYear && Number.isFinite(rawYear) && rawYear >= 1900 ? rawYear : undefined;
+      const subjectStr = Array.isArray(d.subject) ? d.subject.join(' ') : d.subject ?? '';
+      const creatorStr = Array.isArray(d.creator) ? d.creator[0] : d.creator;
 
-      let matchScore = 100;
+      // Strict Audio Language Verification against Archive title, description & subjects
+      let audioScoreDelta = 0;
+      if (audioLang !== 'auto' && kind !== 'cartoon') {
+        const isSouthCtx =
+          Boolean(options?.isSouthIndian) ||
+          isSouthIndianMovie({
+            title: targetTitle || candidateTitle,
+            description: `${desc} ${subjectStr}`,
+          });
+        const langCheck = verifyAudioLanguage(
+          {
+            title: candidateTitle,
+            description: desc,
+            tags: subjectStr,
+            channelTitle: creatorStr,
+          },
+          audioLang,
+          {
+            isSouthIndian: isSouthCtx,
+            requireDubbedForSouth: isSouthCtx && kind === 'movie',
+            isDrama: options?.isDrama,
+          }
+        );
+        if (!langCheck.ok) {
+          continue;
+        }
+        audioScoreDelta = langCheck.scoreDelta;
+      }
+
+      let matchScore = 100 + audioScoreDelta;
       if (targetTitle) {
         const match = scoreTitleMatch(targetTitle, candidateTitle);
         if (!match.matched) continue;
@@ -425,14 +470,13 @@ export async function searchArchiveOrgSafe(
           candidateYear: parsedYear,
         });
         if (!yearCheck.ok) continue;
-        matchScore = match.score + (yearCheck.matchedYear ? 180 : 0);
+        matchScore = match.score + (yearCheck.matchedYear ? 180 : 0) + audioScoreDelta;
       }
 
       const rawDesc = Array.isArray(d.description)
         ? d.description.join(' ')
         : d.description ?? 'Public-domain full-length video on Internet Archive.';
       const cleanDesc = rawDesc.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
-      const creatorStr = Array.isArray(d.creator) ? d.creator[0] : d.creator;
       const coll = Array.isArray(d.collection) ? d.collection.join(' ') : d.collection ?? '';
       const isCartoon =
         kind === 'cartoon' ||
