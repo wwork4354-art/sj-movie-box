@@ -348,7 +348,7 @@ export async function resolveTraktPosterUrl(
       if (!res.ok) return { ok: false, status: res.status };
       const data = (await res.json()) as { poster_path?: string | null };
       const posterUrl = data.poster_path
-        ? `https://image.tmdb.org/t/p/w500${data.poster_path}`
+        ? `https://image.tmdb.org/t/p/w342${data.poster_path}`
         : undefined;
       return { ok: true, value: posterUrl };
     }

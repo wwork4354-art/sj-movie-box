@@ -65,6 +65,7 @@ import {
 import { resolveArchiveMp4Url, searchArchiveOrgSafe } from './utils/archive';
 import { reportMetadataSource, reportStreamSource } from './utils/apiOrchestrator';
 import { isApiCoolingDown } from './utils/resilientFetch';
+import { setGlobalPrefetchContext } from './utils/streamPrefetch';
 import { getEffectiveYoutubeApiKey, isMusicSearchQuery } from './utils/youtubeApi';
 import { AudiusMusicSection } from './components/AudiusMusicSection';
 import { AudiusPlayerBar } from './components/AudiusPlayerBar';
@@ -98,6 +99,7 @@ import { NasaSpaceSection } from './components/NasaSpaceSection';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { OwnerAdminDashboardModal, OwnerPinModal } from './components/OwnerAdminModal';
 import { PixabaySection } from './components/PixabaySection';
+import { PlayerPrewarmHost } from './components/PlayerPrewarmHost';
 import { QuranTilawatSection } from './components/QuranTilawatSection';
 import { SettingsView } from './components/SettingsView';
 import { TraktTrendingSection } from './components/TraktTrendingSection';
@@ -258,6 +260,20 @@ export default function App() {
       // ignore quota error
     }
   }, [preferences]);
+
+  // Keep predictive hover/touch stream pre-fetcher aligned with active keys & audio language filter
+  useEffect(() => {
+    setGlobalPrefetchContext({
+      youtubeApiKey: getEffectiveYoutubeApiKey(preferences.youtubeApiKey),
+      vimeoToken: getEffectiveVimeoToken(preferences.vimeoToken),
+      languageCode: playerLanguage || preferences.defaultLanguage,
+    });
+  }, [
+    preferences.youtubeApiKey,
+    preferences.vimeoToken,
+    preferences.defaultLanguage,
+    playerLanguage,
+  ]);
 
   useEffect(() => {
     try {
@@ -1948,6 +1964,8 @@ export default function App() {
           onNotify={showToast}
         />
       ) : null}
+
+      <PlayerPrewarmHost />
 
       <OfflineIndicator />
 

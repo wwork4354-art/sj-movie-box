@@ -36,13 +36,13 @@ export function YouTubeEmbedStage({
     loadedRef.current = false;
     reportedErrorRef.current = false;
 
-    // Auto-skip to next server if iframe never finishes loading within 5s
+    // Auto-skip to next server if iframe never finishes loading within 3s
     watchdogRef.current = window.setTimeout(() => {
       if (!cancelled && !loadedRef.current && !reportedErrorRef.current) {
         reportedErrorRef.current = true;
-        onErrorRef.current(videoId, 'YouTube iframe did not finish loading in time.', -1);
+        onErrorRef.current(videoId, 'YouTube iframe did not finish loading within 3 seconds.', -1);
       }
-    }, 5000);
+    }, 3000);
 
     return () => {
       cancelled = true;

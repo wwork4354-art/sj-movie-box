@@ -23,6 +23,7 @@ import {
   triggerNativeBrowserDownload,
 } from '../utils/directDownload';
 import { sanitizeSearchQuery } from '../utils/safeFilter';
+import { prefetchAudioStream } from '../utils/streamPrefetch';
 import { PosterArtwork } from './PosterArtwork';
 
 interface JamendoMusicSectionProps {
@@ -122,7 +123,9 @@ export function JamendoMusicSection({
 
   useEffect(() => {
     if (!activeTrack || !audioRef.current) return;
+    audioRef.current.preload = 'auto';
     audioRef.current.src = activeTrack.audioUrl;
+    audioRef.current.load();
     void audioRef.current.play().catch(() => {});
   }, [activeTrack]);
 
@@ -273,6 +276,7 @@ export function JamendoMusicSection({
               <audio
                 ref={audioRef}
                 controls
+                preload="auto"
                 onPlay={() => setIsPlaying(true)}
                 onPause={() => setIsPlaying(false)}
                 onEnded={() => handleSkip(1)}
@@ -342,6 +346,8 @@ export function JamendoMusicSection({
             return (
               <article
                 key={track.id}
+                onMouseEnter={() => prefetchAudioStream(track.audioUrl)}
+                onTouchStart={() => prefetchAudioStream(track.audioUrl)}
                 className={`flex flex-col justify-between gap-3 rounded-xl border p-3.5 transition-colors ${
                   isActive
                     ? 'border-[#e50914] bg-[#e50914]/10'

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Bookmark, Check, ChevronLeft, ChevronRight, Info, Play, Sparkles } from 'lucide-react';
 import { CATEGORY_LABELS } from '../constants';
 import type { MediaItem } from '../types';
+import { prefetchMediaStream } from '../utils/streamPrefetch';
 
 export interface HeroSlide {
   id: string;
@@ -161,6 +162,11 @@ export function HeroBanner({
     }, 6500);
     return () => window.clearInterval(timer);
   }, [isPaused]);
+
+  // Silently pre-warm the active hero slide stream so "Watch Now" starts instantly
+  useEffect(() => {
+    prefetchMediaStream(activeSlide.mediaItem);
+  }, [activeSlide.mediaItem]);
 
   const handlePrevSlide = () => {
     setCurrentSlide((prev) => (prev - 1 + HERO_SLIDES.length) % HERO_SLIDES.length);
@@ -322,6 +328,8 @@ export function HeroBanner({
             <button
               type="button"
               onClick={handleWatchNow}
+              onMouseEnter={() => prefetchMediaStream(activeSlide.mediaItem)}
+              onTouchStart={() => prefetchMediaStream(activeSlide.mediaItem)}
               className="inline-flex min-h-[46px] cursor-pointer items-center gap-2.5 rounded-lg bg-[#e50914] px-6 py-2.5 text-sm font-semibold text-white shadow-lg shadow-red-600/20 transition-all hover:bg-[#c80711] active:scale-95"
             >
               <Play className="h-4 w-4 fill-current" aria-hidden="true" />

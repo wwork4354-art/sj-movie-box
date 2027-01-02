@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Bookmark, Check, ChevronLeft, ChevronRight, Play } from 'lucide-react';
 import type { MediaItem } from '../types';
 import {
@@ -7,6 +7,7 @@ import {
   ROW_PAGE_STEP,
   isLowMemoryDevice,
 } from '../utils/devicePerf';
+import { prefetchMediaStream } from '../utils/streamPrefetch';
 import { PosterArtwork } from './PosterArtwork';
 
 interface MediaRowProps {
@@ -30,12 +31,32 @@ export function MediaRow({
   onToggleSave,
   onSeeAll,
 }: MediaRowProps) {
+  const sectionRef = useRef<HTMLElement>(null);
   const scrollerRef = useRef<HTMLDivElement>(null);
   const initialCount = useMemo(
     () => (isLowMemoryDevice() ? ROW_INITIAL_CARDS_LOW_MEM : ROW_INITIAL_CARDS_DEFAULT),
     []
   );
   const [visibleCount, setVisibleCount] = useState(initialCount);
+
+  // Mobile/scroll-near predictive pre-warming for the lead card in each visible row
+  useEffect(() => {
+    const node = sectionRef.current;
+    if (!node || items.length === 0 || typeof IntersectionObserver === 'undefined') return;
+    let warmed = false;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (!warmed && entries.some((e) => e.isIntersecting)) {
+          warmed = true;
+          prefetchMediaStream(items[0]);
+          observer.disconnect();
+        }
+      },
+      { rootMargin: '180px 0px' }
+    );
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [items]);
 
   if (items.length === 0) return null;
 
@@ -53,7 +74,7 @@ export function MediaRow({
   };
 
   return (
-    <section className="perf-row group/row relative space-y-3.5">
+    <section ref={sectionRef} className="perf-row group/row relative space-y-3.5">
       <div className="flex items-end justify-between gap-4 px-4 sm:px-6 lg:px-10">
         <div>
           <h2 className="font-display text-lg font-semibold tracking-tight text-white sm:text-xl">
@@ -94,6 +115,9 @@ export function MediaRow({
             return (
               <article
                 key={item.id}
+                onMouseEnter={() => prefetchMediaStream(item)}
+                onTouchStart={() => prefetchMediaStream(item)}
+                onFocus={() => prefetchMediaStream(item)}
                 className="group/card flex w-[148px] shrink-0 flex-col gap-2 sm:w-[172px] lg:w-[196px]"
               >
                 <div className="relative aspect-[3/4] w-full overflow-hidden rounded-xl border border-white/[0.06] bg-zinc-900 transition-colors group-hover/card:border-white/25">

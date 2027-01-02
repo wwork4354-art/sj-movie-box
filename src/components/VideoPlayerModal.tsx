@@ -502,9 +502,18 @@ export function VideoPlayerModal({
       hls.loadSource(activeDirectUrl);
       hls.attachMedia(video);
       hls.on(Hls.Events.MANIFEST_PARSED, () => {
+        const navConn = (navigator as Navigator & { connection?: { saveData?: boolean; effectiveType?: string } }).connection;
+        const slowNet = Boolean(
+          navConn?.saveData ||
+            navConn?.effectiveType === 'slow-2g' ||
+            navConn?.effectiveType === '2g' ||
+            navConn?.effectiveType === '3g'
+        );
         const cap =
           selectedQuality.tier === 'auto'
-            ? 720 // Start fast at 720p HD, then lift cap once first segment buffers
+            ? slowNet
+              ? 480
+              : 720 // Start fast at 480p/720p, then unlock 1080p+ after first buffered fragment
             : selectedQuality.tier === '144p'
               ? 144
               : selectedQuality.tier === '240p'
@@ -1592,6 +1601,14 @@ export function VideoPlayerModal({
           })
       : Promise.resolve(effectiveOfficialRuntimeMinutes);
 
+    // Soft-cap metadata runtime wait at 1800ms so slow TMDB/OMDb never stalls a ready 60m+ stream
+    const fastRuntimePromise = Promise.race<number | null>([
+      runtimePromise,
+      new Promise<number | null>((resolve) => {
+        window.setTimeout(() => resolve(effectiveOfficialRuntimeMinutes), 1800);
+      }),
+    ]);
+
     const initialFloorSeconds = isMovieSession ? 3600 : isDramaSession ? 2700 : 0;
 
     const getStrictMinSeconds = (rt: number | null) =>
@@ -1703,7 +1720,7 @@ export function VideoPlayerModal({
       }
       if (controller.signal.aborted || hits.length === 0) throw new Error('no-archive');
       setArchiveMatches(hits);
-      const rt = await runtimePromise;
+      const rt = await fastRuntimePromise;
       if (controller.signal.aborted) throw new Error('aborted');
       const strictMin = getStrictMinSeconds(rt);
       for (const candidate of hits.slice(0, 4)) {
@@ -1749,7 +1766,7 @@ export function VideoPlayerModal({
       if (controller.signal.aborted || dmRes.error || dmRes.videos.length === 0) {
         throw new Error('no-dm');
       }
-      const rt = await runtimePromise;
+      const rt = await fastRuntimePromise;
       if (controller.signal.aborted) throw new Error('aborted');
       const strictMin = getStrictMinSeconds(rt);
       const valid = dmRes.videos
@@ -1789,7 +1806,7 @@ export function VideoPlayerModal({
       if (controller.signal.aborted || vRes.error || vRes.videos.length === 0) {
         throw new Error('no-vimeo');
       }
-      const rt = await runtimePromise;
+      const rt = await fastRuntimePromise;
       if (controller.signal.aborted) throw new Error('aborted');
       const strictMin = getStrictMinSeconds(rt);
       const valid = vRes.videos
@@ -1842,7 +1859,7 @@ export function VideoPlayerModal({
         );
       }
 
-      const rt = await runtimePromise;
+      const rt = await fastRuntimePromise;
       if (controller.signal.aborted) throw new Error('aborted');
       const strictMin = getStrictMinSeconds(rt);
       const valid = usable
@@ -2213,10 +2230,10 @@ export function VideoPlayerModal({
       if (!playbackReadyRef.current) {
         handlePlaybackStalledRef.current?.(
           activeKind,
-          `${activeKind === 'vimeo' ? 'Vimeo' : activeKind === 'dailymotion' ? 'Dailymotion' : 'Direct MP4'} did not start playing within 5 seconds.`
+          `${activeKind === 'vimeo' ? 'Vimeo' : activeKind === 'dailymotion' ? 'Dailymotion' : 'Direct MP4'} did not start playing within 3 seconds.`
         );
       }
-    }, 5000);
+    }, 3000);
 
     return () => {
       clearPlaybackTimeout();

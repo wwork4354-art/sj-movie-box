@@ -11,7 +11,9 @@ import {
   searchArchiveOrgSafe,
 } from '../utils/archive';
 import { searchAudiusTracks } from '../utils/audius';
+import { getStaleCached, hashKeyPart, setCached } from '../utils/cache';
 import { searchDailymotionDirect } from '../utils/dailymotion';
+import { prefetchAudioStream } from '../utils/streamPrefetch';
 import { getYoutubeKeyPool, searchYouTubeLongVideos } from '../utils/youtubeApi';
 import type { GlobalCategoryDefinition } from './GlobalCategoryTabs';
 
@@ -133,12 +135,56 @@ export function GlobalCategoryFeed({
 
   useEffect(() => {
     const controller = new AbortController();
+    const feedCacheKey = `feed:v1:${category.id}:${hashKeyPart(activeChipQuery.toLowerCase())}`;
+    type FeedSnapshot = {
+      ytVideos: YouTubeLongVideo[];
+      dmVideos: DailymotionVideo[];
+      archiveItems: ArchiveItem[];
+      audiusTracks: AudiusTrack[];
+    };
+    const swr = getStaleCached<FeedSnapshot>(feedCacheKey);
     let hasShownResults = false;
-    setLoading(true);
-    setYtVideos([]);
-    setDmVideos([]);
-    setArchiveItems([]);
-    setAudiusTracks([]);
+
+    if (
+      swr &&
+      (swr.value.ytVideos.length > 0 ||
+        swr.value.dmVideos.length > 0 ||
+        swr.value.archiveItems.length > 0 ||
+        swr.value.audiusTracks.length > 0)
+    ) {
+      setYtVideos(swr.value.ytVideos);
+      setDmVideos(swr.value.dmVideos);
+      setArchiveItems(swr.value.archiveItems);
+      setAudiusTracks(swr.value.audiusTracks);
+      setLoading(false);
+      hasShownResults = true;
+      if (!swr.isStale) {
+        return () => controller.abort();
+      }
+    } else {
+      setLoading(true);
+      setYtVideos([]);
+      setDmVideos([]);
+      setArchiveItems([]);
+      setAudiusTracks([]);
+    }
+
+    const latestSnapshot: FeedSnapshot = {
+      ytVideos: swr?.value.ytVideos ?? [],
+      dmVideos: swr?.value.dmVideos ?? [],
+      archiveItems: swr?.value.archiveItems ?? [],
+      audiusTracks: swr?.value.audiusTracks ?? [],
+    };
+    const persistSnapshot = () => {
+      if (
+        latestSnapshot.ytVideos.length > 0 ||
+        latestSnapshot.dmVideos.length > 0 ||
+        latestSnapshot.archiveItems.length > 0 ||
+        latestSnapshot.audiusTracks.length > 0
+      ) {
+        setCached(feedCacheKey, latestSnapshot, 20 * 60 * 1000);
+      }
+    };
 
     const markReady = () => {
       if (!controller.signal.aborted && !hasShownResults) {
@@ -183,6 +229,7 @@ export function GlobalCategoryFeed({
         }).then((res) => {
           if (controller.signal.aborted) return;
           if (res.videos.length > 0) {
+            latestSnapshot.ytVideos = res.videos;
             setYtVideos(res.videos);
             markReady();
           }
@@ -195,6 +242,7 @@ export function GlobalCategoryFeed({
       (dmRes) => {
         if (controller.signal.aborted) return;
         if (dmRes.videos.length > 0) {
+          latestSnapshot.dmVideos = dmRes.videos;
           setDmVideos(dmRes.videos);
           markReady();
         }
@@ -206,6 +254,7 @@ export function GlobalCategoryFeed({
         if (controller.signal.aborted) return;
         const limited = items.slice(0, 12);
         if (!isMoviesCategory) {
+          latestSnapshot.archiveItems = limited;
           setArchiveItems(limited);
           if (limited.length > 0) {
             markReady();
@@ -221,6 +270,7 @@ export function GlobalCategoryFeed({
         );
         if (controller.signal.aborted) return;
         const validMovies = checked.filter((x): x is ArchiveItem => Boolean(x));
+        latestSnapshot.archiveItems = validMovies;
         setArchiveItems(validMovies);
         if (validMovies.length > 0) {
           markReady();
@@ -232,6 +282,7 @@ export function GlobalCategoryFeed({
       ? searchAudiusTracks(backupQuery, controller.signal, 12).then((res) => {
           if (controller.signal.aborted) return;
           if (res.tracks.length > 0) {
+            latestSnapshot.audiusTracks = res.tracks;
             setAudiusTracks(res.tracks);
             markReady();
           }
@@ -240,6 +291,7 @@ export function GlobalCategoryFeed({
 
     void Promise.allSettled([ytTask, dmTask, archiveTask, audiusTask]).finally(() => {
       if (!controller.signal.aborted) {
+        persistSnapshot();
         setLoading(false);
       }
     });
@@ -460,6 +512,8 @@ export function GlobalCategoryFeed({
             <button
               key={track.id}
               type="button"
+              onMouseEnter={() => prefetchAudioStream(track.streamUrl)}
+              onTouchStart={() => prefetchAudioStream(track.streamUrl)}
               onClick={() => {
                 if (onPlayAudiusTrack) {
                   onPlayAudiusTrack(track, audiusTracks);

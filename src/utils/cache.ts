@@ -3,17 +3,20 @@ import { isLowMemoryDevice } from './devicePerf';
 interface CacheEntry<T> {
   value: T;
   expiresAt: number;
+  staleUntil?: number;
 }
 
 const CACHE_PREFIX = 'sj_cache_v1:';
 const memoryCache = new Map<string, CacheEntry<unknown>>();
+const inFlightRevalidations = new Set<string>();
+const STALE_GRACE_MS = 24 * 60 * 60 * 1000; // Serve stale instantly for up to 24h while revalidating
 
 function getCacheLimits() {
   const lowMem = isLowMemoryDevice();
   return {
-    maxMemoryItems: lowMem ? 48 : 120,
-    maxLocalItems: lowMem ? 48 : 120,
-    maxLocalBytes: lowMem ? 768 * 1024 : 2560 * 1024, // 768 KB on 2GB RAM, 2.5 MB otherwise
+    maxMemoryItems: lowMem ? 64 : 180,
+    maxLocalItems: lowMem ? 64 : 160,
+    maxLocalBytes: lowMem ? 1024 * 1024 : 3072 * 1024, // 1 MB on 2GB RAM, 3 MB otherwise
   };
 }
 
@@ -29,11 +32,17 @@ export function hashKeyPart(input: string): string {
   return (h >>> 0).toString(36);
 }
 
+function getStaleDeadline(entry: Partial<CacheEntry<unknown>>): number {
+  if (typeof entry.staleUntil === 'number') return entry.staleUntil;
+  if (typeof entry.expiresAt === 'number') return entry.expiresAt + STALE_GRACE_MS;
+  return 0;
+}
+
 function pruneMemoryCache(): void {
   const { maxMemoryItems } = getCacheLimits();
   const now = Date.now();
   for (const [k, entry] of memoryCache.entries()) {
-    if (entry.expiresAt <= now) {
+    if (getStaleDeadline(entry) <= now) {
       memoryCache.delete(k);
     }
   }
@@ -58,7 +67,7 @@ function pruneLocalStorage(): void {
       if (!raw) continue;
       try {
         const parsed = JSON.parse(raw) as Partial<CacheEntry<unknown>>;
-        if (!parsed.expiresAt || parsed.expiresAt <= now) {
+        if (!parsed.expiresAt || getStaleDeadline(parsed) <= now) {
           window.localStorage.removeItem(k);
         } else {
           const size = raw.length * 2; // approx UTF-16 byte size
@@ -89,17 +98,16 @@ function pruneLocalStorage(): void {
 
 export const DEFAULT_CACHE_TTL = 30 * 60 * 1000; // 30 minutes
 
-export function getCached<T>(key: string): T | null {
+function readRawEntry<T>(key: string): CacheEntry<T> | null {
   const now = Date.now();
 
   // 1. Check fast in-memory cache first (0ms)
   const mem = memoryCache.get(key);
   if (mem) {
-    if (mem.expiresAt > now) {
-      // Refresh insertion order for lightweight LRU behavior
+    if (getStaleDeadline(mem) > now) {
       memoryCache.delete(key);
       memoryCache.set(key, mem);
-      return mem.value as T;
+      return mem as CacheEntry<T>;
     }
     memoryCache.delete(key);
   }
@@ -111,10 +119,10 @@ export function getCached<T>(key: string): T | null {
     const sRaw = window.sessionStorage.getItem(CACHE_PREFIX + key);
     if (sRaw) {
       const sParsed = JSON.parse(sRaw) as CacheEntry<T>;
-      if (sParsed && typeof sParsed.expiresAt === 'number' && sParsed.expiresAt > now) {
+      if (sParsed && typeof sParsed.expiresAt === 'number' && getStaleDeadline(sParsed) > now) {
         memoryCache.set(key, sParsed);
         pruneMemoryCache();
-        return sParsed.value;
+        return sParsed;
       }
       window.sessionStorage.removeItem(CACHE_PREFIX + key);
     }
@@ -122,16 +130,15 @@ export function getCached<T>(key: string): T | null {
     // Ignore sessionStorage restrictions
   }
 
-  // 3. Fall back to persistent localStorage cache (30-min default TTL)
+  // 3. Fall back to persistent localStorage cache
   try {
     const raw = window.localStorage.getItem(CACHE_PREFIX + key);
     if (!raw) return null;
     const parsed = JSON.parse(raw) as CacheEntry<T>;
-    if (!parsed || typeof parsed.expiresAt !== 'number' || parsed.expiresAt <= now) {
+    if (!parsed || typeof parsed.expiresAt !== 'number' || getStaleDeadline(parsed) <= now) {
       window.localStorage.removeItem(CACHE_PREFIX + key);
       return null;
     }
-    // Warm memory & sessionStorage tiers within strict size cap
     memoryCache.set(key, parsed);
     pruneMemoryCache();
     try {
@@ -139,16 +146,64 @@ export function getCached<T>(key: string): T | null {
     } catch {
       // Ignore sessionStorage quota limits
     }
-    return parsed.value;
+    return parsed;
   } catch {
     return null;
   }
 }
 
+export function getCached<T>(key: string): T | null {
+  const entry = readRawEntry<T>(key);
+  if (!entry) return null;
+  if (entry.expiresAt <= Date.now()) return null;
+  return entry.value;
+}
+
+/**
+ * Stale-While-Revalidate reader: returns cached data immediately (even if stale)
+ * so UI renders at 0ms while callers refresh silently in the background.
+ */
+export function getStaleCached<T>(key: string): { value: T; isStale: boolean } | null {
+  const entry = readRawEntry<T>(key);
+  if (!entry) return null;
+  return {
+    value: entry.value,
+    isStale: entry.expiresAt <= Date.now(),
+  };
+}
+
+/**
+ * Deduplicated silent background refresh for Stale-While-Revalidate caching.
+ */
+export function revalidateInBackground<T>(
+  key: string,
+  fetcher: () => Promise<T | null | undefined>,
+  ttlMs = DEFAULT_CACHE_TTL
+): void {
+  if (inFlightRevalidations.has(key)) return;
+  inFlightRevalidations.add(key);
+  void Promise.resolve()
+    .then(fetcher)
+    .then((fresh) => {
+      if (fresh !== null && fresh !== undefined) {
+        if (Array.isArray(fresh) && fresh.length === 0) return;
+        setCached(key, fresh, ttlMs);
+      }
+    })
+    .catch(() => {
+      // Keep stale cache intact on transient network failure
+    })
+    .finally(() => {
+      inFlightRevalidations.delete(key);
+    });
+}
+
 export function setCached<T>(key: string, value: T, ttlMs = DEFAULT_CACHE_TTL): void {
+  const now = Date.now();
   const entry: CacheEntry<T> = {
     value,
-    expiresAt: Date.now() + ttlMs,
+    expiresAt: now + ttlMs,
+    staleUntil: now + ttlMs + STALE_GRACE_MS,
   };
   memoryCache.delete(key);
   memoryCache.set(key, entry);

@@ -1,5 +1,10 @@
 import type { AudiusTrack } from '../types';
-import { getCached, hashKeyPart, setCached } from './cache';
+import {
+  getStaleCached,
+  hashKeyPart,
+  revalidateInBackground,
+  setCached,
+} from './cache';
 import { fetchWithTimeout } from './resilientFetch';
 import { isTextFamilySafe, sanitizeSearchQuery } from './safeFilter';
 
@@ -134,31 +139,36 @@ async function fetchAudiusEndpoint(
   path: string,
   signal?: AbortSignal
 ): Promise<{ data: RawAudiusTrack[]; host: string; error?: string }> {
-  const candidates = [
-    await resolveAudiusHost(signal),
-    DEFAULT_AUDIUS_HOST,
-  ].filter((v, i, arr) => arr.indexOf(v) === i);
+  const tryHost = async (host: string): Promise<{ data: RawAudiusTrack[]; host: string }> => {
+    const res = await fetchWithTimeout(`${host}${path}`, {}, 3500, signal);
+    if (!res.ok) throw new Error(`audius-${res.status}`);
+    const json = (await res.json()) as { data?: RawAudiusTrack[] };
+    if (!Array.isArray(json.data)) throw new Error('audius-invalid');
+    resolvedHostCache = host;
+    return { data: json.data, host };
+  };
 
-  for (const host of candidates) {
-    try {
-      const res = await fetchWithTimeout(`${host}${path}`, {}, 4000, signal);
-      if (!res.ok) continue;
-      const json = (await res.json()) as { data?: RawAudiusTrack[] };
-      if (Array.isArray(json.data)) {
-        resolvedHostCache = host;
-        return { data: json.data, host };
-      }
-    } catch (err) {
-      if ((err as DOMException)?.name === 'AbortError') {
-        return { data: [], host };
-      }
-    }
+  // Race known/default host immediately in parallel with dynamic host discovery
+  const tasks: Promise<{ data: RawAudiusTrack[]; host: string }>[] = [
+    tryHost(resolvedHostCache || DEFAULT_AUDIUS_HOST),
+  ];
+  if (!resolvedHostCache) {
+    tasks.push(
+      resolveAudiusHost(signal).then((discovered) => {
+        if (discovered === DEFAULT_AUDIUS_HOST) throw new Error('same-host');
+        return tryHost(discovered);
+      })
+    );
   }
 
-  return {
-    data: [],
-    host: DEFAULT_AUDIUS_HOST,
-  };
+  try {
+    return await Promise.any(tasks);
+  } catch {
+    return {
+      data: [],
+      host: DEFAULT_AUDIUS_HOST,
+    };
+  }
 }
 
 export async function fetchTrendingAudiusTracks(
@@ -166,8 +176,23 @@ export async function fetchTrendingAudiusTracks(
   limit = 20
 ): Promise<{ tracks: AudiusTrack[]; error?: string }> {
   const cacheKey = `audius:trending:v1:${limit}`;
-  const cached = getCached<AudiusTrack[]>(cacheKey);
-  if (cached && cached.length > 0) return { tracks: cached };
+  const swr = getStaleCached<AudiusTrack[]>(cacheKey);
+  if (swr && swr.value.length > 0) {
+    if (swr.isStale) {
+      revalidateInBackground(
+        cacheKey,
+        async () => {
+          const { data, host } = await fetchAudiusEndpoint(`/v1/tracks/trending?app_name=${APP_NAME}`);
+          return data
+            .map((item) => mapAudiusTrack(item, host))
+            .filter((t): t is AudiusTrack => t !== null)
+            .slice(0, limit);
+        },
+        AUDIUS_TTL
+      );
+    }
+    return { tracks: swr.value };
+  }
 
   const { data, host, error } = await fetchAudiusEndpoint(
     `/v1/tracks/trending?app_name=${APP_NAME}`,
@@ -202,8 +227,25 @@ export async function searchAudiusTracks(
   }
 
   const cacheKey = `audius:search:v1:${hashKeyPart(check.cleaned.toLowerCase())}:${limit}`;
-  const cached = getCached<AudiusTrack[]>(cacheKey);
-  if (cached) return { tracks: cached };
+  const swr = getStaleCached<AudiusTrack[]>(cacheKey);
+  if (swr && swr.value.length > 0) {
+    if (swr.isStale) {
+      revalidateInBackground(
+        cacheKey,
+        async () => {
+          const { data, host } = await fetchAudiusEndpoint(
+            `/v1/tracks/search?query=${encodeURIComponent(check.cleaned)}&app_name=${APP_NAME}`
+          );
+          return data
+            .map((item) => mapAudiusTrack(item, host))
+            .filter((t): t is AudiusTrack => t !== null)
+            .slice(0, limit);
+        },
+        AUDIUS_TTL
+      );
+    }
+    return { tracks: swr.value };
+  }
 
   const { data, host, error } = await fetchAudiusEndpoint(
     `/v1/tracks/search?query=${encodeURIComponent(check.cleaned)}&app_name=${APP_NAME}`,

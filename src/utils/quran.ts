@@ -4,7 +4,7 @@ import type {
   QuranSurah,
   QuranSurahDetail,
 } from '../types';
-import { getCached, setCached } from './cache';
+import { getCached, getStaleCached, revalidateInBackground, setCached } from './cache';
 import { resilientApiFetch } from './resilientFetch';
 
 const QURAN_API_BASE = 'https://api.alquran.cloud/v1';
@@ -35,9 +35,31 @@ export async function fetchAllSurahs(
   signal?: AbortSignal
 ): Promise<{ surahs: QuranSurah[]; error?: string }> {
   const cacheKey = 'quran:surahs:v1';
-  const cached = getCached<QuranSurah[]>(cacheKey);
-  if (cached && cached.length === 114) {
-    return { surahs: cached };
+  const swr = getStaleCached<QuranSurah[]>(cacheKey);
+  if (swr && swr.value.length === 114) {
+    if (swr.isStale) {
+      revalidateInBackground(
+        cacheKey,
+        async () => {
+          const res = await resilientApiFetch('quran', `${QURAN_API_BASE}/surah`, {}, 4000);
+          if (!res.ok) return null;
+          const json = (await res.json()) as { data?: QuranSurah[] };
+          const list = Array.isArray(json.data) ? json.data : [];
+          return list.length === 114
+            ? list.map((s) => ({
+                number: s.number,
+                name: s.name,
+                englishName: s.englishName,
+                englishNameTranslation: s.englishNameTranslation,
+                numberOfAyahs: s.numberOfAyahs,
+                revelationType: s.revelationType,
+              }))
+            : null;
+        },
+        QURAN_LIST_TTL
+      );
+    }
+    return { surahs: swr.value };
   }
 
   try {

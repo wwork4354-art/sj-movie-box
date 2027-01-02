@@ -5,7 +5,7 @@ import {
   parseApiKeyPool,
   reportMetadataSource,
 } from './apiOrchestrator';
-import { getCached, setCached } from './cache';
+import { getCached, getStaleCached, revalidateInBackground, setCached } from './cache';
 import { fetchOmdbByTitle } from './omdb';
 import { fetchWithTimeout } from './resilientFetch';
 import { parseRuntimeMinutes } from './runtimeMatch';
@@ -50,8 +50,8 @@ const TMDB_SEARCH_TTL = 30 * 60 * 1000;
 const TMDB_DETAILS_TTL = 60 * 60 * 1000;
 
 const TMDB_BASE = 'https://api.themoviedb.org/3';
-const TMDB_IMG_POSTER = 'https://image.tmdb.org/t/p/w500';
-const TMDB_IMG_BACKDROP = 'https://image.tmdb.org/t/p/w1280';
+const TMDB_IMG_POSTER = 'https://image.tmdb.org/t/p/w342';
+const TMDB_IMG_BACKDROP = 'https://image.tmdb.org/t/p/w780';
 
 // Genre IDs known to be family-safe or broadly suitable
 const GENRE_MAP: Record<number, string> = {
@@ -205,10 +205,17 @@ export async function fetchAutoUpdatingTmdbCatalog(
   const pool = getTmdbKeyPool(cleanedKey);
   const cacheKey = `tmdb:catalog:v2`;
   if (!forceRefresh) {
-    const cached = getCached<MediaItem[]>(cacheKey);
-    if (cached && cached.length > 0) {
+    const swr = getStaleCached<MediaItem[]>(cacheKey);
+    if (swr && swr.value.length > 0) {
       reportMetadataSource('TMDB', 1, pool.length);
-      return cached;
+      if (swr.isStale) {
+        revalidateInBackground(
+          cacheKey,
+          () => fetchAutoUpdatingTmdbCatalog(cleanedKey, undefined, true),
+          TMDB_CATALOG_TTL
+        );
+      }
+      return swr.value;
     }
   }
 

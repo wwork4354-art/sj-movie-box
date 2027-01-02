@@ -1,5 +1,10 @@
 import type { RadioStation } from '../types';
-import { getCached, hashKeyPart, setCached } from './cache';
+import {
+  getStaleCached,
+  hashKeyPart,
+  revalidateInBackground,
+  setCached,
+} from './cache';
 import { fetchWithTimeout, resilientApiFetch } from './resilientFetch';
 import { isTextFamilySafe, sanitizeSearchQuery } from './safeFilter';
 
@@ -72,24 +77,26 @@ function dedupeStations(stations: RadioStation[]): RadioStation[] {
 }
 
 async function fetchRadioPath(path: string, signal?: AbortSignal): Promise<RadioStation[]> {
-  for (let i = 0; i < RADIO_HOSTS.length; i++) {
-    const host = RADIO_HOSTS[i];
-    try {
-      const res =
-        i === 0
-          ? await resilientApiFetch('radio', `${host}${path}`, {}, 4000, signal)
-          : await fetchWithTimeout(`${host}${path}`, {}, 4000, signal);
-      if (!res.ok) continue;
-      const json = (await res.json()) as RawRadioStation[];
-      if (!Array.isArray(json)) continue;
-      return dedupeStations(
-        json.map(mapStation).filter((s): s is RadioStation => s !== null)
-      );
-    } catch (err) {
-      if ((err as DOMException)?.name === 'AbortError') return [];
-    }
+  try {
+    return await Promise.any(
+      RADIO_HOSTS.map(async (host, i) => {
+        const res =
+          i === 0
+            ? await resilientApiFetch('radio', `${host}${path}`, {}, 3500, signal)
+            : await fetchWithTimeout(`${host}${path}`, {}, 3500, signal);
+        if (!res.ok) throw new Error(`radio-${res.status}`);
+        const json = (await res.json()) as RawRadioStation[];
+        if (!Array.isArray(json)) throw new Error('radio-invalid');
+        const mapped = dedupeStations(
+          json.map(mapStation).filter((s): s is RadioStation => s !== null)
+        );
+        if (mapped.length === 0) throw new Error('radio-empty');
+        return mapped;
+      })
+    );
+  } catch {
+    return [];
   }
-  return [];
 }
 
 export const RADIO_COUNTRY_PRESETS = [
@@ -115,8 +122,14 @@ export async function fetchGlobalTopRadioStations(
   limit = 30
 ): Promise<{ stations: RadioStation[] }> {
   const cacheKey = `radio:topvote:v1:${limit}`;
-  const cached = getCached<RadioStation[]>(cacheKey);
-  if (cached && cached.length > 0) return { stations: cached };
+  const path = `/stations/topvote/${limit}?hidebroken=true`;
+  const swr = getStaleCached<RadioStation[]>(cacheKey);
+  if (swr && swr.value.length > 0) {
+    if (swr.isStale) {
+      revalidateInBackground(cacheKey, () => fetchRadioPath(path), RADIO_CACHE_TTL);
+    }
+    return { stations: swr.value };
+  }
 
   const stations = await fetchRadioPath(
     `/stations/topvote/${limit}?hidebroken=true`,
@@ -134,8 +147,14 @@ export async function fetchRadioStationsByCountry(
   limit = 30
 ): Promise<{ stations: RadioStation[] }> {
   const cacheKey = `radio:country:v1:${hashKeyPart(country.toLowerCase())}:${limit}`;
-  const cached = getCached<RadioStation[]>(cacheKey);
-  if (cached && cached.length > 0) return { stations: cached };
+  const path = `/stations/bycountry/${encodeURIComponent(country)}?limit=${limit}&hidebroken=true&order=votes&reverse=true`;
+  const swr = getStaleCached<RadioStation[]>(cacheKey);
+  if (swr && swr.value.length > 0) {
+    if (swr.isStale) {
+      revalidateInBackground(cacheKey, () => fetchRadioPath(path), RADIO_CACHE_TTL);
+    }
+    return { stations: swr.value };
+  }
 
   const stations = await fetchRadioPath(
     `/stations/bycountry/${encodeURIComponent(country)}?limit=${limit}&hidebroken=true&order=votes&reverse=true`,
@@ -164,8 +183,10 @@ export async function searchRadioStations(
   }
 
   const cacheKey = `radio:search:v1:${hashKeyPart(check.cleaned.toLowerCase())}:${limit}`;
-  const cached = getCached<RadioStation[]>(cacheKey);
-  if (cached && cached.length > 0) return { stations: cached };
+  const swr = getStaleCached<RadioStation[]>(cacheKey);
+  if (swr && swr.value.length > 0) {
+    return { stations: swr.value };
+  }
 
   const q = encodeURIComponent(check.cleaned);
   let stations = await fetchRadioPath(

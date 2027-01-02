@@ -7,6 +7,7 @@ import {
   fetchRadioStationsByCountry,
   searchRadioStations,
 } from '../utils/radio';
+import { prefetchAudioStream } from '../utils/streamPrefetch';
 
 interface LiveRadioSectionProps {
   activeTrackId?: string;
@@ -220,6 +221,8 @@ export function LiveRadioSection({
                 key={station.stationuuid}
                 type="button"
                 onClick={() => handlePlayStation(station)}
+                onMouseEnter={() => prefetchAudioStream(station.urlResolved)}
+                onTouchStart={() => prefetchAudioStream(station.urlResolved)}
                 className={`group flex w-full cursor-pointer items-center gap-3.5 rounded-xl border p-3.5 text-left transition-colors ${
                   isActive
                     ? 'border-[#e50914]/70 bg-[#e50914]/10'

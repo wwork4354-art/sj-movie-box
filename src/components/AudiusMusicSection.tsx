@@ -22,6 +22,7 @@ import {
   sanitizeDownloadFilename,
   triggerNativeBrowserDownload,
 } from '../utils/directDownload';
+import { prefetchAudioStream } from '../utils/streamPrefetch';
 import { PosterArtwork } from './PosterArtwork';
 
 interface AudiusMusicSectionProps {
@@ -241,6 +242,8 @@ export function AudiusMusicSection({
             return (
               <article
                 key={track.id}
+                onMouseEnter={() => prefetchAudioStream(track.streamUrl)}
+                onTouchStart={() => prefetchAudioStream(track.streamUrl)}
                 className={`group flex flex-col overflow-hidden rounded-xl border transition-colors ${
                   active
                     ? 'border-purple-400/60 bg-[#171422]'

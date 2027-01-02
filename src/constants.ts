@@ -400,7 +400,7 @@ export const QUALITY_OPTIONS: {
     label: 'Auto (Fast Start)',
     shortLabel: 'Auto',
     badge: 'AUTO FAST HD',
-    bitrate: '720p → 1080p',
+    bitrate: '480p/720p → 1080p+',
     res: 'Adaptive HD',
     tier: 'auto',
     ytVq: 'hd720',

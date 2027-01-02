@@ -21,6 +21,7 @@ import {
   sanitizeDownloadFilename,
   triggerNativeBrowserDownload,
 } from '../utils/directDownload';
+import { prefetchAudioStream } from '../utils/streamPrefetch';
 
 interface QuranTilawatSectionProps {
   activeTrackId?: string;
@@ -250,6 +251,8 @@ export function QuranTilawatSection({
             return (
               <article
                 key={surah.number}
+                onMouseEnter={() => prefetchAudioStream(buildQuranSurahMp3Url(selectedQari.id, surah.number))}
+                onTouchStart={() => prefetchAudioStream(buildQuranSurahMp3Url(selectedQari.id, surah.number))}
                 className={`group flex flex-col justify-between gap-3 rounded-xl border p-4 transition-colors ${
                   isActive
                     ? 'border-emerald-400/60 bg-emerald-950/25'

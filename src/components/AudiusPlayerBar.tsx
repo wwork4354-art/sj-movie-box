@@ -75,6 +75,13 @@ export function AudiusPlayerBar({
     const el = audioRef.current;
     if (!el) return;
     if (isPlaying) {
+      if (el.readyState === 0) {
+        try {
+          el.load();
+        } catch {
+          // ignore load errors
+        }
+      }
       void el.play().catch(() => {
         // Browser may require gesture on rare autoplay race
       });
@@ -82,6 +89,27 @@ export function AudiusPlayerBar({
       el.pause();
     }
   }, [isPlaying, streamUrl]);
+
+  // 3-second dead-source guard: swap Audius fallback host immediately if stream stalls
+  useEffect(() => {
+    if (!isPlaying || !buffering) return;
+    const isAudiusTrack = !track.sourceLabel || track.sourceLabel === 'Audius';
+    if (!isAudiusTrack || triedFallbackHost) return;
+    const timer = window.setTimeout(() => {
+      const el = audioRef.current;
+      if (el && el.readyState < 2) {
+        const fallbackUrl = buildAudiusStreamUrl(
+          track.id,
+          'https://discoveryprovider.audius.co'
+        );
+        if (fallbackUrl !== streamUrl) {
+          setTriedFallbackHost(true);
+          setStreamUrl(fallbackUrl);
+        }
+      }
+    }, 3000);
+    return () => window.clearTimeout(timer);
+  }, [isPlaying, buffering, track.id, track.sourceLabel, triedFallbackHost, streamUrl]);
 
   const handleSeek = (val: number) => {
     const el = audioRef.current;

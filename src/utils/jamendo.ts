@@ -1,7 +1,7 @@
 import { DEFAULT_JAMENDO_CLIENT_ID } from '../constants';
 import type { JamendoTrack } from '../types';
 import { executeWithKeyRotation, parseApiKeyPool } from './apiOrchestrator';
-import { getCached, setCached } from './cache';
+import { getStaleCached, revalidateInBackground, setCached } from './cache';
 import { fetchWithTimeout } from './resilientFetch';
 import { isTextFamilySafe } from './safeFilter';
 
@@ -105,9 +105,55 @@ export async function searchJamendoTracks(
 
   const effectiveQuery = cleanedQuery || 'acoustic';
   const cacheKey = `jamendo:v2:${limit}:${effectiveQuery.toLowerCase()}`;
-  const cached = getCached<JamendoTrack[]>(cacheKey);
-  if (cached && cached.length > 0) {
-    return { tracks: cached };
+  const swr = getStaleCached<JamendoTrack[]>(cacheKey);
+  if (swr && swr.value.length > 0) {
+    if (swr.isStale) {
+      revalidateInBackground(
+        cacheKey,
+        async () => {
+          const res = await fetchWithTimeout(
+            `${JAMENDO_API_BASE}?${new URLSearchParams({
+              client_id: pool[0] || DEFAULT_JAMENDO_CLIENT_ID,
+              format: 'json',
+              limit: String(limit),
+              search: effectiveQuery,
+            }).toString()}`,
+            {},
+            3500
+          );
+          if (!res.ok) return null;
+          const data = (await res.json()) as JamendoApiResponse;
+          if (!Array.isArray(data.results)) return null;
+          const fresh: JamendoTrack[] = [];
+          for (const item of data.results) {
+            const id = item.id?.trim();
+            const title = item.name?.trim() ?? '';
+            const artist = item.artist_name?.trim() || 'Independent Artist';
+            const albumName = item.album_name?.trim() || 'Single';
+            const audioUrl = item.audio?.trim() ?? '';
+            if (!id || !title || !audioUrl) continue;
+            if (!isTextFamilySafe(title) || !isTextFamilySafe(artist) || !isTextFamilySafe(albumName)) continue;
+            const durationSeconds = Number(item.duration ?? 0);
+            fresh.push({
+              id,
+              title,
+              artist,
+              albumName,
+              durationSeconds,
+              durationLabel: formatTrackDuration(durationSeconds),
+              imageUrl: item.album_image || item.image || '',
+              audioUrl,
+              downloadUrl: item.audiodownload?.trim() || audioUrl,
+              shareUrl: item.shareurl || `https://www.jamendo.com/track/${encodeURIComponent(id)}`,
+              releaseDate: item.releasedate || '',
+            });
+          }
+          return fresh.length > 0 ? fresh : null;
+        },
+        JAMENDO_CACHE_TTL
+      );
+    }
+    return { tracks: swr.value };
   }
 
   const rotated = await executeWithKeyRotation<JamendoTrack[]>(
