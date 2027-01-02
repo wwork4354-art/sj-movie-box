@@ -1,6 +1,6 @@
-const SHELL_CACHE = 'sj-movie-box-shell-v3';
-const RUNTIME_CACHE = 'sj-movie-box-runtime-v3';
-const IMAGE_CACHE = 'sj-movie-box-images-v3';
+const SHELL_CACHE = 'sj-movie-box-shell-v4';
+const RUNTIME_CACHE = 'sj-movie-box-runtime-v4';
+const IMAGE_CACHE = 'sj-movie-box-images-v4';
 
 const APP_SHELL = [
   '/',
@@ -66,6 +66,21 @@ self.addEventListener('fetch', (event) => {
 
   // Never intercept video/audio range streaming requests
   if (req.headers.has('range')) return;
+
+  // Never intercept Vite dev server / unbundled source / dependency optimization modules
+  // (caching mismatched .vite/deps hashes causes duplicate React instances & Invalid Hook Call errors)
+  if (
+    url.origin === self.location.origin &&
+    (url.pathname.startsWith('/node_modules/') ||
+      url.pathname.startsWith('/@vite/') ||
+      url.pathname.startsWith('/@fs/') ||
+      url.pathname.startsWith('/@id/') ||
+      url.pathname.startsWith('/@react-refresh') ||
+      url.pathname.startsWith('/src/') ||
+      /\.(tsx?|jsx?)(\?|$)/.test(url.pathname) && !url.pathname.startsWith('/assets/'))
+  ) {
+    return;
+  }
 
   // Navigation requests: network-first with cached app-shell fallback
   if (req.mode === 'navigate') {

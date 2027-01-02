@@ -40,6 +40,7 @@ import type {
   AudioQualityMode,
   DailymotionVideo,
   M3UChannel,
+  MediaItem,
   PlayerSession,
   QualityOption,
   VimeoVideo,
@@ -76,7 +77,16 @@ import {
   formatOfficialRuntimeLabel,
   scoreDurationProximity,
 } from '../utils/runtimeMatch';
-import { resolveOfficialMovieRuntime } from '../utils/tmdb';
+import {
+  fetchTmdbRecommendations,
+  resolveOfficialMovieRuntime,
+} from '../utils/tmdb';
+import {
+  fetchTraktRelatedTitles,
+  getTraktKeyPool,
+  mapTraktItemToMediaItem,
+} from '../utils/trakt';
+import { prefetchMediaStream } from '../utils/streamPrefetch';
 import {
   fetchWatchmodeAvailability,
   type WatchmodeAvailabilityResult,
@@ -115,6 +125,7 @@ interface VideoPlayerModalProps {
   jamendoClientId?: string;
   tmdbApiKey?: string;
   omdbApiKey?: string;
+  traktClientId?: string;
   watchmodeApiKey?: string;
   sjDownloaderUrl?: string;
   quality: QualityOption;
@@ -125,6 +136,7 @@ interface VideoPlayerModalProps {
   onChangeLanguage: (code: string) => void;
   onToggleSave: () => void;
   onSaveOffline: () => void;
+  onSelectRelatedMedia?: (item: MediaItem) => void;
   onNotify?: (msg: string) => void;
   onClose: () => void;
 }
@@ -136,6 +148,7 @@ export function VideoPlayerModal({
   jamendoClientId,
   tmdbApiKey,
   omdbApiKey,
+  traktClientId = '',
   watchmodeApiKey,
   sjDownloaderUrl,
   quality,
@@ -146,6 +159,7 @@ export function VideoPlayerModal({
   onChangeLanguage,
   onToggleSave,
   onSaveOffline,
+  onSelectRelatedMedia,
   onNotify,
   onClose,
 }: VideoPlayerModalProps) {
@@ -296,8 +310,13 @@ export function VideoPlayerModal({
   const [downloadToast, setDownloadToast] = useState<string | null>(null);
   const [downloadModalTarget, setDownloadModalTarget] = useState<DownloadModalTarget | null>(null);
   const [isCopyrightLockedRelease, setIsCopyrightLockedRelease] = useState(false);
+  const [trailerFallbackActive, setTrailerFallbackActive] = useState(false);
   const [officialTrailerSongs, setOfficialTrailerSongs] = useState<YouTubeLongVideo[]>([]);
+  const [trailerLoading, setTrailerLoading] = useState(false);
+  const [relatedItems, setRelatedItems] = useState<MediaItem[]>([]);
+  const [relatedLoading, setRelatedLoading] = useState(false);
   const [showBackupSourcesModal, setShowBackupSourcesModal] = useState(false);
+  const relatedRowRef = useRef<HTMLDivElement>(null);
   const downloadToastTimerRef = useRef<number | null>(null);
 
   const showDownloadToast = (msg: string) => {
@@ -918,8 +937,8 @@ export function VideoPlayerModal({
 
   const fullSearchQuery = baseFullSearchQuery.trim();
 
-  // Strictly 60+ minutes (3600s) AND >= 75% of official TMDB/OMDb runtime for movies,
-  // 45+ minutes (2700s) for dramas, blocking all clips/trailers/teasers/promos/shorts.
+  // Strictly 45+ minutes (2700s) for movies & dramas so valid full uploads play immediately,
+  // while scoreDurationProximity ranks full theatrical runtimes highest.
   const runtimeLookupKey =
     isMovieSession && !isCollectionOrStarSearch && !session.isCustomStream && !isMusicSession
       ? `${session.mediaItem?.tmdbId ?? 'search'}|${session.mediaItem?.year ?? 'any'}|${cleanTitleForSearch.toLowerCase()}`
@@ -928,9 +947,9 @@ export function VideoPlayerModal({
     runtimeLookupKey && runtimeResolvedKey === runtimeLookupKey ? officialRuntimeMinutes : null;
   const isRuntimeCheckReady = !runtimeLookupKey || runtimeResolvedKey === runtimeLookupKey;
   const fullModeMinDurationSeconds = isMovieSession
-    ? computeMovieMinDurationSeconds(effectiveOfficialRuntimeMinutes, 3600)
+    ? computeMovieMinDurationSeconds(effectiveOfficialRuntimeMinutes, 2700)
     : isDramaSession
-      ? 2700
+      ? 900
       : 0;
 
   const isPublicDomainOrClassic = Boolean(
@@ -1115,17 +1134,25 @@ export function VideoPlayerModal({
     return `${base}${yearHint} official full movie`;
   };
 
-  const getValidOfficialTrailerId = (): string | null => {
-    const candidate = activeYoutubeId || session.youtubeId || null;
-    if (!candidate) return null;
-    if (failedYtIdsRef.current.has(candidate)) return null;
-    if (
-      candidate === 'aqz-KE-bpKQ' &&
-      !/big\s*buck\s*bunny/i.test(requestedExactTitle)
-    ) {
-      return null;
+  const getValidOfficialTrailerId = (
+    fallbackPool: YouTubeLongVideo[] = officialTrailerSongs
+  ): string | null => {
+    const candidates = [
+      ...fallbackPool.map((v) => v.videoId),
+      activeYoutubeId || null,
+      session.youtubeId || null,
+    ].filter((id): id is string => Boolean(id));
+    for (const candidate of candidates) {
+      if (failedYtIdsRef.current.has(candidate)) continue;
+      if (
+        candidate === 'aqz-KE-bpKQ' &&
+        !/big\s*buck\s*bunny/i.test(requestedExactTitle)
+      ) {
+        continue;
+      }
+      return candidate;
     }
-    return candidate;
+    return null;
   };
 
   const triggerSmartFallbackToDailymotionOrArchive = async (
@@ -1319,32 +1346,69 @@ export function VideoPlayerModal({
 
     if (signal?.aborted) return;
 
-    // Honest unavailability state: NEVER auto-play a trailer, song, or unverified upload as a full movie.
+    // Smart auto-fallback (Zero Dead Screens): when no >45m full movie is free on public APIs,
+    // immediately auto-play the best language-matched Official Trailer / Teaser / Movie Clips playlist.
     setIsCopyrightLockedRelease(true);
-    if (getYoutubeKeyPool(youtubeApiKey).length > 0 && cleanTitleForSearch) {
-      void searchYouTubeOfficialTrailerOrSongs(
-        cleanTitleForSearch,
-        session.mediaItem?.year,
-        youtubeApiKey,
-        signal,
-        hindiUrduMovieContext
-      )
-        .then((studioClips) => {
-          if (signal?.aborted) return;
-          const validStudioClips = studioClips.filter((v) => !failedYtIdsRef.current.has(v.videoId));
-          if (validStudioClips.length > 0) {
-            setOfficialTrailerSongs(validStudioClips);
+    let clipsForAutoPlay: YouTubeLongVideo[] = officialTrailerSongs.filter(
+      (v) => !failedYtIdsRef.current.has(v.videoId)
+    );
+
+    if (
+      clipsForAutoPlay.length === 0 &&
+      getYoutubeKeyPool(youtubeApiKey).length > 0 &&
+      cleanTitleForSearch
+    ) {
+      setTrailerLoading(true);
+      try {
+        const studioClips = await searchYouTubeOfficialTrailerOrSongs(
+          cleanTitleForSearch,
+          session.mediaItem?.year,
+          youtubeApiKey,
+          signal,
+          hindiUrduMovieContext || isHindiUrduAudioSelected,
+          {
+            audioLanguage: selectedAudioLang,
+            isSouthIndian: isSouthIndianContext,
+            isDrama: isDramaSession,
           }
-        })
-        .catch(() => {});
+        );
+        if (signal?.aborted) return;
+        clipsForAutoPlay = studioClips.filter((v) => !failedYtIdsRef.current.has(v.videoId));
+        if (clipsForAutoPlay.length > 0) {
+          setOfficialTrailerSongs(clipsForAutoPlay);
+        }
+      } catch {
+        // Fall through to TMDB session trailer ID if available
+      } finally {
+        if (!signal?.aborted) setTrailerLoading(false);
+      }
+    }
+
+    if (signal?.aborted) return;
+
+    const autoTrailerId = getValidOfficialTrailerId(clipsForAutoPlay);
+    if (autoTrailerId) {
+      const pickedClip = clipsForAutoPlay.find((v) => v.videoId === autoTrailerId);
+      setActiveYoutubeId(autoTrailerId);
+      setActiveSubtitle(
+        pickedClip
+          ? `${pickedClip.durationLabel ? `${pickedClip.durationLabel} · ` : ''}${pickedClip.channelTitle} · Official Trailer & Clips`
+          : `Official Trailer & Clips · ${activeAudioLangOption.label}`
+      );
+      setTrailerFallbackActive(true);
+      setYtEmbedError(null);
+      setPlayMode('trailer');
+      setYtFallbackNotice(null);
+      reportStreamSource('Official Trailer');
+      return;
     }
 
     const yearSuffix = session.mediaItem?.year ? ` (${session.mediaItem.year})` : '';
     setYtEmbedError({
       videoId: activeYtVideoId || 'unavailable',
-      reason: `No verified official full-length stream was found for "${activeTitle}"${yearSuffix}.${
+      reason: `No playable full stream or official trailer was found for "${activeTitle}"${yearSuffix}.${
         reason ? ` (${reason})` : ''
-      } Official trailers and authorized watch options remain available separately.`,
+      } Try switching to Archive.org MP4, Dailymotion, or another audio language.`,
     });
   };
 
@@ -1375,8 +1439,124 @@ export function VideoPlayerModal({
     failedDmIdsRef.current.clear();
     failedArchiveIdsRef.current.clear();
     failedVimeoIdsRef.current.clear();
+    setTrailerFallbackActive(false);
+    setOfficialTrailerSongs([]);
     clearPlaybackTimeout();
   }, [session.title, session.customSearchQuery, session.mediaItem?.id, channelPreset, officialHindiUrduOnly, selectedAudioLang]);
+
+  // Background fetch for Official Trailers, Teasers, Clips, Parts & Songs (language-prioritized)
+  // so the "Official Trailer" tab and "Available Streams, Parts & Songs" strip are always populated immediately.
+  useEffect(() => {
+    if (
+      session.isCustomStream ||
+      isMusicSession ||
+      !cleanTitleForSearch ||
+      getYoutubeKeyPool(youtubeApiKey).length === 0
+    ) {
+      return;
+    }
+    if (officialTrailerSongs.length > 0) return;
+
+    const controller = new AbortController();
+    void searchYouTubeOfficialTrailerOrSongs(
+      cleanTitleForSearch,
+      session.mediaItem?.year,
+      youtubeApiKey,
+      controller.signal,
+      hindiUrduMovieContext || isHindiUrduAudioSelected,
+      {
+        audioLanguage: selectedAudioLang,
+        isSouthIndian: isSouthIndianContext,
+        isDrama: isDramaSession,
+      }
+    )
+      .then((clips) => {
+        if (controller.signal.aborted || clips.length === 0) return;
+        const valid = clips.filter((v) => !failedYtIdsRef.current.has(v.videoId));
+        if (valid.length > 0) {
+          setOfficialTrailerSongs(valid);
+        }
+      })
+      .catch(() => {});
+
+    return () => controller.abort();
+  }, [
+    session.isCustomStream,
+    isMusicSession,
+    cleanTitleForSearch,
+    session.mediaItem?.year,
+    youtubeApiKey,
+    hindiUrduMovieContext,
+    isHindiUrduAudioSelected,
+    selectedAudioLang,
+    isSouthIndianContext,
+    isDramaSession,
+    officialTrailerSongs.length,
+  ]);
+
+  // Parallel TMDB Recommendations + Trakt Related Titles for "Related Movies & Dramas" carousel
+  useEffect(() => {
+    if (session.isCustomStream || isMusicSession || !cleanTitleForSearch) {
+      setRelatedItems([]);
+      setRelatedLoading(false);
+      return;
+    }
+
+    const controller = new AbortController();
+    setRelatedLoading(true);
+
+    const tmdbPromise = tmdbApiKey
+      ? fetchTmdbRecommendations({
+          tmdbId: session.mediaItem?.tmdbId,
+          title: cleanTitleForSearch,
+          mediaType: isDramaSession ? 'tv' : 'movie',
+          apiKey: tmdbApiKey,
+          signal: controller.signal,
+          limit: 12,
+        }).catch(() => [] as MediaItem[])
+      : Promise.resolve<MediaItem[]>([]);
+
+    const traktPromise =
+      getTraktKeyPool(traktClientId).length > 0
+        ? fetchTraktRelatedTitles({
+            title: cleanTitleForSearch,
+            kind: isDramaSession ? 'show' : 'movie',
+            customClientId: traktClientId,
+            limit: 10,
+            signal: controller.signal,
+          })
+            .then((items) => items.map(mapTraktItemToMediaItem))
+            .catch(() => [] as MediaItem[])
+        : Promise.resolve<MediaItem[]>([]);
+
+    void Promise.allSettled([tmdbPromise, traktPromise])
+      .then(([tmdbRes, traktRes]) => {
+        if (controller.signal.aborted) return;
+        const combined = new Map<string, MediaItem>();
+        const pushUnique = (item: MediaItem) => {
+          const normTitle = item.title.trim().toLowerCase();
+          if (normTitle === cleanTitleForSearch.trim().toLowerCase()) return;
+          const key = `${normTitle}|${item.year}`;
+          if (!combined.has(key)) combined.set(key, item);
+        };
+        if (tmdbRes.status === 'fulfilled') tmdbRes.value.forEach(pushUnique);
+        if (traktRes.status === 'fulfilled') traktRes.value.forEach(pushUnique);
+        setRelatedItems(Array.from(combined.values()).slice(0, 14));
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setRelatedLoading(false);
+      });
+
+    return () => controller.abort();
+  }, [
+    session.isCustomStream,
+    isMusicSession,
+    session.mediaItem?.tmdbId,
+    cleanTitleForSearch,
+    isDramaSession,
+    tmdbApiKey,
+    traktClientId,
+  ]);
 
   // Fastest-Source-Wins Parallel API Racing (YouTube + Internet Archive + Dailymotion + Vimeo + TMDB/OMDb Runtime)
   // Fires ALL sources simultaneously at t=0, uses Promise.any so the FIRST valid full-length stream plays immediately,
@@ -1484,9 +1664,9 @@ export function VideoPlayerModal({
                 return false;
               }
               const floorMin = isMovieSession
-                ? computeMovieMinDurationSeconds(effectiveOfficialRuntimeMinutes, 3600)
+                ? computeMovieMinDurationSeconds(effectiveOfficialRuntimeMinutes, 2700)
                 : isDramaSession
-                  ? 2700
+                  ? 900
                   : 0;
               if (typeof v.durationSeconds !== 'number' || v.durationSeconds < floorMin) {
                 return false;
@@ -1560,7 +1740,6 @@ export function VideoPlayerModal({
 
     setYtEmbedError(null);
     setIsCopyrightLockedRelease(false);
-    setOfficialTrailerSongs([]);
     preResolvedArchiveRef.current = null;
     dmMatchesRef.current = [];
     vimeoMatchesRef.current = [];
@@ -1609,10 +1788,10 @@ export function VideoPlayerModal({
       }),
     ]);
 
-    const initialFloorSeconds = isMovieSession ? 3600 : isDramaSession ? 2700 : 0;
+    const initialFloorSeconds = isMovieSession ? 2700 : isDramaSession ? 900 : 0;
 
     const getStrictMinSeconds = (rt: number | null) =>
-      isMovieSession ? computeMovieMinDurationSeconds(rt, 3600) : initialFloorSeconds;
+      isMovieSession ? computeMovieMinDurationSeconds(rt, 2700) : initialFloorSeconds;
 
     const applyWinner = (winner: CachedStreamWinner) => {
       if (winnerChosen || controller.signal.aborted) return;
@@ -2376,8 +2555,70 @@ export function VideoPlayerModal({
     }
 
     setDmNotice(
-      `Full Movie Currently Unavailable on Dailymotion — no verified official full-length match found for "${activeTitle}". Official trailers remain separate.`
+      `No full-length (>45m) Dailymotion upload matched "${activeTitle}" yet. Switch to Official Trailer to play immediately.`
     );
+  };
+
+  // Switch immediately to the Official Trailer / Teaser / Movie Clips playlist (zero dead screens)
+  const handleSwitchToTrailer = async () => {
+    setYtEmbedError(null);
+    setYtFallbackNotice(null);
+    setDmNotice(null);
+    setArchiveNotice(null);
+    setVimeoNotice(null);
+
+    const existingId = getValidOfficialTrailerId(officialTrailerSongs);
+    if (existingId) {
+      const picked = officialTrailerSongs.find((v) => v.videoId === existingId);
+      setActiveYoutubeId(existingId);
+      setActiveSubtitle(
+        picked
+          ? `${picked.durationLabel ? `${picked.durationLabel} · ` : ''}${picked.channelTitle} · Official Trailer & Clips`
+          : `Official Trailer & Clips · ${activeAudioLangOption.label}`
+      );
+      setTrailerFallbackActive(true);
+      setPlayMode('trailer');
+      reportStreamSource('Official Trailer');
+      return;
+    }
+
+    setPlayMode('trailer');
+    if (getYoutubeKeyPool(youtubeApiKey).length === 0 || !cleanTitleForSearch) {
+      return;
+    }
+    setTrailerLoading(true);
+    try {
+      const clips = await searchYouTubeOfficialTrailerOrSongs(
+        cleanTitleForSearch,
+        session.mediaItem?.year,
+        youtubeApiKey,
+        undefined,
+        hindiUrduMovieContext || isHindiUrduAudioSelected,
+        {
+          audioLanguage: selectedAudioLang,
+          isSouthIndian: isSouthIndianContext,
+          isDrama: isDramaSession,
+        }
+      );
+      const valid = clips.filter((v) => !failedYtIdsRef.current.has(v.videoId));
+      if (valid.length > 0) {
+        setOfficialTrailerSongs(valid);
+        setActiveYoutubeId(valid[0].videoId);
+        setActiveSubtitle(
+          `${valid[0].durationLabel ? `${valid[0].durationLabel} · ` : ''}${valid[0].channelTitle} · Official Trailer & Clips`
+        );
+        setTrailerFallbackActive(true);
+        setPlayMode('trailer');
+        reportStreamSource('Official Trailer');
+      } else {
+        setYtEmbedError({
+          videoId: 'no-trailer',
+          reason: `No official trailer or clip was found for "${activeTitle}" in ${activeAudioLangOption.label}. Try switching audio language or checking Dailymotion / Archive.org.`,
+        });
+      }
+    } finally {
+      setTrailerLoading(false);
+    }
   };
 
   // Search Internet Archive (no API key needed) for direct public-domain full MP4 copies of this title
@@ -2406,7 +2647,7 @@ export function VideoPlayerModal({
     setArchiveMatches(matches);
     if (matches.length === 0) {
       setArchiveNotice(
-        `Full Movie Currently Unavailable on Archive.org — no verified public-domain copy of "${activeTitle}" was found.`
+        `No public-domain Archive.org MP4 copy was found for "${activeTitle}". Switch to Official Trailer or Dailymotion to keep watching.`
       );
       setArchiveLoading(false);
       return;
@@ -2431,7 +2672,7 @@ export function VideoPlayerModal({
     }
     setArchiveLoading(false);
     setArchiveNotice(
-      'Full Movie Currently Unavailable on Archive.org — no verified full-length playable MP4 file was listed.'
+      `No full-length playable Archive.org MP4 file was listed for "${activeTitle}". Switch to Official Trailer or Dailymotion to keep watching.`
     );
   };
 
@@ -3191,7 +3432,7 @@ export function VideoPlayerModal({
         </div>
       ) : null}
 
-      {/* 3-Source Smart Fallback & Switch Server bar directly above player */}
+      {/* 4-Source Smart Fallback & Switch Server bar directly above player */}
       {!session.isCustomStream ? (
         <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-white/10 bg-[#0d0d11] px-3 py-1.5 sm:px-5">
           <div className="flex min-w-0 flex-wrap items-center gap-1.5">
@@ -3202,11 +3443,20 @@ export function VideoPlayerModal({
               type="button"
               onClick={() => {
                 setYtEmbedError(null);
-                setPlayMode('full');
-                reportStreamSource('YouTube');
+                if (ytLongMatches.length > 0 || ytLoading) {
+                  setTrailerFallbackActive(false);
+                  setPlayMode('full');
+                  reportStreamSource('YouTube');
+                } else if (getValidOfficialTrailerId(officialTrailerSongs)) {
+                  void handleSwitchToTrailer();
+                } else {
+                  setTrailerFallbackActive(false);
+                  setPlayMode('full');
+                  reportStreamSource('YouTube');
+                }
               }}
               className={`inline-flex min-h-[28px] cursor-pointer items-center gap-1.5 rounded-md border px-2.5 text-[11px] font-semibold transition-colors ${
-                playMode === 'full' || playMode === 'trailer'
+                playMode === 'full'
                   ? 'border-[#e50914] bg-[#e50914]/20 text-white'
                   : 'border-white/10 bg-zinc-900 text-zinc-300 hover:bg-zinc-800 hover:text-white'
               }`}
@@ -3235,6 +3485,18 @@ export function VideoPlayerModal({
             >
               <span>Source 3: Dailymotion</span>
             </button>
+            <button
+              type="button"
+              onClick={() => void handleSwitchToTrailer()}
+              className={`inline-flex min-h-[28px] cursor-pointer items-center gap-1.5 rounded-md border px-2.5 text-[11px] font-semibold transition-colors ${
+                playMode === 'trailer'
+                  ? 'border-amber-400/70 bg-amber-500/25 text-amber-100'
+                  : 'border-white/10 bg-zinc-900 text-zinc-300 hover:bg-zinc-800 hover:text-white'
+              }`}
+            >
+              <Play className="h-3 w-3 fill-current" aria-hidden="true" />
+              <span>Official Trailer</span>
+            </button>
           </div>
           <div className="flex shrink-0 flex-wrap items-center gap-2">
             <span
@@ -3252,6 +3514,19 @@ export function VideoPlayerModal({
               <span>Next Server</span>
             </button>
           </div>
+        </div>
+      ) : null}
+
+      {/* Clean top badge when auto-playing Official Trailer & Clips because full movie is not free on public APIs */}
+      {!session.isCustomStream && playMode === 'trailer' && (trailerFallbackActive || isCopyrightLockedRelease) ? (
+        <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-amber-400/30 bg-amber-500/15 px-3 py-1.5 text-[11px] font-semibold text-amber-100 sm:px-5">
+          <div className="flex items-center gap-2">
+            <Film className="h-3.5 w-3.5 shrink-0 text-amber-300" aria-hidden="true" />
+            <span>Playing Official Trailer &amp; Clips (Full Movie Not Free on Public APIs)</span>
+          </div>
+          <span className="rounded border border-amber-300/30 bg-black/30 px-2 py-0.5 font-mono text-[10px] text-amber-200">
+            Audio: {activeAudioLangOption.label}
+          </span>
         </div>
       ) : null}
 
@@ -3300,17 +3575,27 @@ export function VideoPlayerModal({
           ) : playMode === 'dailymotion' && dmNotice && !activeDmId ? (
             <div className="max-w-md space-y-3 px-6 text-center">
               <p className="font-display text-base font-semibold text-white">
-                Dailymotion Full-Length Search
+                Dailymotion Search
               </p>
               <p className="text-sm text-zinc-400">{dmNotice}</p>
-              <button
-                type="button"
-                onClick={() => setPlayMode('full')}
-                className="inline-flex min-h-[40px] cursor-pointer items-center gap-2 rounded-lg bg-[#e50914] px-4 text-xs font-semibold text-white hover:bg-[#c80711]"
-              >
-                <Tv className="h-4 w-4" aria-hidden="true" />
-                <span>Switch to YouTube Full-Length</span>
-              </button>
+              <div className="flex flex-wrap justify-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => void handleSwitchToTrailer()}
+                  className="inline-flex min-h-[40px] cursor-pointer items-center gap-2 rounded-lg bg-[#e50914] px-4 text-xs font-semibold text-white hover:bg-[#c80711]"
+                >
+                  <Play className="h-4 w-4 fill-current" aria-hidden="true" />
+                  <span>Play Official Trailer</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setPlayMode('full')}
+                  className="inline-flex min-h-[40px] cursor-pointer items-center gap-2 rounded-lg border border-white/15 bg-zinc-900 px-4 text-xs font-semibold text-white hover:bg-zinc-800"
+                >
+                  <Tv className="h-4 w-4" aria-hidden="true" />
+                  <span>Source 1: YouTube</span>
+                </button>
+              </div>
             </div>
           ) : playMode === 'mp4' && archiveLoading ? (
             <div className="flex flex-col items-center gap-3 px-6 text-center">
@@ -3363,24 +3648,36 @@ export function VideoPlayerModal({
                 Archive.org Public Domain Search
               </p>
               <p className="text-sm text-zinc-400">{archiveNotice}</p>
-              <button
-                type="button"
-                onClick={() => setPlayMode('full')}
-                className="inline-flex min-h-[40px] cursor-pointer items-center gap-2 rounded-lg bg-[#e50914] px-4 text-xs font-semibold text-white hover:bg-[#c80711]"
-              >
-                <Tv className="h-4 w-4" aria-hidden="true" />
-                <span>Switch to YouTube Full-Length</span>
-              </button>
+              <div className="flex flex-wrap justify-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => void handleSwitchToTrailer()}
+                  className="inline-flex min-h-[40px] cursor-pointer items-center gap-2 rounded-lg bg-[#e50914] px-4 text-xs font-semibold text-white hover:bg-[#c80711]"
+                >
+                  <Play className="h-4 w-4 fill-current" aria-hidden="true" />
+                  <span>Play Official Trailer</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void handleWatchOnDailymotion()}
+                  className="inline-flex min-h-[40px] cursor-pointer items-center gap-2 rounded-lg border border-white/15 bg-zinc-900 px-4 text-xs font-semibold text-white hover:bg-zinc-800"
+                >
+                  <Tv className="h-4 w-4" aria-hidden="true" />
+                  <span>Try Dailymotion</span>
+                </button>
+              </div>
             </div>
-          ) : (playMode === 'full' || playMode === 'trailer') && (ytLoading || archiveLoading || dmLoading) ? (
+          ) : (playMode === 'full' || playMode === 'trailer') && (ytLoading || archiveLoading || dmLoading || trailerLoading) ? (
             <div className="flex flex-col items-center gap-3 px-6 text-center">
               <Loader2 className="h-7 w-7 animate-spin text-[#e50914]" aria-hidden="true" />
               <p className="text-sm text-zinc-300">
-                {archiveLoading
-                  ? 'Switching automatically to Archive.org Direct MP4 for uninterrupted playback...'
-                  : dmLoading
-                    ? 'Switching automatically to Dailymotion for instant playback...'
-                    : 'Loading top 20 playable videos...'}
+                {trailerLoading
+                  ? 'Loading official trailer & clips...'
+                  : archiveLoading
+                    ? 'Switching automatically to Archive.org Direct MP4 for uninterrupted playback...'
+                    : dmLoading
+                      ? 'Switching automatically to Dailymotion for instant playback...'
+                      : 'Searching YouTube, Archive.org, Dailymotion & Vimeo in parallel...'}
               </p>
             </div>
           ) : (playMode === 'full' || playMode === 'trailer') && ytEmbedError ? (
@@ -3649,205 +3946,382 @@ export function VideoPlayerModal({
         ) : null}
       </div>
 
-      {/* Official Studio HD Trailer & Songs row when playing copyright-locked theatrical fallback */}
-      {!session.isCustomStream && playMode === 'trailer' && officialTrailerSongs.length > 0 ? (
-        <section
-          aria-label="Official studio trailers and songs"
-          className="relative z-0 isolate mt-3 w-full shrink-0 border-t border-amber-400/20 bg-[#0d0d12] px-3 py-3 sm:px-5"
-        >
-          <div className="mb-2 flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2">
-              <BadgeCheck className="h-4 w-4 shrink-0 text-emerald-400" aria-hidden="true" />
-              <span className="text-[11px] font-semibold tracking-wide text-zinc-200 uppercase">
-                Official Studio HD Trailers &amp; Songs ({officialTrailerSongs.length})
-              </span>
-            </div>
-            <button
-              type="button"
-              onClick={() => setShowBackupSourcesModal(true)}
-              className="cursor-pointer rounded-md border border-amber-400/40 bg-amber-500/15 px-2.5 py-1 text-[11px] font-semibold text-amber-200 transition-colors hover:bg-amber-500/25 hover:text-white"
-            >
-              🔍 Search Backup Sources
-            </button>
-          </div>
-          <div className="cinema-scroll flex gap-2.5 overflow-x-auto scroll-smooth pb-1">
-            {officialTrailerSongs.map((vid) => {
-              const isPicked = activeYoutubeId === vid.videoId;
-              return (
-                <button
-                  key={vid.videoId}
-                  type="button"
-                  onClick={() => {
-                    setYtEmbedError(null);
-                    setActiveYoutubeId(vid.videoId);
-                    setActiveSubtitle(`${vid.channelTitle} · Official Studio HD`);
-                  }}
-                  title={`${vid.title} — ${vid.channelTitle}`}
-                  className={`group flex w-[168px] shrink-0 cursor-pointer flex-col overflow-hidden rounded-lg border text-left transition-all sm:w-[192px] ${
-                    isPicked
-                      ? 'border-[#e50914] bg-[#e50914]/15 ring-1 ring-[#e50914]/50'
-                      : 'border-white/10 bg-[#141418] hover:border-white/30 hover:bg-zinc-900'
-                  }`}
-                >
-                  <div className="relative aspect-video w-full overflow-hidden bg-black">
-                    <img
-                      src={vid.thumbnailUrl}
-                      alt={vid.title}
-                      loading="lazy"
-                      decoding="async"
-                      className="h-full w-full object-cover transition-transform duration-200 group-hover:scale-105"
-                    />
-                    {isPicked ? (
-                      <span className="absolute left-1.5 top-1.5 rounded bg-[#e50914] px-1.5 py-0.5 text-[9px] font-bold tracking-wider text-white uppercase">
-                        Playing
-                      </span>
-                    ) : null}
-                    {vid.durationLabel ? (
-                      <span className="absolute bottom-1 right-1 rounded bg-black/85 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-white">
-                        {vid.durationLabel}
-                      </span>
-                    ) : null}
-                  </div>
-                  <div className="space-y-0.5 p-1.5">
-                    <p className="line-clamp-2 text-[11px] font-semibold leading-tight text-white">
-                      {vid.title}
-                    </p>
-                    <span className="inline-flex min-w-0 items-center gap-0.5 truncate text-[10px] text-emerald-300">
-                      <BadgeCheck className="h-3 w-3 shrink-0" aria-hidden="true" />
-                      <span className="truncate">{vid.channelTitle}</span>
-                    </span>
-                  </div>
-                </button>
-              );
-            })}
-          </div>
-        </section>
-      ) : null}
+      {/* Unified Scrollable Row: Available Streams, Parts & Songs (YouTube, Archive.org, Dailymotion & Vimeo) */}
+      {!session.isCustomStream &&
+      (ytLongMatches.length > 0 ||
+        officialTrailerSongs.length > 0 ||
+        dmMatches.length > 0 ||
+        archiveMatches.length > 0 ||
+        vimeoMatches.length > 0) ? (() => {
+        const seenYt = new Set<string>();
+        const combinedCount =
+          displayedYtMatches.length +
+          officialTrailerSongs.filter((v) => !displayedYtMatches.some((m) => m.videoId === v.videoId)).length +
+          dmMatches.length +
+          archiveMatches.length +
+          vimeoMatches.length;
 
-      {/* Horizontal Matching Videos Thumbnail Row cleanly below the player in normal vertical flow */}
-      {!session.isCustomStream && playMode === 'full' && ytLongMatches.length > 0 ? (
-        <section
-          aria-label="Matching videos"
-          className="relative z-0 isolate mt-3 w-full shrink-0 border-t border-white/10 bg-[#0d0d12] px-3 py-3 sm:px-5"
-        >
-          <div className="mb-2 flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2">
-              <span className="text-[11px] font-semibold tracking-wide text-zinc-200 uppercase">
-                {officialPrintOnly && officialYtMatches.length > 0
-                  ? `Official Prints (${displayedYtMatches.length})`
-                  : `Matching Videos (${displayedYtMatches.length})`}
-              </span>
-              <span className="hidden text-[11px] text-zinc-500 md:inline">
-                Ranked by YouTube relevance
-              </span>
-            </div>
+        const classifyYtBadge = (vid: YouTubeLongVideo, isFullList: boolean): { label: string; cls: string } => {
+          const t = vid.title.toLowerCase();
+          if (/\bpart\s*(1|2|one|two)\b/.test(t)) {
+            return { label: 'Part 1/2', cls: 'bg-indigo-600/90 text-white' };
+          }
+          if (/\b(trailer|teaser)\b/.test(t)) {
+            return { label: 'Trailer / Teaser', cls: 'bg-amber-600/90 text-white' };
+          }
+          if (/\b(jukebox|song|songs|audio|lyrical|soundtrack|music\s*video)\b/.test(t)) {
+            return { label: 'Song / Jukebox', cls: 'bg-fuchsia-600/90 text-white' };
+          }
+          if (isFullList || (vid.durationSeconds ?? 0) >= 2700) {
+            return { label: 'YouTube Full', cls: 'bg-[#e50914]/90 text-white' };
+          }
+          return { label: 'YouTube Clip', cls: 'bg-zinc-700/95 text-zinc-100' };
+        };
 
-            <div className="flex items-center gap-1.5">
-              <button
-                type="button"
-                aria-label="Scroll matching videos left"
-                title="Scroll left"
-                onClick={() =>
-                  matchingRowRef.current?.scrollBy({ left: -440, behavior: 'smooth' })
-                }
-                className="inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-md border border-white/15 bg-zinc-900 text-zinc-200 transition-colors hover:border-white/35 hover:bg-zinc-800 hover:text-white"
-              >
-                <ChevronLeft className="h-4 w-4" aria-hidden="true" />
-              </button>
-              <button
-                type="button"
-                aria-label="Scroll matching videos right"
-                title="Scroll right"
-                onClick={() =>
-                  matchingRowRef.current?.scrollBy({ left: 440, behavior: 'smooth' })
-                }
-                className="inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-md border border-white/15 bg-zinc-900 text-zinc-200 transition-colors hover:border-white/35 hover:bg-zinc-800 hover:text-white"
-              >
-                <ChevronRight className="h-4 w-4" aria-hidden="true" />
-              </button>
-            </div>
-          </div>
-          <div
-            ref={matchingRowRef}
-            className="cinema-scroll flex gap-2.5 overflow-x-auto scroll-smooth pb-1"
+        return (
+          <section
+            aria-label="Available Streams, Parts & Songs"
+            className="relative z-0 isolate mt-3 w-full shrink-0 border-t border-white/10 bg-[#0d0d12] px-3 py-3 sm:px-5"
           >
-            {displayedYtMatches.map((vid) => {
-              const isPicked = selectedYtLongId === vid.videoId;
-              return (
+            <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Film className="h-4 w-4 shrink-0 text-[#e50914]" aria-hidden="true" />
+                <span className="text-[11px] font-semibold tracking-wide text-zinc-200 uppercase">
+                  Available Streams, Parts &amp; Songs ({combinedCount})
+                </span>
+                <span className="hidden text-[11px] text-zinc-500 md:inline">
+                  Click any video to play immediately
+                </span>
+              </div>
+
+              <div className="flex items-center gap-1.5">
                 <button
-                  key={vid.videoId}
                   type="button"
-                  onClick={() => {
-                    setYtEmbedError(null);
-                    setYtFallbackNotice(null);
-                    setPlayMode('full');
-                    setSelectedYtLongId(vid.videoId);
-                  }}
-                  title={`${vid.title} — ${vid.channelTitle}`}
-                  className={`group flex w-[168px] shrink-0 cursor-pointer flex-col overflow-hidden rounded-lg border text-left transition-all sm:w-[192px] ${
-                    isPicked
-                      ? 'border-[#e50914] bg-[#e50914]/15 ring-1 ring-[#e50914]/50'
-                      : 'border-white/10 bg-[#141418] hover:border-white/30 hover:bg-zinc-900'
-                  }`}
+                  onClick={() => setShowBackupSourcesModal(true)}
+                  className="hidden cursor-pointer rounded-md border border-amber-400/35 bg-amber-500/15 px-2 py-1 text-[10px] font-semibold text-amber-200 transition-colors hover:bg-amber-500/25 hover:text-white sm:inline-flex"
                 >
-                  <div className="relative aspect-video w-full overflow-hidden bg-black">
-                    <img
-                      src={vid.thumbnailUrl}
-                      alt={vid.title}
-                      loading="lazy"
-                      decoding="async"
-                      className="h-full w-full object-cover transition-transform duration-200 group-hover:scale-105"
-                    />
-                    {isPicked ? (
-                      <span className="absolute left-1.5 top-1.5 rounded bg-[#e50914] px-1.5 py-0.5 text-[9px] font-bold tracking-wider text-white uppercase">
-                        Playing
-                      </span>
-                    ) : vid.definitionLabel ? (
-                      <span className="absolute left-1.5 top-1.5 rounded bg-black/75 px-1.5 py-0.5 font-mono text-[9px] font-bold text-amber-300">
-                        {vid.definitionLabel}
-                      </span>
-                    ) : null}
-                    {vid.durationLabel ? (
-                      <span className="absolute bottom-1 right-1 rounded bg-black/85 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-white">
-                        {vid.durationLabel}
-                      </span>
-                    ) : null}
-                    {vid.embeddable === false ? (
+                  Backup Sources
+                </button>
+                <button
+                  type="button"
+                  aria-label="Scroll available streams left"
+                  title="Scroll left"
+                  onClick={() =>
+                    matchingRowRef.current?.scrollBy({ left: -440, behavior: 'smooth' })
+                  }
+                  className="inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-md border border-white/15 bg-zinc-900 text-zinc-200 transition-colors hover:border-white/35 hover:bg-zinc-800 hover:text-white"
+                >
+                  <ChevronLeft className="h-4 w-4" aria-hidden="true" />
+                </button>
+                <button
+                  type="button"
+                  aria-label="Scroll available streams right"
+                  title="Scroll right"
+                  onClick={() =>
+                    matchingRowRef.current?.scrollBy({ left: 440, behavior: 'smooth' })
+                  }
+                  className="inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-md border border-white/15 bg-zinc-900 text-zinc-200 transition-colors hover:border-white/35 hover:bg-zinc-800 hover:text-white"
+                >
+                  <ChevronRight className="h-4 w-4" aria-hidden="true" />
+                </button>
+              </div>
+            </div>
+            <div
+              ref={matchingRowRef}
+              className="cinema-scroll flex gap-2.5 overflow-x-auto scroll-smooth pb-1"
+            >
+              {/* 1. Full-Length YouTube Matches */}
+              {displayedYtMatches.map((vid) => {
+                seenYt.add(vid.videoId);
+                const isPicked = playMode === 'full' && selectedYtLongId === vid.videoId;
+                const badge = classifyYtBadge(vid, true);
+                return (
+                  <button
+                    key={`yt-full-${vid.videoId}`}
+                    type="button"
+                    onClick={() => {
+                      setYtEmbedError(null);
+                      setYtFallbackNotice(null);
+                      setTrailerFallbackActive(false);
+                      setPlayMode('full');
+                      setSelectedYtLongId(vid.videoId);
+                      reportStreamSource('YouTube');
+                    }}
+                    title={`${vid.title} — ${vid.channelTitle}`}
+                    className={`group flex w-[172px] shrink-0 cursor-pointer flex-col overflow-hidden rounded-lg border text-left transition-all sm:w-[196px] ${
+                      isPicked
+                        ? 'border-[#e50914] bg-[#e50914]/15 ring-1 ring-[#e50914]/50'
+                        : 'border-white/10 bg-[#141418] hover:border-white/30 hover:bg-zinc-900'
+                    }`}
+                  >
+                    <div className="relative aspect-video w-full overflow-hidden bg-black">
+                      <img
+                        src={vid.thumbnailUrl}
+                        alt={vid.title}
+                        loading="lazy"
+                        decoding="async"
+                        className="h-full w-full object-cover transition-transform duration-200 group-hover:scale-105"
+                      />
                       <span
-                        title="Opens directly on YouTube"
-                        className="absolute bottom-1 left-1 rounded bg-amber-600/90 px-1 py-0.5 text-[9px] font-bold text-white uppercase"
+                        className={`absolute left-1.5 top-1.5 rounded px-1.5 py-0.5 text-[9px] font-bold tracking-wider uppercase ${
+                          isPicked ? 'bg-[#e50914] text-white' : badge.cls
+                        }`}
                       >
-                        YT
+                        {isPicked ? 'Playing' : badge.label}
                       </span>
-                    ) : null}
-                  </div>
-                  <div className="space-y-0.5 p-1.5">
-                    <p className="line-clamp-2 text-[11px] font-semibold leading-tight text-white">
-                      {vid.title}
-                    </p>
-                    <div className="flex items-center justify-between gap-1 text-[10px] text-zinc-400">
-                      <span className="inline-flex min-w-0 items-center gap-0.5 truncate">
-                        {vid.isOfficialVerified ? (
-                          <BadgeCheck
-                            className="h-3 w-3 shrink-0 text-emerald-400"
-                            aria-hidden="true"
-                          />
-                        ) : null}
-                        <span className="truncate">{vid.channelTitle}</span>
-                      </span>
-                      {vid.viewCountLabel ? (
-                        <span className="shrink-0 font-mono text-[9px] text-zinc-500">
-                          {vid.viewCountLabel.replace(' views', '')}
+                      {vid.durationLabel ? (
+                        <span className="absolute bottom-1 right-1 rounded bg-black/85 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-white">
+                          {vid.durationLabel}
                         </span>
                       ) : null}
                     </div>
-                  </div>
-                </button>
-              );
-            })}
-          </div>
-        </section>
-      ) : null}
+                    <div className="space-y-0.5 p-1.5">
+                      <p className="line-clamp-2 text-[11px] font-semibold leading-tight text-white">
+                        {vid.title}
+                      </p>
+                      <div className="flex items-center justify-between gap-1 text-[10px] text-zinc-400">
+                        <span className="inline-flex min-w-0 items-center gap-0.5 truncate">
+                          {vid.isOfficialVerified ? (
+                            <BadgeCheck className="h-3 w-3 shrink-0 text-emerald-400" aria-hidden="true" />
+                          ) : null}
+                          <span className="truncate">{vid.channelTitle}</span>
+                        </span>
+                      </div>
+                    </div>
+                  </button>
+                );
+              })}
+
+              {/* 2. Official Trailers, Teasers, Parts & Songs/Jukebox */}
+              {officialTrailerSongs
+                .filter((vid) => !seenYt.has(vid.videoId))
+                .map((vid) => {
+                  const isPicked = playMode === 'trailer' && activeYoutubeId === vid.videoId;
+                  const badge = classifyYtBadge(vid, false);
+                  return (
+                    <button
+                      key={`yt-clip-${vid.videoId}`}
+                      type="button"
+                      onClick={() => {
+                        setYtEmbedError(null);
+                        setYtFallbackNotice(null);
+                        setActiveYoutubeId(vid.videoId);
+                        setTrailerFallbackActive(true);
+                        setPlayMode('trailer');
+                        setActiveSubtitle(
+                          `${vid.durationLabel ? `${vid.durationLabel} · ` : ''}${vid.channelTitle} · ${badge.label}`
+                        );
+                        reportStreamSource('Official Trailer');
+                      }}
+                      title={`${vid.title} — ${vid.channelTitle}`}
+                      className={`group flex w-[172px] shrink-0 cursor-pointer flex-col overflow-hidden rounded-lg border text-left transition-all sm:w-[196px] ${
+                        isPicked
+                          ? 'border-amber-400 bg-amber-500/15 ring-1 ring-amber-400/50'
+                          : 'border-white/10 bg-[#141418] hover:border-white/30 hover:bg-zinc-900'
+                      }`}
+                    >
+                      <div className="relative aspect-video w-full overflow-hidden bg-black">
+                        <img
+                          src={vid.thumbnailUrl}
+                          alt={vid.title}
+                          loading="lazy"
+                          decoding="async"
+                          className="h-full w-full object-cover transition-transform duration-200 group-hover:scale-105"
+                        />
+                        <span
+                          className={`absolute left-1.5 top-1.5 rounded px-1.5 py-0.5 text-[9px] font-bold tracking-wider uppercase ${
+                            isPicked ? 'bg-amber-500 text-black' : badge.cls
+                          }`}
+                        >
+                          {isPicked ? 'Playing' : badge.label}
+                        </span>
+                        {vid.durationLabel ? (
+                          <span className="absolute bottom-1 right-1 rounded bg-black/85 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-white">
+                            {vid.durationLabel}
+                          </span>
+                        ) : null}
+                      </div>
+                      <div className="space-y-0.5 p-1.5">
+                        <p className="line-clamp-2 text-[11px] font-semibold leading-tight text-white">
+                          {vid.title}
+                        </p>
+                        <span className="inline-flex min-w-0 items-center gap-0.5 truncate text-[10px] text-emerald-300">
+                          {vid.isOfficialVerified ? (
+                            <BadgeCheck className="h-3 w-3 shrink-0" aria-hidden="true" />
+                          ) : null}
+                          <span className="truncate">{vid.channelTitle}</span>
+                        </span>
+                      </div>
+                    </button>
+                  );
+                })}
+
+              {/* 3. Dailymotion Matches */}
+              {dmMatches.map((vid) => {
+                const isPicked = playMode === 'dailymotion' && activeDmId === vid.id;
+                return (
+                  <button
+                    key={`dm-${vid.id}`}
+                    type="button"
+                    onClick={() => {
+                      setYtEmbedError(null);
+                      setTrailerFallbackActive(false);
+                      setPlayMode('dailymotion');
+                      handleSelectDailymotionMatch(vid);
+                    }}
+                    title={`${vid.title} — Dailymotion`}
+                    className={`group flex w-[172px] shrink-0 cursor-pointer flex-col overflow-hidden rounded-lg border text-left transition-all sm:w-[196px] ${
+                      isPicked
+                        ? 'border-sky-400 bg-sky-500/15 ring-1 ring-sky-400/50'
+                        : 'border-white/10 bg-[#141418] hover:border-white/30 hover:bg-zinc-900'
+                    }`}
+                  >
+                    <div className="relative aspect-video w-full overflow-hidden bg-black">
+                      {vid.thumbnailUrl ? (
+                        <img
+                          src={vid.thumbnailUrl}
+                          alt={vid.title}
+                          loading="lazy"
+                          decoding="async"
+                          className="h-full w-full object-cover transition-transform duration-200 group-hover:scale-105"
+                        />
+                      ) : (
+                        <div className="flex h-full w-full items-center justify-center bg-zinc-900 text-sky-300">
+                          <Tv className="h-6 w-6" aria-hidden="true" />
+                        </div>
+                      )}
+                      <span
+                        className={`absolute left-1.5 top-1.5 rounded px-1.5 py-0.5 text-[9px] font-bold tracking-wider uppercase ${
+                          isPicked ? 'bg-sky-500 text-black' : 'bg-sky-600/90 text-white'
+                        }`}
+                      >
+                        {isPicked ? 'Playing' : 'Dailymotion'}
+                      </span>
+                      {vid.durationLabel ? (
+                        <span className="absolute bottom-1 right-1 rounded bg-black/85 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-white">
+                          {vid.durationLabel}
+                        </span>
+                      ) : null}
+                    </div>
+                    <div className="space-y-0.5 p-1.5">
+                      <p className="line-clamp-2 text-[11px] font-semibold leading-tight text-white">
+                        {vid.title}
+                      </p>
+                      <span className="block truncate text-[10px] text-sky-300">
+                        {vid.ownerName}
+                      </span>
+                    </div>
+                  </button>
+                );
+              })}
+
+              {/* 4. Archive.org Direct MP4 Matches */}
+              {archiveMatches.slice(0, 6).map((arc) => {
+                const isPicked = playMode === 'mp4' && activeArchiveId === arc.identifier;
+                return (
+                  <button
+                    key={`arc-${arc.id}`}
+                    type="button"
+                    onClick={() => {
+                      setYtEmbedError(null);
+                      setTrailerFallbackActive(false);
+                      setPlayMode('mp4');
+                      void handleSelectArchiveMatch(arc);
+                    }}
+                    title={`${arc.title} (${arc.year}) — Archive.org MP4`}
+                    className={`group flex w-[172px] shrink-0 cursor-pointer flex-col overflow-hidden rounded-lg border text-left transition-all sm:w-[196px] ${
+                      isPicked
+                        ? 'border-emerald-400 bg-emerald-500/15 ring-1 ring-emerald-400/50'
+                        : 'border-white/10 bg-[#141418] hover:border-white/30 hover:bg-zinc-900'
+                    }`}
+                  >
+                    <div className="relative flex aspect-video w-full items-center justify-center overflow-hidden bg-zinc-900">
+                      <Film className="h-7 w-7 text-emerald-400/80" aria-hidden="true" />
+                      <span
+                        className={`absolute left-1.5 top-1.5 rounded px-1.5 py-0.5 text-[9px] font-bold tracking-wider uppercase ${
+                          isPicked ? 'bg-emerald-500 text-black' : 'bg-emerald-600/90 text-white'
+                        }`}
+                      >
+                        {isPicked ? 'Playing' : 'Archive.org MP4'}
+                      </span>
+                      <span className="absolute bottom-1 right-1 rounded bg-black/85 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-white">
+                        {arc.year}
+                      </span>
+                    </div>
+                    <div className="space-y-0.5 p-1.5">
+                      <p className="line-clamp-2 text-[11px] font-semibold leading-tight text-white">
+                        {arc.title}
+                      </p>
+                      <span className="block truncate text-[10px] text-emerald-300">
+                        Public Domain MP4
+                      </span>
+                    </div>
+                  </button>
+                );
+              })}
+
+              {/* 5. Vimeo HD Matches */}
+              {vimeoMatches.slice(0, 6).map((vid) => {
+                const isPicked = playMode === 'vimeo' && activeVimeoId === vid.id;
+                return (
+                  <button
+                    key={`vim-${vid.id}`}
+                    type="button"
+                    onClick={() => {
+                      setYtEmbedError(null);
+                      setTrailerFallbackActive(false);
+                      setPlayMode('vimeo');
+                      handleSelectVimeoMatch(vid);
+                    }}
+                    title={`${vid.title} — Vimeo`}
+                    className={`group flex w-[172px] shrink-0 cursor-pointer flex-col overflow-hidden rounded-lg border text-left transition-all sm:w-[196px] ${
+                      isPicked
+                        ? 'border-teal-400 bg-teal-500/15 ring-1 ring-teal-400/50'
+                        : 'border-white/10 bg-[#141418] hover:border-white/30 hover:bg-zinc-900'
+                    }`}
+                  >
+                    <div className="relative aspect-video w-full overflow-hidden bg-black">
+                      {vid.thumbnailUrl ? (
+                        <img
+                          src={vid.thumbnailUrl}
+                          alt={vid.title}
+                          loading="lazy"
+                          decoding="async"
+                          className="h-full w-full object-cover transition-transform duration-200 group-hover:scale-105"
+                        />
+                      ) : (
+                        <div className="flex h-full w-full items-center justify-center bg-zinc-900 text-teal-300">
+                          <Tv className="h-6 w-6" aria-hidden="true" />
+                        </div>
+                      )}
+                      <span
+                        className={`absolute left-1.5 top-1.5 rounded px-1.5 py-0.5 text-[9px] font-bold tracking-wider uppercase ${
+                          isPicked ? 'bg-teal-500 text-black' : 'bg-teal-600/90 text-white'
+                        }`}
+                      >
+                        {isPicked ? 'Playing' : 'Vimeo HD'}
+                      </span>
+                      {vid.durationLabel ? (
+                        <span className="absolute bottom-1 right-1 rounded bg-black/85 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-white">
+                          {vid.durationLabel}
+                        </span>
+                      ) : null}
+                    </div>
+                    <div className="space-y-0.5 p-1.5">
+                      <p className="line-clamp-2 text-[11px] font-semibold leading-tight text-white">
+                        {vid.title}
+                      </p>
+                      <span className="block truncate text-[10px] text-teal-300">
+                        {vid.ownerName}
+                      </span>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          </section>
+        );
+      })() : null}
 
       {/* Complete Video Quality, Audio Quality & Aspect Ratio Control Bar below the video */}
       <div className="shrink-0 space-y-2 border-t border-white/10 bg-[#0b0b10] px-3 py-2 sm:px-5">
@@ -4270,6 +4744,109 @@ export function VideoPlayerModal({
           </div>
         </div>
       </div>
+
+      {/* Related Movies & Dramas Carousel (TMDB Recommendations + Trakt Related) */}
+      {!session.isCustomStream && !isMusicSession && (relatedLoading || relatedItems.length > 0) ? (
+        <section
+          aria-label="Related Movies & Dramas"
+          className="relative z-0 isolate shrink-0 border-t border-white/10 bg-[#0b0b10] px-3 py-3.5 sm:px-5"
+        >
+          <div className="mb-2.5 flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <Film className="h-4 w-4 shrink-0 text-amber-400" aria-hidden="true" />
+              <span className="text-[11px] font-semibold tracking-wide text-zinc-200 uppercase">
+                Related Movies &amp; Dramas
+              </span>
+              {relatedItems.length > 0 ? (
+                <span className="font-mono text-[10px] text-zinc-500">
+                  TMDB + Trakt ({relatedItems.length})
+                </span>
+              ) : null}
+            </div>
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                aria-label="Scroll related titles left"
+                onClick={() => relatedRowRef.current?.scrollBy({ left: -400, behavior: 'smooth' })}
+                className="inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-md border border-white/15 bg-zinc-900 text-zinc-200 hover:bg-zinc-800 hover:text-white"
+              >
+                <ChevronLeft className="h-4 w-4" aria-hidden="true" />
+              </button>
+              <button
+                type="button"
+                aria-label="Scroll related titles right"
+                onClick={() => relatedRowRef.current?.scrollBy({ left: 400, behavior: 'smooth' })}
+                className="inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-md border border-white/15 bg-zinc-900 text-zinc-200 hover:bg-zinc-800 hover:text-white"
+              >
+                <ChevronRight className="h-4 w-4" aria-hidden="true" />
+              </button>
+            </div>
+          </div>
+
+          <div
+            ref={relatedRowRef}
+            className="cinema-scroll flex gap-2.5 overflow-x-auto scroll-smooth pb-1"
+          >
+            {relatedLoading && relatedItems.length === 0
+              ? Array.from({ length: 6 }).map((_, idx) => (
+                  <div
+                    key={`rel-skel-${idx}`}
+                    className="h-[198px] w-[124px] shrink-0 animate-pulse rounded-lg border border-white/5 bg-zinc-900/90 sm:w-[136px]"
+                  />
+                ))
+              : relatedItems.map((rel) => (
+                  <button
+                    key={rel.id}
+                    type="button"
+                    onMouseEnter={() => prefetchMediaStream(rel)}
+                    onTouchStart={() => prefetchMediaStream(rel)}
+                    onClick={() => {
+                      if (onSelectRelatedMedia) {
+                        onSelectRelatedMedia(rel);
+                      } else {
+                        setActiveTitle(rel.title);
+                        setActiveSubtitle(`${rel.year} · ${rel.genre}`);
+                        setYtEmbedError(null);
+                        setTrailerFallbackActive(false);
+                        setPlayMode('full');
+                      }
+                    }}
+                    className="group flex w-[124px] shrink-0 cursor-pointer flex-col overflow-hidden rounded-lg border border-white/10 bg-[#141418] text-left transition-all hover:border-white/30 hover:bg-zinc-900 sm:w-[136px]"
+                  >
+                    <div className="relative aspect-[2/3] w-full overflow-hidden bg-zinc-900">
+                      {rel.posterUrl ? (
+                        <img
+                          src={rel.posterUrl}
+                          alt={rel.title}
+                          loading="lazy"
+                          decoding="async"
+                          className="h-full w-full object-cover transition-transform duration-200 group-hover:scale-105"
+                        />
+                      ) : (
+                        <div className="flex h-full w-full items-center justify-center bg-zinc-900 p-2 text-center text-[11px] font-semibold text-zinc-400">
+                          {rel.title}
+                        </div>
+                      )}
+                      {rel.rating > 0 ? (
+                        <span className="absolute left-1.5 top-1.5 inline-flex items-center gap-0.5 rounded bg-black/80 px-1.5 py-0.5 font-mono text-[9px] font-bold text-amber-300 tabular-nums">
+                          <Star className="h-2.5 w-2.5 fill-amber-300" aria-hidden="true" />
+                          {rel.rating.toFixed(1)}
+                        </span>
+                      ) : null}
+                    </div>
+                    <div className="space-y-0.5 p-1.5">
+                      <p className="line-clamp-1 text-[11px] font-semibold text-white">
+                        {rel.title}
+                      </p>
+                      <p className="truncate text-[10px] text-zinc-400 tabular-nums">
+                        {rel.year} · {rel.source === 'trakt' ? 'Trakt' : 'TMDB'}
+                      </p>
+                    </div>
+                  </button>
+                ))}
+          </div>
+        </section>
+      ) : null}
 
       {downloadToast ? (
         <div

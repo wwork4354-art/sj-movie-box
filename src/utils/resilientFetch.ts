@@ -31,7 +31,7 @@ export type ResilientApiName =
   | 'news';
 
 const COOLDOWN_PREFIX = 'sj_api_cooldown_v1:';
-const DEFAULT_TIMEOUT_MS = 4000;
+const DEFAULT_TIMEOUT_MS = 3500;
 const QUOTA_COOLDOWN_MS = 10 * 60 * 1000; // 10 minutes on 403/429 quota limits
 const TRANSIENT_COOLDOWN_MS = 90 * 1000; // 90 seconds on network/timeout/5xx
 

@@ -79,6 +79,7 @@ import {
   hasEnvYoutubeApiKey,
   verifyYouTubeApiKey,
 } from '../utils/youtubeApi';
+import { AdminApiHealthMonitor } from './AdminApiHealthMonitor';
 
 const APP_VERSION = 'v2.0.0';
 
@@ -449,6 +450,9 @@ function AdminApiSettingsPanel({
           ) : null}
         </div>
       </section>
+
+      {/* Admin-Only Live 20-API Health Monitor */}
+      <AdminApiHealthMonitor preferences={preferences} />
 
       {/* TMDB API Key Configuration */}
       <section className="space-y-4 rounded-2xl border border-white/10 bg-[#121216] p-5 sm:p-6">

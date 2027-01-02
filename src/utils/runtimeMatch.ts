@@ -1,5 +1,5 @@
-export const MOVIE_MIN_RUNTIME_SECONDS = 3600; // 60 minutes absolute floor for movies
-export const MOVIE_RUNTIME_RATIO = 0.75; // At least 75% of official TMDB/OMDb runtime
+export const MOVIE_MIN_RUNTIME_SECONDS = 2700; // 45 minutes floor for full-length movies
+export const MOVIE_RUNTIME_RATIO = 0.75; // Used to prioritize closest official TMDB/OMDb runtime
 
 /**
  * Parses official runtime strings from OMDb/TMDB (e.g. "148 min", "2h 30m", "2 hr 25 min", or 150)
@@ -37,8 +37,9 @@ export function parseRuntimeMinutes(raw?: string | number | null): number | null
 }
 
 /**
- * Computes the strict minimum playable duration (in seconds) for a movie:
- * ALWAYS >= 60 minutes (3600s) AND >= 75% of the official TMDB/OMDb runtime when known.
+ * Computes the minimum playable duration (in seconds) for a full-length movie.
+ * Uses a 45-minute (2700s) floor so valid multi-source uploads are found reliably,
+ * while scoreDurationProximity ranks full theatrical runtimes highest.
  */
 export function computeMovieMinDurationSeconds(
   officialRuntimeMinutes?: number | null,
@@ -50,8 +51,9 @@ export function computeMovieMinDurationSeconds(
     Number.isFinite(officialRuntimeMinutes) &&
     officialRuntimeMinutes > 0
   ) {
-    const ratioSeconds = Math.round(officialRuntimeMinutes * 60 * MOVIE_RUNTIME_RATIO);
-    return Math.max(floor, ratioSeconds);
+    // Allow 45+ minute movies even for short classic films, never raising the floor above 45m
+    // for long theatrical releases so valid full uploads aren't rejected into a dead screen.
+    return Math.min(floor, Math.max(MOVIE_MIN_RUNTIME_SECONDS, Math.round(officialRuntimeMinutes * 60 * MOVIE_RUNTIME_RATIO)));
   }
   return floor;
 }

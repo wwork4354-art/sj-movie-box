@@ -144,7 +144,7 @@ function mapTmdbRecord(
 }
 
 async function fetchTmdbJson<T>(url: string, signal?: AbortSignal): Promise<T> {
-  const res = await fetchWithTimeout(url, {}, 4000, signal);
+  const res = await fetchWithTimeout(url, {}, 3500, signal);
   if (!res.ok) {
     const err = new Error(`TMDB responded with status ${res.status}`) as Error & { status?: number };
     err.status = res.status;
@@ -160,7 +160,7 @@ async function fetchTmdbWithPool<T>(
 ): Promise<T | null> {
   const pool = getTmdbKeyPool(customKey);
   const rotated = await executeWithKeyRotation<T>('tmdb', pool, signal, async (activeKey) => {
-    const res = await fetchWithTimeout(buildUrl(activeKey), {}, 4000, signal);
+    const res = await fetchWithTimeout(buildUrl(activeKey), {}, 3500, signal);
     if (res.status === 401 || res.status === 403 || res.status === 429) {
       return { ok: false, quotaOrAuthError: true, status: res.status };
     }
@@ -632,4 +632,86 @@ export async function resolveOfficialMovieRuntime(params: {
     setCached(cacheKey, outcome, RUNTIME_CACHE_TTL);
   }
   return outcome;
+}
+
+/**
+ * Fetches family-safe TMDB Recommendations (falling back to Similar) for continuous discovery below the player.
+ */
+export async function fetchTmdbRecommendations(params: {
+  tmdbId?: number;
+  title?: string;
+  mediaType?: 'movie' | 'tv';
+  apiKey?: string;
+  signal?: AbortSignal;
+  limit?: number;
+}): Promise<MediaItem[]> {
+  const apiKey = params.apiKey ?? '';
+  const pool = getTmdbKeyPool(apiKey);
+  if (pool.length === 0) return [];
+
+  const mediaType = params.mediaType === 'tv' ? 'tv' : 'movie';
+  const limit = params.limit ?? 12;
+  const cacheKey = `tmdb:rec:v1:${mediaType}:${params.tmdbId ?? 'q'}:${(params.title || '').trim().toLowerCase()}`;
+  const cached = getCached<MediaItem[]>(cacheKey);
+  if (cached && cached.length > 0) return cached.slice(0, limit);
+
+  let targetId = params.tmdbId;
+  if (!targetId && params.title?.trim()) {
+    const searchHits = await fetchTmdbWithPool<{ results?: TmdbResult[] }>(
+      apiKey,
+      (activeKey) =>
+        `${TMDB_BASE}/search/${mediaType}?api_key=${encodeURIComponent(activeKey)}&include_adult=false&query=${encodeURIComponent(params.title!.trim())}`,
+      params.signal
+    );
+    const firstSafe = (searchHits?.results ?? []).find((r) => isTmdbRecordFamilySafe(r));
+    targetId = firstSafe?.id;
+  }
+  if (!targetId || params.signal?.aborted) return [];
+
+  const recRes = await fetchTmdbWithPool<{ results?: TmdbResult[] }>(
+    apiKey,
+    (activeKey) =>
+      `${TMDB_BASE}/${mediaType}/${targetId}/recommendations?api_key=${encodeURIComponent(activeKey)}&include_adult=false&language=en-US&page=1`,
+    params.signal
+  );
+
+  let raw = (recRes?.results ?? []).filter((r) => isTmdbRecordFamilySafe(r) && Boolean(r.poster_path));
+  if (raw.length < 4 && !params.signal?.aborted) {
+    const simRes = await fetchTmdbWithPool<{ results?: TmdbResult[] }>(
+      apiKey,
+      (activeKey) =>
+        `${TMDB_BASE}/${mediaType}/${targetId}/similar?api_key=${encodeURIComponent(activeKey)}&include_adult=false&language=en-US&page=1`,
+      params.signal
+    );
+    const seen = new Set(raw.map((r) => r.id));
+    for (const item of simRes?.results ?? []) {
+      if (!seen.has(item.id) && isTmdbRecordFamilySafe(item) && Boolean(item.poster_path)) {
+        seen.add(item.id);
+        raw.push(item);
+      }
+    }
+  }
+
+  const mapped = raw.slice(0, limit).map((r) => {
+    const cat: MediaCategory =
+      mediaType === 'tv'
+        ? r.original_language === 'ur'
+          ? 'pak_drama'
+          : r.original_language === 'tr'
+            ? 'turkish_drama'
+            : 'series'
+        : r.original_language === 'hi'
+          ? 'bollywood'
+          : r.original_language === 'pa'
+            ? 'punjabi'
+            : ['ta', 'te', 'ml', 'kn'].includes(r.original_language || '')
+              ? 'south_indian'
+              : 'movie';
+    return mapTmdbRecord(r, cat, mediaType);
+  });
+
+  if (mapped.length > 0 && !params.signal?.aborted) {
+    setCached(cacheKey, mapped, 15 * 60 * 1000);
+  }
+  return mapped;
 }

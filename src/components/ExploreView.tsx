@@ -2,14 +2,19 @@ import { useEffect, useState } from 'react';
 import { Play, Search, ShieldCheck, Star, Tv, X } from 'lucide-react';
 import { CATEGORY_LABELS } from '../constants';
 import type { MediaCategory, MediaItem, TvmazeShow } from '../types';
+import { searchOmdbFallback } from '../utils/omdb';
 import { sanitizeSearchQuery } from '../utils/safeFilter';
+import { prefetchMediaStream } from '../utils/streamPrefetch';
 import { getTmdbKeyPool, searchTmdbSafe } from '../utils/tmdb';
+import { getTraktKeyPool, mapTraktItemToMediaItem, searchTraktTitles } from '../utils/trakt';
 import { searchTvmazeShows } from '../utils/tvmaze';
 import { PosterArtwork } from './PosterArtwork';
 
 interface ExploreViewProps {
   catalog: MediaItem[];
   tmdbApiKey: string;
+  omdbApiKey?: string;
+  traktClientId?: string;
   savedIds: Set<string>;
   initialCategory?: MediaCategory | 'all';
   searchInputRef?: React.RefObject<HTMLInputElement | null>;
@@ -34,6 +39,8 @@ const FILTER_TABS: { id: MediaCategory | 'all'; label: string }[] = [
 export function ExploreView({
   catalog,
   tmdbApiKey,
+  omdbApiKey = '',
+  traktClientId = '',
   initialCategory = 'all',
   searchInputRef,
   onSelect,
@@ -45,6 +52,8 @@ export function ExploreView({
   const [query, setQuery] = useState('');
   const [blockedMsg, setBlockedMsg] = useState<string | null>(null);
   const [tmdbResults, setTmdbResults] = useState<MediaItem[]>([]);
+  const [omdbResults, setOmdbResults] = useState<MediaItem[]>([]);
+  const [traktResults, setTraktResults] = useState<MediaItem[]>([]);
   const [tvmazeResults, setTvmazeResults] = useState<TvmazeShow[]>([]);
   const [searching, setSearching] = useState(false);
 
@@ -52,12 +61,14 @@ export function ExploreView({
     setCategory(initialCategory);
   }, [initialCategory]);
 
-  // Debounced safe TMDB + TVmaze live search
+  // 300ms debounced parallel TMDB + OMDb + Trakt + TVmaze live search
   useEffect(() => {
     const check = sanitizeSearchQuery(query);
     if (!check.safe) {
       setBlockedMsg(check.reason ?? 'Blocked by safe filter.');
       setTmdbResults([]);
+      setOmdbResults([]);
+      setTraktResults([]);
       setTvmazeResults([]);
       setSearching(false);
       return;
@@ -66,6 +77,8 @@ export function ExploreView({
 
     if (!check.cleaned) {
       setTmdbResults([]);
+      setOmdbResults([]);
+      setTraktResults([]);
       setTvmazeResults([]);
       setSearching(false);
       return;
@@ -78,26 +91,37 @@ export function ExploreView({
         getTmdbKeyPool(tmdbApiKey).length > 0
           ? searchTmdbSafe(tmdbApiKey, check.cleaned, controller.signal).catch(() => [])
           : Promise.resolve<MediaItem[]>([]);
+      const omdbPromise = searchOmdbFallback(check.cleaned, omdbApiKey, controller.signal).catch(
+        () => [] as MediaItem[]
+      );
+      const traktPromise =
+        getTraktKeyPool(traktClientId).length > 0
+          ? searchTraktTitles(check.cleaned, traktClientId, 10, controller.signal)
+              .then((res) => res.items.map(mapTraktItemToMediaItem))
+              .catch(() => [] as MediaItem[])
+          : Promise.resolve<MediaItem[]>([]);
       const tvmazePromise = searchTvmazeShows(check.cleaned, controller.signal, 12)
         .then((res) => res.shows)
         .catch(() => [] as TvmazeShow[]);
 
-      void Promise.all([tmdbPromise, tvmazePromise])
-        .then(([tmdbRes, mazeRes]) => {
+      void Promise.allSettled([tmdbPromise, omdbPromise, traktPromise, tvmazePromise])
+        .then(([tmdbRes, omdbRes, traktRes, mazeRes]) => {
           if (controller.signal.aborted) return;
-          setTmdbResults(tmdbRes);
-          setTvmazeResults(mazeRes);
+          setTmdbResults(tmdbRes.status === 'fulfilled' ? tmdbRes.value : []);
+          setOmdbResults(omdbRes.status === 'fulfilled' ? omdbRes.value : []);
+          setTraktResults(traktRes.status === 'fulfilled' ? traktRes.value : []);
+          setTvmazeResults(mazeRes.status === 'fulfilled' ? mazeRes.value : []);
         })
         .finally(() => {
           if (!controller.signal.aborted) setSearching(false);
         });
-    }, 350);
+    }, 300);
 
     return () => {
       window.clearTimeout(timer);
       controller.abort();
     };
-  }, [query, tmdbApiKey]);
+  }, [query, tmdbApiKey, omdbApiKey, traktClientId]);
 
   const check = sanitizeSearchQuery(query);
   const localMatches = check.safe
@@ -115,14 +139,22 @@ export function ExploreView({
       })
     : [];
 
-  // Merge unique live TMDB search hits
+  // Merge unique live TMDB, OMDb, Trakt & local catalog hits (deduped by normalized title + year)
   const mergedMap = new Map<string, MediaItem>();
-  for (const item of localMatches) mergedMap.set(item.id, item);
-  for (const item of tmdbResults) {
-    if (category === 'all' || item.category === category) {
-      mergedMap.set(item.id, item);
+  const addMerged = (item: MediaItem) => {
+    if (category !== 'all' && item.category !== category) return;
+    const key = `${item.title.trim().toLowerCase()}|${item.year}`;
+    const existing = mergedMap.get(key);
+    if (!existing) {
+      mergedMap.set(key, item);
+    } else if (!existing.posterUrl && item.posterUrl) {
+      mergedMap.set(key, { ...existing, posterUrl: item.posterUrl });
     }
-  }
+  };
+  for (const item of localMatches) addMerged(item);
+  for (const item of tmdbResults) addMerged(item);
+  for (const item of omdbResults) addMerged(item);
+  for (const item of traktResults) addMerged(item);
   const results = Array.from(mergedMap.values());
 
   return (
@@ -206,7 +238,12 @@ export function ExploreView({
       {results.length > 0 ? (
         <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6">
           {results.map((item) => (
-            <article key={item.id} className="group flex flex-col gap-2">
+            <article
+              key={item.id}
+              onMouseEnter={() => prefetchMediaStream(item)}
+              onTouchStart={() => prefetchMediaStream(item)}
+              className="group flex flex-col gap-2"
+            >
               <div className="relative aspect-[3/4] w-full overflow-hidden rounded-xl bg-zinc-900">
                 <button
                   type="button"

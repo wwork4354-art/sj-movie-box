@@ -55,7 +55,9 @@ import { searchOmdbFallback } from '../utils/omdb';
 import { getPixabayKeyPool, searchPixabayVideos } from '../utils/pixabay';
 import { sanitizeSearchQuery } from '../utils/safeFilter';
 import { getTmdbKeyPool, searchTmdbSafe } from '../utils/tmdb';
+import { getTraktKeyPool, mapTraktItemToMediaItem, searchTraktTitles } from '../utils/trakt';
 import { searchTvmazeShows } from '../utils/tvmaze';
+import { getWatchmodeKeyPool, searchWatchmodeTitle } from '../utils/watchmode';
 import { isHindiOrUrduContext } from '../utils/apiOrchestrator';
 import {
   getYoutubeKeyPool,
@@ -93,6 +95,8 @@ interface HeaderProps {
   catalog: MediaItem[];
   tmdbApiKey: string;
   omdbApiKey?: string;
+  traktClientId?: string;
+  watchmodeApiKey?: string;
   youtubeApiKey?: string;
   jamendoClientId?: string;
   pixabayApiKey?: string;
@@ -209,6 +213,8 @@ export function Header({
   catalog,
   tmdbApiKey,
   omdbApiKey = '',
+  traktClientId = '',
+  watchmodeApiKey = '',
   youtubeApiKey = '',
   jamendoClientId = '',
   pixabayApiKey = '',
@@ -237,6 +243,7 @@ export function Header({
   const [isOpen, setIsOpen] = useState(false);
   const [tmdbHits, setTmdbHits] = useState<MediaItem[]>([]);
   const [omdbHits, setOmdbHits] = useState<MediaItem[]>([]);
+  const [traktHits, setTraktHits] = useState<MediaItem[]>([]);
   const [youtubeHits, setYoutubeHits] = useState<YouTubeLongVideo[]>([]);
   const [tvmazeHits, setTvmazeHits] = useState<TvmazeShow[]>([]);
   const [archiveHits, setArchiveHits] = useState<ArchiveItem[]>([]);
@@ -343,6 +350,7 @@ export function Header({
       activeSearchAbortRef.current?.abort();
       setTmdbHits([]);
       setOmdbHits([]);
+      setTraktHits([]);
       setYoutubeHits([]);
       setTvmazeHits([]);
       setArchiveHits([]);
@@ -360,7 +368,7 @@ export function Header({
 
     const cleanedQuery = safetyCheck.cleaned;
     const isInstant = instantNonce > 0;
-    const delayMs = isInstant ? 0 : 400;
+    const delayMs = isInstant ? 0 : 300;
     const controller = new AbortController();
     activeSearchAbortRef.current?.abort();
     activeSearchAbortRef.current = controller;
@@ -498,9 +506,32 @@ export function Header({
         if (!controller.signal.aborted) setAudiobookHits(res);
       });
 
+      const traktPromise = (
+        getTraktKeyPool(traktClientId).length > 0
+          ? withSearchTimeout(
+              searchTraktTitles(cleanedQuery, traktClientId, 6, controller.signal).then((res) =>
+                res.items.map(mapTraktItemToMediaItem)
+              ),
+              []
+            )
+          : Promise.resolve<MediaItem[]>([])
+      ).then((res) => {
+        if (!controller.signal.aborted) setTraktHits(res);
+      });
+
+      const watchmodePromise =
+        getWatchmodeKeyPool(watchmodeApiKey).length > 0
+          ? withSearchTimeout(
+              searchWatchmodeTitle(cleanedQuery, watchmodeApiKey, controller.signal),
+              null
+            )
+          : Promise.resolve(null);
+
       void Promise.allSettled([
         tmdbPromise,
         omdbPromise,
+        traktPromise,
+        watchmodePromise,
         ytPromise,
         tvmazePromise,
         archivePromise,
@@ -525,6 +556,8 @@ export function Header({
     safetyCheck,
     tmdbApiKey,
     omdbApiKey,
+    traktClientId,
+    watchmodeApiKey,
     youtubeApiKey,
     jamendoClientId,
     pixabayApiKey,
@@ -557,6 +590,12 @@ export function Header({
     for (const item of omdbHits) {
       if (!merged.has(item.id)) merged.set(item.id, item);
     }
+    for (const item of traktHits) {
+      const dupe = Array.from(merged.values()).some(
+        (m) => m.title.toLowerCase() === item.title.toLowerCase() && m.year === item.year
+      );
+      if (!dupe) merged.set(item.id, item);
+    }
     for (const item of localMedia) merged.set(item.id, item);
 
     const localArchive = CURATED_ARCHIVE_ITEMS.filter(
@@ -579,11 +618,11 @@ export function Header({
     );
 
     return {
-      mediaResults: Array.from(merged.values()).slice(0, 8),
+      mediaResults: Array.from(merged.values()).slice(0, 10),
       archiveResults: Array.from(mergedArchive.values()).slice(0, 6),
       musicResults: music.slice(0, 4),
     };
-  }, [safetyCheck, catalog, tmdbHits, omdbHits, archiveHits]);
+  }, [safetyCheck, catalog, tmdbHits, omdbHits, traktHits, archiveHits]);
 
   const handleToggleVoice = () => {
     if (isListening) {
@@ -646,6 +685,7 @@ export function Header({
     setQuery('');
     setTmdbHits([]);
     setOmdbHits([]);
+    setTraktHits([]);
     setYoutubeHits([]);
     setTvmazeHits([]);
     setArchiveHits([]);

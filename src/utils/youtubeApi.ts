@@ -616,7 +616,7 @@ export async function searchYouTubeLongVideos(
 
         const officialBoost = enrichedVideo.isOfficialVerified ? 2000 : 0;
         const durationProximityBoost =
-          minDurationSeconds >= 3600
+          minDurationSeconds >= 2700
             ? scoreDurationProximity(durationSeconds, expectedRuntimeMinutes)
             : 0;
         const fullMovieBonus = /\bfull\s*(movie|film|episode)\b/i.test(enrichedVideo.title)
@@ -658,65 +658,129 @@ export async function searchYouTubeLongVideos(
 }
 
 /**
- * Searches ONLY trusted official studio channels for genuine HD trailers and official songs/jukeboxes
- * when a brand-new OTT theatrical release is strictly copyright-locked across all full-print APIs.
+ * Searches YouTube in parallel for Official Trailers, Teasers, Movie Clips, Parts, and Official Songs/Jukeboxes
+ * while strictly prioritizing the user's selected audio language (e.g. Hindi/Urdu instead of Tamil/Telugu).
  */
 export async function searchYouTubeOfficialTrailerOrSongs(
   title: string,
   year: number | undefined,
   apiKey: string,
   signal?: AbortSignal,
-  preferHindiUrdu = false
+  preferHindiUrdu = false,
+  options?: {
+    audioLanguage?: AudioLanguagePreference;
+    isSouthIndian?: boolean;
+    isDrama?: boolean;
+  }
 ): Promise<YouTubeLongVideo[]> {
   const cleaned = cleanRequestedTitle(title) || title.trim();
   if (!cleaned) return [];
   const validYear =
     typeof year === 'number' && year >= 1920 && year <= new Date().getFullYear() ? String(year) : '';
-  const trailerQuery = [
+
+  const effectiveLang: AudioLanguagePreference =
+    options?.audioLanguage && options.audioLanguage !== 'auto'
+      ? options.audioLanguage
+      : preferHindiUrdu
+        ? 'hi_ur'
+        : 'auto';
+
+  const langWord =
+    effectiveLang === 'hi_ur'
+      ? 'Hindi'
+      : effectiveLang === 'hi'
+        ? 'Hindi'
+        : effectiveLang === 'ur'
+          ? 'Urdu'
+          : effectiveLang === 'ta'
+            ? 'Tamil'
+            : effectiveLang === 'te'
+              ? 'Telugu'
+              : effectiveLang === 'ml'
+                ? 'Malayalam'
+                : effectiveLang === 'kn'
+                  ? 'Kannada'
+                  : effectiveLang === 'en'
+                    ? 'English'
+                    : preferHindiUrdu
+                      ? 'Hindi'
+                      : '';
+
+  const isSouthCtx = Boolean(options?.isSouthIndian) || isSouthIndianMovie({ title: cleaned });
+
+  const trailerQuery = [cleaned, validYear, 'official trailer', langWord].filter(Boolean).join(' ');
+  const clipsPartsQuery = [
     cleaned,
     validYear,
-    preferHindiUrdu ? 'official trailer Hindi' : 'official trailer',
+    options?.isDrama ? 'episode clips promo' : 'movie clips scenes part 1',
+    langWord,
   ]
     .filter(Boolean)
     .join(' ');
   const songsQuery = [
     cleaned,
     validYear,
-    preferHindiUrdu ? 'official songs jukebox Hindi' : 'official soundtrack music video',
+    langWord ? `official songs jukebox ${langWord}` : 'official soundtrack music video',
   ]
     .filter(Boolean)
     .join(' ');
 
-  const [trailerRes, songsRes] = await Promise.all([
-    searchYouTubeLongVideos(trailerQuery, apiKey, signal, 8, {
-      minDurationSeconds: 0,
-      expectedTitle: cleaned,
-      releaseYear: year,
-    }),
-    searchYouTubeLongVideos(songsQuery, apiKey, signal, 8, {
-      minDurationSeconds: 0,
-      expectedTitle: cleaned,
-      releaseYear: year,
-    }),
+  const commonOpts = {
+    minDurationSeconds: 0,
+    expectedTitle: cleaned,
+    releaseYear: year,
+    audioLanguage: effectiveLang,
+    isSouthIndian: isSouthCtx,
+    isDrama: options?.isDrama,
+  };
+
+  const [trailerRes, clipsRes, songsRes] = await Promise.allSettled([
+    searchYouTubeLongVideos(trailerQuery, apiKey, signal, 8, commonOpts),
+    searchYouTubeLongVideos(clipsPartsQuery, apiKey, signal, 8, commonOpts),
+    searchYouTubeLongVideos(songsQuery, apiKey, signal, 8, commonOpts),
   ]);
 
+  const trailerList = trailerRes.status === 'fulfilled' ? trailerRes.value.videos : [];
+  const clipsList = clipsRes.status === 'fulfilled' ? clipsRes.value.videos : [];
+  const songsList = songsRes.status === 'fulfilled' ? songsRes.value.videos : [];
+
   const combinedMap = new Map<string, YouTubeLongVideo>();
-  for (const vid of [...trailerRes.videos, ...songsRes.videos]) {
+  for (const vid of [...trailerList, ...clipsList, ...songsList]) {
     if (!combinedMap.has(vid.videoId)) {
       combinedMap.set(vid.videoId, vid);
     }
   }
   const combined = Array.from(combinedMap.values());
-  const studioOnly = combined.filter((v) => v.isOfficialVerified);
-  if (studioOnly.length > 0) {
-    return studioOnly.slice(0, 12);
-  }
-  // If studio badge isn't explicitly recognized, only return videos explicitly labeled Official Trailer/Song/Jukebox
-  return combined
-    .filter((v) =>
-      /\b(official\s*(trailer|teaser|song|songs|jukebox|video|music|lyrical))\b/i.test(v.title)
-    )
-    .slice(0, 12);
+  if (combined.length === 0) return [];
+
+  // Score so genuine Official Trailers/Teasers appear first for auto-play,
+  // followed by Parts/Clips/Scenes and Official Songs/Jukebox, preferring studio-verified & language-matched uploads.
+  const scoreClip = (v: YouTubeLongVideo): number => {
+    const t = v.title.toLowerCase();
+    let score = 0;
+    if (v.isOfficialVerified) score += 1200;
+    if (/\bofficial\s*trailer\b/.test(t)) score += 900;
+    else if (/\btrailer\b/.test(t)) score += 650;
+    else if (/\bofficial\s*teaser\b/.test(t)) score += 600;
+    else if (/\bteaser\b/.test(t)) score += 450;
+    else if (/\bpart\s*(1|2|one|two)\b/.test(t)) score += 400;
+    else if (/\b(jukebox|full\s*album|official\s*(song|video|music|lyrical))\b/.test(t)) score += 320;
+    else if (/\b(clip|scene|promo|glimpse)\b/.test(t)) score += 260;
+
+    if (
+      (effectiveLang === 'hi_ur' || effectiveLang === 'hi' || effectiveLang === 'ur') &&
+      /\b(hindi|urdu)\b/.test(t)
+    ) {
+      score += 350;
+    }
+    if ((v.durationSeconds ?? 0) >= 60 && (v.durationSeconds ?? 0) <= 300) {
+      // Ideal trailer length bonus
+      score += 80;
+    }
+    return score;
+  };
+
+  return combined.sort((a, b) => scoreClip(b) - scoreClip(a)).slice(0, 16);
 }
 
 export async function verifyYouTubeApiKey(

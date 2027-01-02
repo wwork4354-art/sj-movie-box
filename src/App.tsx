@@ -1139,6 +1139,8 @@ export default function App() {
         catalog={catalog}
         tmdbApiKey={preferences.tmdbApiKey}
         omdbApiKey={getEffectiveOmdbApiKey(preferences.omdbApiKey)}
+        traktClientId={getEffectiveTraktClientId(preferences.traktClientId)}
+        watchmodeApiKey={getEffectiveWatchmodeApiKey(preferences.watchmodeApiKey)}
         youtubeApiKey={getEffectiveYoutubeApiKey(preferences.youtubeApiKey)}
         jamendoClientId={getEffectiveJamendoClientId(preferences.jamendoClientId)}
         pixabayApiKey={getEffectivePixabayApiKey(preferences.pixabayApiKey)}
@@ -1705,6 +1707,8 @@ export default function App() {
           <ExploreView
             catalog={catalog}
             tmdbApiKey={preferences.tmdbApiKey}
+            omdbApiKey={getEffectiveOmdbApiKey(preferences.omdbApiKey)}
+            traktClientId={getEffectiveTraktClientId(preferences.traktClientId)}
             savedIds={savedIds}
             initialCategory={exploreCategory}
             onSelect={setSelectedMedia}
@@ -1717,6 +1721,7 @@ export default function App() {
         {activeTab === 'music' ? (
           <MusicView
             jamendoClientId={getEffectiveJamendoClientId(preferences.jamendoClientId)}
+            freesoundApiKey={getEffectiveFreesoundApiKey(preferences.freesoundApiKey)}
             savedIds={savedIds}
             downloadedIds={downloadedIds}
             activeAudiusTrackId={activeAudiusTrack?.id}
@@ -1727,6 +1732,7 @@ export default function App() {
             onToggleSaveTrack={toggleSaveTrack}
             onDownloadTrack={(track) => enqueueDownload(trackToVault(track))}
             onRequestFallbackDownload={(target) => setDownloadModalTarget(target)}
+            onOpenSettings={() => setActiveTab('settings')}
             onNotify={showToast}
           />
         ) : null}
@@ -1867,6 +1873,7 @@ export default function App() {
           jamendoClientId={getEffectiveJamendoClientId(preferences.jamendoClientId)}
           tmdbApiKey={getEffectiveTmdbApiKey(preferences.tmdbApiKey)}
           omdbApiKey={getEffectiveOmdbApiKey(preferences.omdbApiKey)}
+          traktClientId={getEffectiveTraktClientId(preferences.traktClientId)}
           watchmodeApiKey={getEffectiveWatchmodeApiKey(preferences.watchmodeApiKey)}
           sjDownloaderUrl={preferences.sjDownloaderUrl}
           quality={playerQuality}
@@ -1885,6 +1892,10 @@ export default function App() {
             if (playerSession.mediaItem) enqueueDownload(mediaToVault(playerSession.mediaItem));
             else if (playerSession.musicTrack)
               enqueueDownload(trackToVault(playerSession.musicTrack));
+          }}
+          onSelectRelatedMedia={(item) => {
+            setPlayerSession(null);
+            window.setTimeout(() => openMediaPlayer(item), 0);
           }}
           onNotify={showToast}
           onClose={() => setPlayerSession(null)}

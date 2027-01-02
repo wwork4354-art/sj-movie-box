@@ -19,11 +19,13 @@ import {
 import { sanitizeSearchQuery } from '../utils/safeFilter';
 import { AudiusMusicSection } from './AudiusMusicSection';
 import type { DownloadModalTarget } from './DownloadModal';
+import { FreesoundSection } from './FreesoundSection';
 import { JamendoMusicSection } from './JamendoMusicSection';
 import { PosterArtwork } from './PosterArtwork';
 
 interface MusicViewProps {
   jamendoClientId: string;
+  freesoundApiKey?: string;
   savedIds: Set<string>;
   downloadedIds: Set<string>;
   activeAudiusTrackId?: string;
@@ -34,11 +36,13 @@ interface MusicViewProps {
   onToggleSaveTrack: (track: MusicTrack) => void;
   onDownloadTrack: (track: MusicTrack) => void;
   onRequestFallbackDownload?: (target: DownloadModalTarget) => void;
+  onOpenSettings?: () => void;
   onNotify: (msg: string) => void;
 }
 
 export function MusicView({
   jamendoClientId,
+  freesoundApiKey = '',
   savedIds,
   downloadedIds,
   activeAudiusTrackId,
@@ -49,6 +53,7 @@ export function MusicView({
   onToggleSaveTrack,
   onDownloadTrack,
   onRequestFallbackDownload,
+  onOpenSettings,
   onNotify,
 }: MusicViewProps) {
   const [category, setCategory] = useState<MusicCategory>('All');
@@ -348,6 +353,19 @@ export function MusicView({
             onNotify={onNotify}
           />
         </div>
+
+        {onPlayAudiusTrack ? (
+          <div className="border-t border-white/10 pt-8">
+            <FreesoundSection
+              apiKey={freesoundApiKey}
+              activeTrackId={activeAudiusTrackId}
+              isPlaying={isAudiusPlaying}
+              onPlayAudioTrack={onPlayAudiusTrack}
+              onOpenSettings={onOpenSettings ?? (() => {})}
+              onNotify={onNotify}
+            />
+          </div>
+        ) : null}
       </div>
     </div>
   );

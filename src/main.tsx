@@ -7,13 +7,31 @@ applyLowMemoryClass();
 
 createRoot(document.getElementById('root')!).render(<App />);
 
-// Register Service Worker for offline app-shell caching and 1-click PWA installability
+// Register Service Worker for offline app-shell caching and 1-click PWA installability (production only).
+// In dev mode, unregister any previously installed SW so stale cached Vite dep chunks never split React.
 if ('serviceWorker' in navigator) {
-  window.addEventListener('load', () => {
-    void navigator.serviceWorker.register('/sw.js').catch(() => {
-      // Ignore registration failures in restricted sandboxed previews
+  if (import.meta.env.PROD) {
+    window.addEventListener('load', () => {
+      void navigator.serviceWorker.register('/sw.js').catch(() => {
+        // Ignore registration failures in restricted sandboxed previews
+      });
     });
-  });
+  } else {
+    void navigator.serviceWorker.getRegistrations().then((regs) => {
+      for (const reg of regs) {
+        void reg.unregister();
+      }
+    });
+    if ('caches' in window) {
+      void caches.keys().then((keys) => {
+        for (const key of keys) {
+          if (key.startsWith('sj-movie-box-')) {
+            void caches.delete(key);
+          }
+        }
+      });
+    }
+  }
 }
 
 // Console Self-XSS & Anti-Scam Shield

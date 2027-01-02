@@ -161,7 +161,7 @@ export function prefetchMediaStream(item: MediaItem, overrideCtx?: PrefetchConte
     ? `${cleanTitle}${yearPart} ${langOpt.dramaSuffix}`
     : `${cleanTitle}${yearPart} ${langOpt.querySuffix}`;
 
-  const minDurationSeconds = isMovieSession ? 3600 : 2700;
+  const minDurationSeconds = isMovieSession ? 2700 : 2700;
   const ytKey = getEffectiveYoutubeApiKey(ctx.youtubeApiKey);
   const vimToken = getEffectiveVimeoToken(ctx.vimeoToken);
 

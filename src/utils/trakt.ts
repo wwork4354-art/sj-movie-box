@@ -15,7 +15,7 @@ import {
 import { getTmdbKeyPool } from './tmdb';
 
 const TRAKT_API_BASE = 'https://api.trakt.tv';
-const TRAKT_CACHE_TTL = 30 * 60 * 1000; // 30 minutes
+const TRAKT_CACHE_TTL = 15 * 60 * 1000; // 15 minutes
 const BLOCKED_CERTIFICATIONS = new Set(['NC-17', 'NC17', 'X', 'XXX', 'R18', 'R-18', 'TV-MA']);
 const ACCENT_TONES: ReadonlyArray<TraktItem['accentTone']> = [
   'crimson',
@@ -175,7 +175,7 @@ export async function fetchTraktTrendingMovies(
       const res = await fetchWithTimeout(
         url,
         { headers: buildHeaders(activeKey) },
-        4000,
+        3500,
         signal
       );
       if (res.status === 401 || res.status === 403 || res.status === 429) {
@@ -227,7 +227,7 @@ export async function fetchTraktTrendingShows(
       const res = await fetchWithTimeout(
         url,
         { headers: buildHeaders(activeKey) },
-        4000,
+        3500,
         signal
       );
       if (res.status === 401 || res.status === 403 || res.status === 429) {
@@ -282,7 +282,7 @@ export async function searchTraktTitles(
       const res = await fetchWithTimeout(
         url,
         { headers: buildHeaders(activeKey) },
-        4000,
+        3500,
         signal
       );
       if (res.status === 401 || res.status === 403 || res.status === 429) {
@@ -406,4 +406,63 @@ export function mapTraktItemToMediaItem(item: TraktItem): MediaItem {
     source: 'trakt',
   };
 }
+
+/**
+ * Fetches Trakt.tv related movies or shows for the "Related Movies & Dramas" carousel.
+ */
+export async function fetchTraktRelatedTitles(params: {
+  title: string;
+  kind: 'movie' | 'show';
+  customClientId?: string;
+  limit?: number;
+  signal?: AbortSignal;
+}): Promise<TraktItem[]> {
+  const pool = getTraktKeyPool(params.customClientId);
+  const cleaned = params.title.trim();
+  if (!cleaned || pool.length === 0) return [];
+  const limit = params.limit ?? 10;
+
+  const cacheKey = `trakt:related:v1:${params.kind}:${limit}:${cleaned.toLowerCase()}`;
+  const cached = getCached<TraktItem[]>(cacheKey);
+  if (cached) return cached;
+
+  const { items: matches } = await searchTraktTitles(cleaned, params.customClientId, 3, params.signal);
+  const firstMatch = matches.find((m) => m.kind === params.kind) ?? matches[0];
+  if (!firstMatch?.slug || params.signal?.aborted) return [];
+
+  const endpoint = firstMatch.kind === 'show' ? 'shows' : 'movies';
+  const rotated = await executeWithKeyRotation<TraktItem[]>(
+    'trakt',
+    pool,
+    params.signal,
+    async (activeKey) => {
+      const url = `${TRAKT_API_BASE}/${endpoint}/${encodeURIComponent(firstMatch.slug)}/related?extended=full&limit=${limit}`;
+      const res = await fetchWithTimeout(
+        url,
+        { headers: buildHeaders(activeKey) },
+        3500,
+        params.signal
+      );
+      if (res.status === 401 || res.status === 403 || res.status === 429) {
+        return { ok: false, quotaOrAuthError: true, status: res.status };
+      }
+      if (!res.ok) return { ok: false, status: res.status };
+      const rows = (await res.json()) as TraktMediaRaw[];
+      if (!Array.isArray(rows)) return { ok: true, value: [] };
+      const items: TraktItem[] = [];
+      rows.forEach((raw, idx) => {
+        const mapped = mapRawToTraktItem(raw, firstMatch.kind, undefined, idx);
+        if (mapped) items.push(mapped);
+      });
+      return { ok: true, value: items };
+    }
+  );
+
+  const items = rotated.value ?? [];
+  if (items.length > 0 && !params.signal?.aborted) {
+    setCached(cacheKey, items, 15 * 60 * 1000);
+  }
+  return items;
+}
+
 

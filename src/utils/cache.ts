@@ -96,7 +96,7 @@ function pruneLocalStorage(): void {
   }
 }
 
-export const DEFAULT_CACHE_TTL = 30 * 60 * 1000; // 30 minutes
+export const DEFAULT_CACHE_TTL = 15 * 60 * 1000; // 15 minutes
 
 function readRawEntry<T>(key: string): CacheEntry<T> | null {
   const now = Date.now();
